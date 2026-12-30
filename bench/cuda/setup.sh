@@ -42,17 +42,28 @@ wheel=transcribe_cpp-0.6.0-py3-none-any.whl
 native=transcribe_cpp_native_cu12-0.6.0-py3-none-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl
 fetch ff3d52a1ae704163a5340ff19c92842b8a9906ca44e1d87e4c5c2178b596d85f "$wheel" "$stock/$wheel" & jobs+=($!)
 fetch 308f4856e5da1da06a25c20d3d817a1323d94eb693c593cd34d6fc4569c1b86c "$native" "$stock/$native" & jobs+=($!)
+# transcribe.cpp loads NVIDIA's runtime libraries from these packages.
+libraries=()
+while read -r sum dir file; do
+    libraries+=(".cuda/downloads/$file")
+    fetch "$sum" "$file" "https://files.pythonhosted.org/packages/$dir/$file" & jobs+=($!)
+done <<'EOF'
+25bba2dfb01d48a9b59ca474a1ac43c6ebf7011f1b0b8cc44f54eb6ac48a96c3 bc/46/a92db19b8309581092a3add7e6fceb4c301a3fd233969856a8cbf042cd3c nvidia_cuda_runtime_cu12-12.9.79-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
+d7d51055f161b317c7105ddaae90e71eda059026074ffef93cf7cde2886bfe72 7b/ea/9b6c36aef90766eebb4763aded157039e797ae9789c9c216e960d1d3cd47 nvidia_cublas_cu12-12.9.3.13-py3-none-manylinux_2_27_x86_64.whl
+210cf05005a447e29214e9ce50851e83fc5f4358df8b453155d5e1918094dcb4 b8/85/e4af82cc9202023862090bfca4ea827d533329e925c758f0cde964cb54b7 nvidia_cuda_nvrtc_cu12-12.9.86-py3-none-manylinux2010_x86_64.manylinux_2_12_x86_64.whl
+EOF
 for job in "${jobs[@]}"; do wait "$job"; done
 tar -xzf .cuda/downloads/blood.tar.gz -C .cuda/blood
 tar -xJf .cuda/downloads/nvcc.tar.xz --strip-components 1 -C .cuda/nvcc
 tar -xJf .cuda/downloads/cudart.tar.xz --strip-components 1 -C .cuda/nvcc
-# --no-deps because only the CUDA library is wanted, not the default one.
-python3 -m pip install -q --no-deps --target .cuda/python --upgrade ".cuda/downloads/$wheel" ".cuda/downloads/$native"
+# --no-deps because only the CUDA library is wanted, not the default one. Its
+# own dependencies are listed above.
+python3 -m pip install -q --no-deps --target .cuda/python --upgrade ".cuda/downloads/$wheel" ".cuda/downloads/$native" "${libraries[@]}"
 
 echo "Building transcribe.blood"
 source .cuda/env
 NVCC="$root/.cuda/nvcc/bin/nvcc" bash native/compute/cuda/build.sh
 blood pkg fetch
 blood --frozen build asr.main --release -o ./transcribe
-ffmpeg -v error -y -i site/public/voices/english.mp3 -ar 16000 -ac 1 -c:a pcm_s16le .cuda/english.wav
+ffmpeg -nostdin -v error -y -i site/public/voices/english.mp3 -ar 16000 -ac 1 -c:a pcm_s16le .cuda/english.wav
 ls -l transcribe
