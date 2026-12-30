@@ -21,7 +21,7 @@ def measure(run, pair, labels, audio):
             yield run.check(name, pair.data, sys.executable, "-B", *SAVED[pair.source["saved"]](library))
         return
     for name in run.engines:
-        with engines.start(run, name, pair, audio) as transcribe:
+        with engines.start(run, name, pair, audio, exact=True) as transcribe:
             yield from map(transcribe, audio)
 
 

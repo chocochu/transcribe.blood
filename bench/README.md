@@ -16,7 +16,7 @@ Each file answers one question about a speech engine. They all take the same opt
 
 ## Set up
 
-Needs an Apple Silicon Mac, Python 3.11+, Ninja, FFmpeg and `uv`. [Build the CLI from source](../README.md#build-from-source) first. Then, from the repository root:
+Needs an Apple Silicon Mac (or [Linux with an NVIDIA GPU](cuda/README.md)), Python 3.11+, Ninja, FFmpeg and `uv`. [Build the CLI from source](../README.md#build-from-source) first. Then, from the repository root:
 
 ```sh
 bash bench/shared/setup.sh

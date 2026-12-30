@@ -120,13 +120,15 @@ def batches(prime, keys, alternate):
 
 
 @contextmanager
-def resident(client, library, model, lang, audio, *, stream=False, gpu=False):
+def resident(client, library, model, lang, audio, *, stream=False, gpu=False, cpu=False):
     env = {
         k: v for k, v in os.environ.items() if not k.startswith(("DYLD_", "TRANSCRIBE_", "PHASE0_", "GGML_"))
     }
     env.update(loader(library))
     if gpu:
         env["PHASE0_METAL" if library == PROBE else "TRANSCRIBE_BLOOD_GPU_TIMES"] = "1"
+    if cpu:
+        env["TRANSCRIBE_BACKENDS"] = "cpu"
     args = [client, model, lang, "stream" if stream else "offline"]
     rows = []
     with (

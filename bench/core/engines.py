@@ -19,7 +19,7 @@ from core.datasets import seconds, write_wav
 
 from check import SONAME, check_library, sha
 from files import resident
-from paths import STOCK
+from paths import LINUX, STOCK
 
 
 # How many seconds another runtime may take to load, or to transcribe one recording.
@@ -45,11 +45,13 @@ def prepare(entry, directory):
 
 
 @contextmanager
-def library(client, path, weights, pair, audio):
+def library(client, path, weights, pair, audio, exact):
     """An engine with the transcribe.cpp C API, called from a small C program."""
     packets, previous = {k: (v, None, None) for k, v in audio.items()}, 0
     stream = pair.weights.get("stream", False)
-    with resident(client, path, weights, pair.hint, packets, stream=stream) as (_, submit):
+    # transcribe.cpp v0.6.0 returns no text when it streams on CUDA. Its CPU backend does.
+    cpu = exact and stream and LINUX and path == STOCK
+    with resident(client, path, weights, pair.hint, packets, stream=stream, cpu=cpu) as (_, submit):
 
         def transcribe(key):
             nonlocal previous
@@ -135,12 +137,15 @@ def command(args, model, pair, audio):
 
 
 @contextmanager
-def start(run, name, pair, audio):
-    """Load a model in one engine. Yields a function that transcribes one recording."""
+def start(run, name, pair, audio, *, exact=False):
+    """Load a model in one engine. Yields a function that transcribes one recording.
+
+    `exact` asks for the reference text, even from a slower backend.
+    """
     entry = run.engines[name]
     if "command" in entry:
         opened = command(entry["command"], entry["models"][pair.model], pair, audio)
     else:
-        opened = library(run.client(), entry["library"], run.weights(pair), pair, audio)
+        opened = library(run.client(), entry["library"], run.weights(pair), pair, audio, exact)
     with opened as transcribe:
         yield lambda key: {"engine": name, "id": key, "seconds": seconds(audio[key]), **transcribe(key)}

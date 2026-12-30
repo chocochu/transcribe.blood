@@ -629,7 +629,7 @@ static void model_tests(const char *family, const char *path, const char *backen
     CHECK(load.device);
     if (same(family, "unified")) {
         INIT(model_load_params, bad);
-        bad.backend = TRANSCRIBE_BACKEND_CUDA;
+        bad.backend = OTHER_BACKEND;
         reject_load(path, &bad, TRANSCRIBE_ERR_BACKEND);
         bad.device = load.device;
         reject_load(path, &bad, TRANSCRIBE_ERR_INVALID_ARG);

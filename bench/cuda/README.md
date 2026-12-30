@@ -13,4 +13,19 @@ python3 bench/cuda/compare.py --model qwen
 
 `setup.sh` installs pinned compilers and transcribe.cpp's CUDA build. `compare.py` writes the GPU, both transcripts and timings to `.cuda/result.json`. Both engines run in one process after a warm-up, first on the whole recording, then, for Qwen, as dictation with an update every second. `--model` takes any catalog name for these families. Model loading is timed separately.
 
+## Parity and compatibility
+
+`setup.sh` also builds the C library as `.native/bin/libtranscribe.so`. To check it against transcribe.cpp's CUDA build, capture the TDT reference on the same machine, then run the [usual benchmarks](../README.md):
+
+```sh
+python3 -B bench/tools/parity/tdt/fixtures.py
+python3 -B bench/tools/parity/tdt/run.py --gpu --capture .bench/references/tdt/cuda.jsonl
+python3 -B bench/parity.py
+python3 -B bench/compatibility.py
+```
+
+Unified's live text is compared with transcribe.cpp's CPU backend, because v0.6.0 returns no text when it streams on CUDA.
+
+## Kernels
+
 After changing [kernels.cu](../../native/compute/cuda/kernels.cu), run [build.sh](../../native/compute/cuda/build.sh) before `blood build`. It needs `nvcc`. People running the result need only the NVIDIA driver.
