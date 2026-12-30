@@ -1,0 +1,103 @@
+name: Draft GitHub release
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: read
+
+concurrency: release-${{ github.ref }}
+
+jobs:
+  build:
+    if: github.event.created && !github.event.deleted
+    runs-on: macos-26
+    timeout-minutes: 30
+    outputs:
+      commit: ${{ steps.package.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # The changelog includes direct commits since the previous version.
+          persist-credentials: false
+
+      - name: Install the workspace Blood compiler
+        env:
+          # macos-arm64 from the pinned Blood release's SHA256SUMS.txt
+          BLOOD_SHA256: d057a989731a975d68da322a5cee546b72dff5a0553ae9a7df0bf3cdbe2bf028
+        run: |
+          version=$(sed -n 's/.*toolchain: "\([0-9.]*\)".*/\1/p' workspace.blood)
+          archive="blood-$version-macos-arm64.tar.gz"
+          tools="$HOME/.blood/toolchains/v$version"
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 "https://github.com/anomalyco/blood/releases/download/v$version/$archive" -o "$archive"
+          echo "$BLOOD_SHA256  $archive" | shasum -a 256 -c -
+          mkdir -p "$tools"
+          tar -xzf "$archive" -C "$tools"
+          echo "$tools" >> "$GITHUB_PATH"
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.14.0'
+          enable-cache: false
+
+      - name: Fetch locked dependencies and build the reference library for ABI tests
+        run: |
+          blood pkg fetch
+          bash bench/phase0/setup.sh --library-only
+
+      - name: Test, build and verify the macOS packages
+        id: package
+        run: |
+          blood --frozen test src cmd native/weights native/silero
+          blood --frozen check
+          blood --frozen lint
+          mkdir -p .native/bin
+          MACOSX_DEPLOYMENT_TARGET=15.0 blood --frozen build asr.main --release --offline -o .native/bin/transcribe
+          TRANSCRIBE_ABI_TESTS=1 bash abi/build.sh .native/bin/libtranscribe.dylib
+          bash packaging/check_seal.sh .native/bin/transcribe .native/bin/libtranscribe.dylib
+          bash packaging/test.sh .native/bin --verify-source
+          python3 -B packaging/package.py --release-tag "$GITHUB_REF_NAME" .native/bin "$RUNNER_TEMP/dist"
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-arm64
+          path: ${{ runner.temp }}/dist/
+          if-no-files-found: error
+
+  draft:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos-arm64
+          path: dist
+
+      - name: Verify the tag and create a draft for manual publication
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_COMMIT: ${{ needs.build.outputs.commit }}
+        run: |
+          sha256sum --check --strict SHA256SUMS
+          tag="$GITHUB_REF_NAME"
+          repo="repos/$GITHUB_REPOSITORY"
+          commit=$(gh api "$repo/commits/refs/tags/$tag" --jq .sha)
+          if [[ "$commit" != "$BUILD_COMMIT" ]]; then
+            echo "Tag $tag no longer points to this build." >&2
+            exit 1
+          fi
+          releases=$(gh api --paginate "$repo/releases?per_page=100" --jq '.[].tag_name')
+          if grep -Fxq "$tag" <<< "$releases"; then
+            echo "A release or draft already exists for $tag. Leaving it unchanged." >&2
+            exit 1
+          fi
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --prerelease=false \
+            --title "transcribe.blood ${tag#v}" --notes-file CHANGELOG.md \
+            ./*.tar.gz ./*.tar.gz.sha256 CHANGELOG.md INSTALL.md SHA256SUMS

@@ -7,6 +7,10 @@ if [[ $# != 1 && ( $# != 2 || ${2:-} != --verify-source ) ]]; then
 fi
 products=$1
 shift
+if [[ ${1:-} == --verify-source ]]; then
+    # Exercise the same verified downloads as a tag push, without touching Git refs.
+    set -- --release-tag v0.1.0
+fi
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/package test.XXXXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT
 name=transcribe.blood-macos-arm64
@@ -29,10 +33,30 @@ cmp .phase0/upstream/src/third_party/miniz/LICENSE "$scratch/$name/licenses/mini
 cmp "$products/transcribe" "$scratch/$name/bin/transcribe"
 cmp "$products/libtranscribe.dylib" "$scratch/$name/lib/libtranscribe.dylib"
 inputs="$scratch/$name/provenance/inputs.txt"
-if [[ $# == 1 ]]; then
+if [[ $# != 0 ]]; then
     grep -Fxq "Engine source: $(git rev-parse HEAD)" "$inputs"
+    (cd "$scratch/first" && shasum -a 256 -cs SHA256SUMS)
+    cmp packaging/INSTALL.md "$scratch/first/INSTALL.md"
+    grep -Fxq "$(head -n 1 RELEASE_NOTES.md)" "$scratch/first/CHANGELOG.md"
+    grep -Fxq '## Changelog for v0.1.0' "$scratch/first/CHANGELOG.md"
+    tar -xzf "$scratch/first/transcribe-blood-0.1.0-arm64-macos.tar.gz" -C "$scratch"
+    tar -xzf "$scratch/first/transcribe-blood-0.1.0-sdk-arm64-macos.tar.gz" -C "$scratch"
+    cli="$scratch/transcribe-blood"
+    sdk="$scratch/transcribe-blood-sdk"
+    [[ ! -e "$cli/lib" && ! -e "$cli/include" && ! -e "$sdk/bin" ]]
+    for package in "$cli" "$sdk"; do
+        cmp LICENSE "$package/LICENSE"
+        diff -r "$scratch/$name/licenses" "$package/licenses"
+    done
+    cmp "$products/transcribe" "$cli/bin/transcribe"
+    "$cli/bin/transcribe" --help >/dev/null
+    for folder in lib include provenance; do
+        diff -r "$scratch/$name/$folder" "$sdk/$folder"
+    done
+    test "$(readlink "$sdk/lib/libtranscribe.0.6.dylib")" = libtranscribe.dylib
+    test "$(readlink "$sdk/lib/libtranscribe.0.6.0.dylib")" = libtranscribe.dylib
     printf 'damage' >> "$scratch/inputs/libtranscribe.dylib"
-    if python3 -B packaging/package.py --verify-source "$scratch/inputs" "$scratch/mismatch" >"$scratch/log" 2>&1; then
+    if python3 -B packaging/package.py "$@" "$scratch/inputs" "$scratch/mismatch" >"$scratch/log" 2>&1; then
         echo "Claimed a source match for different inputs" >&2
         exit 1
     fi

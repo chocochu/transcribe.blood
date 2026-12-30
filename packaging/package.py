@@ -1,9 +1,10 @@
-"""Assemble, then rehearse a local Apple Silicon package from two prebuilt files."""
+"""Assemble and verify Apple Silicon packages from the CLI and C library."""
 
 import argparse
 import gzip
 import hashlib
 import io
+import os
 import re
 import shutil
 import subprocess
@@ -21,6 +22,7 @@ ARCHIVE = NAME + ".tar.gz"
 LIB = "libtranscribe.dylib"
 SONAME = "libtranscribe.0.6.dylib"
 ALIASES = (SONAME, "libtranscribe.0.6.0.dylib")
+RELEASE_TAG = re.compile(r"v(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}")
 NOTICES = {
     "LICENSE": "licenses/transcribe.cpp/LICENSE",
     "src/third_party/miniz/LICENSE": "licenses/miniz/LICENSE",
@@ -131,24 +133,74 @@ def payload(products, verify_in=None):
     return files
 
 
-def write_archive(directory, files):
+def write_archive(path, root, files, aliases=()):
     # Construct entries from bytes to exclude host paths, timestamps, xattrs and user IDs.
-    path = directory / ARCHIVE
     with (
         path.open("xb") as output,
         gzip.GzipFile(filename="", fileobj=output, mode="wb", mtime=0, compresslevel=9) as stream,
         tarfile.open(fileobj=stream, mode="w", format=tarfile.USTAR_FORMAT) as tar,
     ):
         for name, data in sorted(files.items()):
-            entry = tarfile.TarInfo(f"{NAME}/{name}")
+            entry = tarfile.TarInfo(f"{root}/{name}")
             entry.size = len(data)
             entry.mode = 0o755 if name.startswith(("bin/", "lib/")) else 0o644
             tar.addfile(entry, io.BytesIO(data))
-        for alias in ALIASES:
-            entry = tarfile.TarInfo(f"{NAME}/lib/{alias}")
+        for alias in aliases:
+            entry = tarfile.TarInfo(f"{root}/lib/{alias}")
             entry.type, entry.linkname, entry.mode = tarfile.SYMTYPE, LIB, 0o777
             tar.addfile(entry)
-    (directory / (ARCHIVE + ".sha256")).write_bytes(checksums({ARCHIVE: path.read_bytes()}))
+
+
+def changelog(tag, cli, sdk):
+    repo = os.environ.get("GITHUB_REPOSITORY", "chocochu/transcribe.blood")
+    url = f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/{repo}"
+    # Release pages resolve relative links differently from the repository.
+    notes = (ROOT / "RELEASE_NOTES.md").read_text().strip()
+    notes = re.sub(r"\]\((?![a-zA-Z][\w+.-]*:|/|#)", f"]({url}/blob/{tag}/", notes)
+
+    # Include direct commits and squash merges, even in repositories with no PRs.
+    tags = output("git", "-C", ROOT, "tag", "--merged", "HEAD", "--no-contains", "HEAD", "--sort=-v:refname")
+    previous = next((t for t in tags.splitlines() if RELEASE_TAG.fullmatch(t)), None)
+    lines = [
+        notes,
+        "",
+        "## Downloads for Apple Silicon",
+        "",
+        f"- **CLI** · `{cli}` contains the `transcribe` command.",
+        f"- **C SDK** · `{sdk}` contains `libtranscribe.dylib` and the public headers.",
+        f"- **Full package** · `{ARCHIVE}` includes both, installation instructions and build details.",
+        "",
+        "Model weights are downloaded separately. Use `SHA256SUMS` to verify the downloads.",
+        "",
+        f"## Changelog for {tag}",
+        "",
+    ]
+    if previous:
+        lines.append(f"[All changes since {previous}]({url}/compare/{previous}...{tag})")
+    else:
+        lines.append(f"Initial release · [Full history]({url}/commits/{tag})")
+    revision = f"{previous}..HEAD" if previous else "HEAD"
+    commits = output("git", "-C", ROOT, "log", "--no-merges", "--format=%H %s", revision)
+    lines.append("")
+    for commit in commits.splitlines():
+        sha, _, subject = commit.partition(" ")
+        subject = re.sub(r"([\\`*_\[\]<>@])", r"\\\1", subject)
+        lines.append(f"- {subject} ([{sha[:7]}]({url}/commit/{sha}))")
+    return ("\n".join(lines) + "\n").encode()
+
+
+def release_assets(directory, files, tag):
+    # Use the same verified bytes in all downloads. Keep the Homebrew layout.
+    base = f"transcribe-blood-{tag[1:]}"
+    notices = {name: data for name, data in files.items() if name == "LICENSE" or name.startswith("licenses/")}
+    cli = directory / f"{base}-arm64-macos.tar.gz"
+    sdk = directory / f"{base}-sdk-arm64-macos.tar.gz"
+    library = {name: data for name, data in files.items() if name.startswith(("lib/", "include/", "provenance/"))}
+    write_archive(cli, "transcribe-blood", notices | {"bin/transcribe": files["bin/transcribe"]})
+    write_archive(sdk, "transcribe-blood-sdk", notices | library, ALIASES)
+    (directory / "INSTALL.md").write_bytes(files["INSTALL.md"])
+    (directory / "CHANGELOG.md").write_bytes(changelog(tag, cli.name, sdk.name))
+    (directory / "SHA256SUMS").write_bytes(checksums({p.name: p.read_bytes() for p in directory.iterdir()}))
 
 
 def inspect(path):
@@ -257,9 +309,14 @@ def main():
     parser.add_argument(
         "--verify-source", action="store_true", help="rebuild HEAD offline and require identical binaries"
     )
+    parser.add_argument("--release-tag", help="verify source and also package the CLI and SDK for vMAJOR.MINOR.PATCH")
     parser.add_argument("products", type=Path, help=f"directory with transcribe and {LIB}")
     parser.add_argument("destination", type=Path, help="new directory for archive and SHA-256")
     args = parser.parse_args()
+    if args.release_tag is not None:
+        if not RELEASE_TAG.fullmatch(args.release_tag):
+            parser.error("expected a release tag like v0.1.0")
+        args.verify_source = True
     destination = args.destination.absolute()
     require(not destination.exists(), f"{destination} already exists")
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -268,8 +325,11 @@ def main():
         files = payload(args.products, temp if args.verify_source else None)
         dist = temp / "dist"
         dist.mkdir()
-        write_archive(dist, files)
+        write_archive(dist / ARCHIVE, NAME, files, ALIASES)
+        (dist / (ARCHIVE + ".sha256")).write_bytes(checksums({ARCHIVE: (dist / ARCHIVE).read_bytes()}))
         rehearse(dist, temp)
+        if args.release_tag:
+            release_assets(dist, files, args.release_tag)
         dist.rename(destination)
     print(destination / ARCHIVE)
 

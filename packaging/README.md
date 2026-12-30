@@ -1,4 +1,14 @@
-# Assemble a local macOS candidate
+# macOS packages
+
+## Draft a GitHub release
+
+Update [RELEASE_NOTES.md](../RELEASE_NOTES.md) before tagging the release commit. Pushing a new tag such as `v0.1.0` starts the [release workflow](../.github/workflows/release.yml). Use `vMAJOR.MINOR.PATCH` without a suffix. The notes can call the software an alpha while GitHub treats it as a regular release.
+
+The workflow verifies the build on Apple Silicon and creates a draft titled `transcribe.blood 0.1.0` for that tag. Review the draft in **Releases**, leave **Pre-release** off and select **Publish release** when ready. Existing drafts and published releases are left alone.
+
+The draft includes the CLI archive in the Homebrew layout, the C SDK, the full package and its checksum, `INSTALL.md`, `CHANGELOG.md` and `SHA256SUMS`. The changelog combines the tagged release notes with commits since the previous reachable version tag. The first release includes the full history. The workflow leaves the Homebrew tap unchanged.
+
+## Assemble a local candidate
 
 Run on Apple Silicon from the repository root at the commit you want to test. Use the [pinned Blood toolchain](../README.md#transcribe-a-wav) under `~/.blood/toolchains/`, Apple Clang with `#embed`, Python 3.9+, `sandbox-exec` and the [Phase 0](../bench/phase0/README.md) v0.6.0 checkout and shared library. Fetch the locked Blood dependencies once before working offline.
 
@@ -14,7 +24,9 @@ python3 -B packaging/package.py --verify-source "$rc/bin" "$rc/dist"
 bash packaging/test.sh "$rc/bin" --verify-source
 ```
 
-The archive and its SHA-256 file appear in `$rc/dist` only after the rehearsal succeeds. Follow [INSTALL.md](INSTALL.md) to unpack, switch libraries or roll back. The archive contains both binaries unchanged, relative library aliases, pinned headers and ABI hash, dependency lock, the [MIT license](../LICENSE), third-party notices and instructions. Supply models and audio separately.
+The archive and its SHA-256 file appear in `$rc/dist` only after the rehearsal succeeds. To preview all seven GitHub downloads locally, replace `--verify-source` in the `package.py` command with `--release-tag v0.1.0` in a checkout with full Git history. This also verifies the source and creates no tag or release.
+
+Follow [INSTALL.md](INSTALL.md) to unpack, switch libraries or roll back. The archive contains both binaries unchanged, relative library aliases, pinned headers and ABI hash, dependency lock, the [MIT license](../LICENSE), third-party notices and instructions. Supply models and audio separately.
 
 With `--verify-source`, the packager exports Git `HEAD` into a fresh directory and rebuilds the CLI and dylib offline using the packaged headers. Both must match the supplied bytes. The archive records the full engine commit, compiler and SDK in `provenance/inputs.txt`. After a mismatch, check the source revision, lock file, toolchain and macOS deployment target before rebuilding. For local experiments with uncommitted code, omit the flag from both commands to mark the binaries' source as unverified.
 
