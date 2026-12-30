@@ -839,8 +839,9 @@ extern "C" __global__ void pk_attention(const float *qkv, const float *rel, floa
     const float4 *keys = (const float4 *)(qkv + plane) + (start + blockIdx.x) * 32;
     attend(query, keys, keys + plane / 4, d / 4, begin, end, [&](uint key, float x) {
         const float mask = to_half_and_back(rel[key] * HEAD_128);
-        // The reference fuses the scale and mask only for short inputs.
-        return rows < 20 ? fmaf(x, HEAD_128, mask) : x * HEAD_128 + mask;
+        // The reference fuses the scale and mask only for short inputs. The
+        // compiler never merges __fmul_rn into an addition.
+        return rows < 20 ? fmaf(x, HEAD_128, mask) : __fmul_rn(x, HEAD_128) + mask;
     }, 1, acc, peak, total);
     for (uint i = 0; i < 4; ++i) y[at + lane * 4 + i] = total == 0.0f ? 0.0f : acc[i] / total;
 }
