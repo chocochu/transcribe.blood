@@ -1,8 +1,9 @@
 // Linked directly against the finished Linux library, as an app would be.
-// The app's own CUDA context must stay current. Pass a model to load it too.
+// The app's own CUDA context must stay current. Pass a model to run it too.
 #include <assert.h>
 #include <dlfcn.h>
 #include <stdio.h>
+#include <string.h>
 #include <transcribe.h>
 
 typedef struct CUctx_st *CUcontext;
@@ -21,6 +22,7 @@ int main(int argc, char **argv) {
     struct transcribe_device_info info;
     transcribe_device_info_init(&info);
     assert(transcribe_device_get_info(transcribe_device_get(0), &info) == TRANSCRIBE_OK);
+    assert(!strcmp(info.kind, "cuda") && info.memory_total); // Not the CPU, which would prove nothing.
     assert(!current(&now) && now == own);
     if (argc > 1) {
         struct transcribe_model_load_params load;
@@ -40,5 +42,5 @@ int main(int argc, char **argv) {
         transcribe_model_free(model);
         assert(!current(&now) && now == own);
     }
-    puts("The app's CUDA context stayed current.");
+    printf("The app's CUDA context stayed current%s.\n", argc > 1 ? " while a model ran" : "");
 }

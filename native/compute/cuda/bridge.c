@@ -212,7 +212,7 @@ static void leave(void) {
     cuCtxPopCurrent_v2(&ours);
 }
 
-// Call these three between enter and leave.
+// Call these four between enter and leave.
 static void drop(Storage *s) {
     if (s->ptr) cuMemFree_v2(s->ptr);
     *s = (Storage){0};
@@ -224,6 +224,13 @@ static void drop_scratch(Gpu *g) {
     g->scratch = (Storage){0};
     pthread_mutex_unlock(&g->lock);
     drop(&spare);
+}
+
+// The caller holds `submit`. Batches still running may use this area.
+static CUresult drop_packed(Gpu *g) {
+    CUresult r = cuStreamSynchronize(g->stream);
+    if (!r) drop(&g->packed);
+    return r;
 }
 
 // Kernels load weights in whole 16-byte vectors, so the last one must fit.
@@ -326,7 +333,7 @@ static bool is_supported(CUdevice device) {
 }
 
 // Used by the C library to list the GPU without opening a model. Only lists one
-// that asr_open accepts. Every output is optional.
+// that asr_open accepts. Leave out the name or both sizes with NULL.
 bool asr_gpu_info(char *name, size_t size, uint64_t *total, uint64_t *available) {
     pthread_once(&driver_once, load_driver);
     int count = 0;
@@ -412,10 +419,9 @@ static Buffer *allocate(Gpu *g, size_t bytes, bool scratch) {
         // Give back what is only kept for reuse.
         drop_scratch(g);
         pthread_mutex_lock(&g->submit);
-        cuStreamSynchronize(g->stream);
-        drop(&g->packed);
+        r = drop_packed(g);
         pthread_mutex_unlock(&g->submit);
-        r = reserve(&b->storage, bytes);
+        if (!r) r = reserve(&b->storage, bytes);
     }
     if (r == CUDA_ERROR_OUT_OF_MEMORY) {
         size_t available = 0, total = 0;
@@ -552,23 +558,24 @@ static CUfunction function(Gpu *g, const char *name) {
     pthread_mutex_lock(&g->lock);
     Function *f = g->functions;
     while (f && strcmp(f->name, name)) f = f->next;
-    if (!f && (f = calloc(1, sizeof *f))) {
+    if (!f && !(f = calloc(1, sizeof *f))) {
+        failed(ASR_OOM, "out of memory");
+    } else if (!f->fn) {
         snprintf(f->name, sizeof f->name, "%s", name);
-        bool found = false;
-        if (!enter(g)) {
-            found = !cuModuleGetFunction(&f->fn, g->module, name);
+        int32_t status = check(enter(g), "cannot use the NVIDIA GPU");
+        if (!status) {
+            status = check(cuModuleGetFunction(&f->fn, g->module, name), name);
             leave();
         }
-        if (found) {
-            f->next = g->functions;
-            g->functions = f;
-        } else {
+        if (status) {
             free(f);
             f = NULL;
+        } else {
+            f->next = g->functions;
+            g->functions = f;
         }
     }
     pthread_mutex_unlock(&g->lock);
-    if (!f) fail("missing CUDA kernel %s", name);
     return f ? f->fn : NULL;
 }
 
@@ -797,14 +804,13 @@ uint64_t asr_commit(uint64_t enc) {
     if (!status) status = check(cuEventCreate(&b->end, 0), "cannot create a CUDA event");
     pthread_mutex_lock(&g->submit);
     if (!status && b->packed_size > g->packed.size) {
-        cuStreamSynchronize(g->stream);
-        drop(&g->packed);
-        CUresult r = reserve(&g->packed, b->packed_size);
+        status = check(drop_packed(g), "CUDA batch failed");
+        CUresult r = status ? 0 : reserve(&g->packed, b->packed_size);
         if (r == CUDA_ERROR_OUT_OF_MEMORY) {
             drop_scratch(g);
             r = reserve(&g->packed, b->packed_size);
         }
-        status = check(r, "cannot allocate GPU memory");
+        if (!status) status = check(r, "cannot allocate GPU memory");
     }
     b->submitted_ns = now_ns();
     if (!status) status = check(cuEventRecord(b->start, g->stream), "cannot time the CUDA batch");
@@ -829,18 +835,23 @@ int32_t asr_wait(uint64_t pending, Span *span) {
     Batch *b = OBJ(Batch, pending);
     Gpu *g = b->gpu;
     float ms = 0;
+    uint64_t done = 0;
     int32_t status = check(enter(g), "cannot use the NVIDIA GPU");
     if (!status) {
         status = check(cuEventSynchronize(b->end), "CUDA batch failed");
+        done = now_ns();
         if (!status) status = check(cuEventElapsedTime(&ms, b->start, b->end), "cannot time the CUDA batch");
         leave();
     }
     if (!status) {
-        // CUDA reports durations only. A batch starts once it is submitted and
-        // the one before it has ended.
+        // CUDA reports durations only, so the times are estimates. A batch starts
+        // once it is submitted and the one before it has ended.
         pthread_mutex_lock(&g->lock);
         span->start_ns = b->submitted_ns > g->finished_ns ? b->submitted_ns : g->finished_ns;
-        span->end_ns = g->finished_ns = span->start_ns + (uint64_t)((double)ms * 1e6);
+        if (span->start_ns > done) span->start_ns = done;
+        span->end_ns = span->start_ns + (uint64_t)((double)ms * 1e6);
+        if (span->end_ns > done) span->end_ns = done;
+        g->finished_ns = span->end_ns;
         pthread_mutex_unlock(&g->lock);
         if (g->log_times)
             fprintf(stderr, "gpu_interval %.9f %.9f\n", (double)span->start_ns / 1e9, (double)span->end_ns / 1e9);
