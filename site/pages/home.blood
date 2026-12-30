@@ -63,7 +63,7 @@ priv fn compare(mut v: web.View<()>, links: Links) {
         })
         tab_panel(mut v, "bench", "transcription", false, { v =>
             full_files(mut v)
-            note(mut v, "[Time per file](${links.benchmarks}#full) · [Short clips](${links.benchmarks}#files) · [Longer files](${links.benchmarks}#longer)")
+            note(mut v, "[Time per file](${links.benchmarks}#full) · [Short clips](${links.benchmarks}#files) · [Cohere & Whisper](${links.benchmarks}#cohere-whisper) · [Longer files](${links.benchmarks}#longer)")
         })
         tab_panel(mut v, "bench", "footprint", false, { v =>
             footprint_table(mut v)

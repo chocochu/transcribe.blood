@@ -2,7 +2,7 @@
 
 We compared [transcribe.blood 0.1.0 alpha](#tested-package) with [transcribe.cpp v0.6.0](https://github.com/handy-computer/transcribe.cpp/tree/fcdf11ce393741db1bf7a84c9d3b6d74c6684866) on a 48 GB M4 Pro running macOS 27.3 on AC power. Both engines used Metal, the same Q8_0 weights in memory and identical 16 kHz audio. We ran one request at a time with voice activity detection off.
 
-[Multilingual Qwen3-ASR](../tools/latency/dictation/README.md#multilingual-qwen3-asr) · [Current Parakeet build](#parakeet-after-010) · [Recompute results](#reproduce) · [Earlier package](#earlier-package)
+[Multilingual Qwen3-ASR](../tools/latency/dictation/README.md#multilingual-qwen3-asr) · [Current Parakeet build](#parakeet-after-010) · [Cohere and Whisper files](#cohere-and-whisper-files) · [Recompute results](#reproduce) · [Earlier package](#earlier-package)
 
 ## Dictation
 
@@ -131,6 +131,20 @@ python3 -B bench/throughput.py --suite full --model unified --model unified-stre
     --engine blood --engine old/libtranscribe.dylib --engine cpp --rounds 9
 python3 -B bench/latency.py --suite full --model unified --engine blood --engine old/replay --engine cpp --rounds 3
 ```
+
+## Cohere and Whisper files
+
+This run compares `transcribe.blood` (`8fb9f66`) with `transcribe.cpp` v0.6.0 on the same 48 GB M4 Pro (macOS 27.3, AC power, Metal, Q8_0 weights resident). Both engines processed all 35 English dictation clips (162.8 s) through the same C client across six alternating rounds after a full warmup pass. All 1,050 paired calls returned identical transcripts, detected language and status.
+
+| [Workload](cohere-whisper-8fb9f66.tsv) (median / p95) | Rounds | Blood | C++ | Blood against C++ | Error rate, both |
+| --- | ---: | ---: | ---: | --- | ---: |
+| Cohere Transcribe 2 Nano · `en` | 6 | **25 / 45 ms** (163.0×) | 39 / 68 ms (108.9×) | **49.7% faster**, 210/210 pairs (−33.3% time) | 1.58% (7/444) |
+| Cohere Transcribe 2 Nano · `auto` | 6 | **25 / 47 ms** (162.6×) | 38 / 69 ms (109.0×) | **49.2% faster**, 210/210 pairs (−33.0% time) | 1.58% (7/444) |
+| Cohere Transcribe 2 · `en` | 6 | **73 / 140 ms** (54.1×) | 106 / 192 ms (38.9×) | **39.2% faster**, 209/210 pairs (−28.4% time) | 2.25% (10/444) |
+| Whisper base · `en` | 6 | **53 / 74 ms** (83.8×) | 57 / 81 ms (77.6×) | **8.1% faster**, 203/210 pairs (−7.5% time) | 4.50% (20/444) |
+| Whisper base · `auto` | 6 | **52 / 73 ms** (84.7×) | 61 / 84 ms (72.5×) | **16.9% faster**, 209/210 pairs (−14.6% time) | 4.50% (20/444) |
+
+On Whisper `auto`, C++’s median decode time rose from 22.4 to 27.8 ms for language detection while Blood’s stayed near flat (16.5 to 17.0 ms). Peak RSS was 32–45 MiB in Blood versus 155–164 MiB in C++.
 
 ## Tested package
 
