@@ -135,6 +135,11 @@ def loader(lib):
 LOADED = r"^\s*\d+:\s+calling init: (/.+)$" if LINUX else r"^dyld\[\d+\]: (?:<[^>]+> )?(/.+)$"
 
 
+def quiet(log):
+    """Drop what the Linux loader logs, so an error is readable."""
+    return re.sub(r"^\s*\d+:\t.*\n?", "", log, flags=re.MULTILINE) if LINUX else log
+
+
 def loaded_images(log, lib):
     # Check what the loader actually mapped, including transitive dependencies and dlopen.
     names = re.findall(LOADED, log, re.MULTILINE)

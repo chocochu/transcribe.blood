@@ -35,9 +35,11 @@ typedef struct {
 int tb_load(const char *path, info *out) {
     struct transcribe_model_load_params params;
     transcribe_model_load_params_init(&params);
-    params.backend = GPU_BACKEND;
     struct transcribe_model *m = NULL;
     int rc = load_backends();
+    // Never fall back to the CPU unless TRANSCRIBE_BACKENDS=cpu asks for it.
+    bool cpu = transcribe_allowed_backends() == TRANSCRIBE_BACKEND_MASK_CPU;
+    params.backend = cpu ? TRANSCRIBE_BACKEND_CPU : GPU_BACKEND;
     if (!rc) rc = transcribe_model_load_file(path, &params, &m);
     if (rc) return rc;
     struct transcribe_capabilities c;
@@ -46,7 +48,7 @@ int tb_load(const char *path, info *out) {
     struct transcribe_device_info device;
     transcribe_device_info_init(&device);
     if (!rc) rc = transcribe_device_get_info(transcribe_model_device(m), &device);
-    if (!rc && (!device.kind || strcmp(device.kind, GPU_KIND))) rc = TRANSCRIBE_ERR_BACKEND;
+    if (!rc && (!device.kind || strcmp(device.kind, cpu ? "cpu" : GPU_KIND))) rc = TRANSCRIBE_ERR_BACKEND;
     if (!rc && c.native_sample_rate != 16000) rc = TRANSCRIBE_ERR_SAMPLE_RATE;
     if (rc) {
         transcribe_model_free(m);

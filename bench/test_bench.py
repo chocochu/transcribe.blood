@@ -288,7 +288,8 @@ class LibraryTest(unittest.TestCase):
         seen = []
 
         @contextmanager
-        def resident(client, library, model, hint, packets, *, stream):
+        def resident(client, library, model, hint, packets, *, stream, cpu):
+            self.assertFalse(cpu)
             seen.append((library, model, hint, stream))
 
             def submit(key, previous):

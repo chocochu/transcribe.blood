@@ -23,6 +23,7 @@ from check import (
     loaded_images,
     loader,
     model_hash,
+    quiet,
     sha,
 )
 from replay import SMOKE, manifest, reference, samples
@@ -139,9 +140,8 @@ def resident(client, library, model, lang, audio, *, stream=False, gpu=False, cp
             header = proc.stdout.readline().decode().split()
             if len(header) != 2:
                 log.seek(0)
-                raise RuntimeError(
-                    f"{library}: missing version\n{log.read().decode(errors='replace')[-950:]}"
-                )
+                errors = quiet(log.read().decode(errors="replace"))
+                raise RuntimeError(f"{library}: missing version\n{errors[-950:]}")
             version, commit = header
             if version != "0.6.0":
                 raise ValueError(f"Unexpected version {version}")
