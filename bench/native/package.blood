@@ -10,6 +10,7 @@ Package {
         Dep { name: "qwen", allow_ffi: true }
         Dep { name: "parakeet", allow_ffi: true }
         Dep { name: "whisper", allow_ffi: true }
+        Dep { name: "cohere", allow_ffi: true }
         Dep { name: "rnnt", allow_ffi: true }
         Dep { name: "weights" }
         Dep { name: "encoder", allow_ffi: true }

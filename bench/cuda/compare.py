@@ -1,7 +1,7 @@
 """Time one recording in transcribe.cpp's CUDA build and transcribe.blood.
 
 Both run 20 times in one process after a warm-up, without model loading.
-Dictation then replays the recording with an update for every second of it.
+For Qwen, dictation then replays the recording with an update for every second of it.
 """
 
 import argparse
@@ -63,7 +63,7 @@ def native(model, wav):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--model", default="qwen", help="catalog name of the Qwen model to download and run")
+    p.add_argument("--model", default="qwen", help="catalog name of the model to download and run")
     p.add_argument("--wav", type=Path, default=ROOT / ".cuda/english.wav")
     p.add_argument("--output", type=Path, default=ROOT / ".cuda/result.json")
     a = p.parse_args()
@@ -83,7 +83,7 @@ def main():
     print(f"{gpu} · {result['seconds']:.1f} s of audio")
     print(f"transcribe.cpp    {s['median_ms']:.1f} ms  {s['text']}")
     print(f"transcribe.blood  {n['median_ms']:.1f} ms  {n['text']}")
-    for name, r in (("transcribe.cpp  ", s), ("transcribe.blood", n)):
+    for name, r in (("transcribe.cpp  ", s), ("transcribe.blood", n)) if n["live_ms"] else ():
         print(f"{name}  dictation: {statistics.median(r['live_ms']):.0f} ms per update, final text after {r['live_ms'][-1]:.0f} ms")
     if n["text"] != s["text"]:
         raise SystemExit("The transcripts differ")

@@ -1,22 +1,28 @@
 namespace nativebench.warm
 
-// Time whole Qwen transcriptions in one process, after a warm-up run. Then
+// Time whole transcriptions in one process, after a warm-up run. With Qwen, then
 // dictate the recording with an update every second.
 @derive(std.Json)
 priv struct Result {
     text: str
-    tokens: u64
     load_ms: f64
     ms: Vec<f64>
     encode_ms: Vec<f64>
     decode_ms: Vec<f64>
-    gpu_prefill_ms: f64
-    gpu_step_ms: f64
-    /// One entry per second of audio. The last is the final text.
+    /// The first is the prompt. Qwen only.
+    gpu_pass_ms: Vec<f64>
+    /// One entry per second of audio. The last is the final text. Qwen only.
     live_ms: Vec<f64>
 }
 
 priv fn since(start: u64) -> f64 { (std.perf.now_ns() - start).to_f64() / 1000000.0 }
+
+priv fn recognize(model: engine.Checkpoint, pcm: [f32], stop: std.sync.Atomic<u32>, mut trace: weights.Trace)
+    -> str needs { compute.Api } fails { transcribe.Error } {
+    if (try model.as_qwen()) is .Ok(e) { return e.recognize(pcm, "", stop, mut trace)?.transcript.text }
+    if (try model.as_cohere()) is .Ok(e) { return e.run(pcm, "", stop, mut trace)?.transcript.text }
+    model.as_parakeet()?.run(pcm, stop, mut trace)?.transcript.text
+}
 
 pub fn main() fails { transcribe.Error, std.sys.IoError, audio.Error } {
     provide { std.sys.Host, compute.Api, std.tasks.PoolTasks } {
@@ -29,31 +35,28 @@ pub fn main() fails { transcribe.Error, std.sys.IoError, audio.Error } {
         let start = std.perf.now_ns()
         let checkpoint = engine.Checkpoint.open(args[0])?
         defer engine.Checkpoint.close(move checkpoint)
-        let e = checkpoint.as_qwen()?
         let load_ms = since(start)
         let stop = std.sync.Atomic.new(0u32)
         // Per-pass GPU times come from the warm-up, so profiling is off below.
         let profile = weights.Trace { profile: true }
-        let _ = e.recognize(wav.samples, "", stop, mut profile)?
+        let _ = recognize(checkpoint, wav.samples, stop, mut profile)?
         profile = weights.Trace { profile: true }
-        let first = e.recognize(wav.samples, "", stop, mut profile)?
-        let steps: u64 = 0
-        for step in profile.steps[1..] { steps += step.gpu_ns }
         let r = Result {
-            text: first.transcript.text, tokens: first.generated.len(), load_ms, ms: [], encode_ms: [], decode_ms: [], live_ms: []
-            gpu_prefill_ms: profile.steps[0].gpu_ns.to_f64() / 1000000.0
-            gpu_step_ms: steps.to_f64() / 1000000.0 / std.num.max(profile.steps.len() - 1, 1).to_f64()
+            text: recognize(checkpoint, wav.samples, stop, mut profile)?
+            load_ms, ms: [], encode_ms: [], decode_ms: [], live_ms: []
+            gpu_pass_ms: [step.gpu_ns.to_f64() / 1000000.0 for step in profile.steps]
         }
         for _ in 0..20 {
             let trace = weights.Trace {}
             let begin = std.perf.now_ns()
-            let out = e.recognize(wav.samples, "", stop, mut trace)?
+            let text = recognize(checkpoint, wav.samples, stop, mut trace)?
             r.ms.push(since(begin))
             r.encode_ms.push((trace.mel_ns + trace.encode_ns).to_f64() / 1000000.0)
             r.decode_ms.push(trace.decode_ns.to_f64() / 1000000.0)
-            if out.transcript.text != r.text { fail transcribe.Error { message: "the transcript changed between runs" } }
+            if text != r.text { fail transcribe.Error { message: "the transcript changed between runs" } }
         }
         for _ in 0..2 {
+            let .Ok(e) = (try checkpoint.as_qwen()) else { break }
             r.live_ms.clear()
             let preview = qwen.Preview.new()
             let end: u64 = 0

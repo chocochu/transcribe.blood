@@ -587,16 +587,27 @@ int32_t asr_matmul(uint64_t enc, const View *w, uint32_t kind, const View *x, co
 }
 
 // Most kernels keep the grid that the models chose for Metal.
-typedef enum { SAME_GRID, PRODUCT, PAIR, ENCODER_ATTENTION, DECODER_ATTENTION, STEP } Grid;
+typedef enum {
+    SAME_GRID, EXACT_PRODUCT, PRODUCT, PAIR, ENCODER_ATTENTION, DECODER_ATTENTION, STEP, RELATIVE, RELATIVE_ATTENTION, COHERE_ATTENTION
+} Grid;
 static const struct { const char *name; uint32_t views, words; Grid grid; uint32_t kind; } kernels[] = {
-    {"mv_q8", 3, 3, PRODUCT, 8},      {"mv_f16", 3, 3, PRODUCT, 1},  {"mv_f32", 3, 3, PRODUCT, 0},
-    {"dec_batch_q8", 3, 3, PRODUCT, 8}, {"dec_gate_pair", 4, 2, PAIR, 8},
+    {"mv_q8", 3, 3, EXACT_PRODUCT, 8},      {"mv_f16", 3, 3, EXACT_PRODUCT, 1},  {"mv_f32", 3, 3, EXACT_PRODUCT, 0},
+    {"dec_batch_q8", 3, 3, EXACT_PRODUCT, 8}, {"mm_f32", 3, 3, PRODUCT, 0},
+    {"dec_gate_pair", 4, 2, PAIR, 8},
     {"enc_short", 4, 2, ENCODER_ATTENTION, 0}, {"enc_attention", 4, 2, ENCODER_ATTENTION, 0},
     {"dec_step", 4, 4, STEP, 0},      {"dec_step_one", 4, 4, STEP, 0}, {"dec_attention", 4, 4, DECODER_ATTENTION, 0},
     {"enc_conv0", 4, 5, SAME_GRID, 0}, {"enc_im2col", 2, 3, SAME_GRID, 0}, {"enc_flatten", 3, 3, SAME_GRID, 0},
     {"enc_bias", 2, 3, SAME_GRID, 0}, {"enc_residual", 3, 2, SAME_GRID, 0}, {"enc_norm", 4, 1, SAME_GRID, 0},
     {"dec_embed", 3, 2, SAME_GRID, 0}, {"dec_copy", 2, 1, SAME_GRID, 0}, {"dec_rms", 4, 3, SAME_GRID, 0},
     {"dec_heads", 7, 6, SAME_GRID, 0}, {"dec_swiglu", 2, 1, SAME_GRID, 0}, {"dec_argmax", 2, 1, SAME_GRID, 0},
+    {"pk_patch", 2, 4, SAME_GRID, 0}, {"pk_spatial", 5, 4, SAME_GRID, 0}, {"pk_flatten", 3, 3, SAME_GRID, 0},
+    {"pk_scale", 1, 2, SAME_GRID, 0}, {"pk_silu", 2, 2, SAME_GRID, 0}, {"pk_residual", 3, 3, SAME_GRID, 0},
+    {"pk_glu", 3, 2, SAME_GRID, 0},   {"pk_temporal", 5, 3, SAME_GRID, 0}, {"pk_qkv", 8, 4, SAME_GRID, 0},
+    {"pk_positions", 2, 1, SAME_GRID, 0}, {"pk_relative", 3, 4, RELATIVE, 0},
+    {"pk_short", 3, 8, RELATIVE_ATTENTION, 0}, {"pk_attention", 3, 8, RELATIVE_ATTENTION, 0},
+    {"co_spatial", 5, 3, SAME_GRID, 0}, {"co_flatten", 3, 3, SAME_GRID, 0}, {"co_swiglu", 4, 2, SAME_GRID, 0},
+    {"co_heads_half", 3, 5, SAME_GRID, 0}, {"co_heads_float", 3, 5, SAME_GRID, 0}, {"co_half", 2, 2, SAME_GRID, 0},
+    {"co_attention", 4, 3, COHERE_ATTENTION, 0},
 };
 
 int32_t asr_dispatch(uint64_t enc, const uint8_t *name, size_t len, const View *views, size_t count,
@@ -618,8 +629,10 @@ int32_t asr_dispatch(uint64_t enc, const uint8_t *name, size_t len, const View *
     switch (kernels[i].grid) {
         case SAME_GRID:
             return record(b, key, views, (uint32_t)count, args, (uint32_t)words, groups, threads);
+        case EXACT_PRODUCT:
         case PRODUCT:
-            return matmul(enc, &views[0], kernels[i].kind, &views[1], &views[2], args[0], args[1], args[2], true);
+            return matmul(enc, &views[0], kernels[i].kind, &views[1], &views[2], args[0], args[1], args[2],
+                          kernels[i].grid == EXACT_PRODUCT);
         case PAIR: {
             uint32_t k = args[0], n = args[1];
             if (!k || k % 32 || !n) return fail("invalid matrix dimensions");
@@ -641,6 +654,21 @@ int32_t asr_dispatch(uint64_t enc, const uint8_t *name, size_t len, const View *
             uint32_t grid[] = {groups[0], groups[1], 1}, block[] = {256, 1, 1};
             uint32_t step[] = {args[0], args[1], groups[1], args[3]};
             return record(b, "dec_step", views, 4, step, 4, grid, block);
+        }
+        case RELATIVE: {
+            if (!args[0] || !args[3]) return fail("invalid dispatch dimensions");
+            uint32_t grid[] = {1 + (args[0] - 1) / 128, 1 + (args[3] - 1) / 128, groups[2]}, block[] = {256, 1, 1};
+            return record(b, key, views, 3, args, 4, grid, block);
+        }
+        case RELATIVE_ATTENTION: {
+            uint32_t grid[] = {groups[0], 1 + (args[0] - 1) / 8, 1}, block[] = {256, 1, 1};
+            return args[0] ? record(b, "pk_attention", views, 3, args, 8, grid, block) : fail("invalid dispatch dimensions");
+        }
+        case COHERE_ATTENTION: {
+            const char *kernel = args[0] == 96 ? "co_attention_96" : args[0] == 128 ? "co_attention_128" : "co_attention_160";
+            if (args[0] != 96 && args[0] != 128 && args[0] != 160) return fail("unsupported attention head width %u", args[0]);
+            uint32_t grid[] = {groups[0], 1 + (args[2] - 1) / 8, 1}, block[] = {256, 1, 1};
+            return args[2] ? record(b, kernel, views, 4, args + 1, 2, grid, block) : fail("invalid dispatch dimensions");
         }
     }
     return fail("invalid grid for %s", key);

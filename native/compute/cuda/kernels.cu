@@ -272,9 +272,10 @@ __device__ __forceinline__ uint two_halves(float low, float high) {
 // For many rows. Tensor cores need inputs and weights rounded to halves, so
 // these rows can't stand in for those of mm_one. A block owns 128 rows and 128
 // columns, and a warp 32 rows and 64 columns. While a block multiplies 32
-// values of K from shared memory, it loads the next 32.
+// values of K from shared memory, it loads the next 32. Columns of W start
+// `stride` elements apart.
 template <typename W>
-__device__ __forceinline__ void mm_tensor(const W *w, const float *x, float *y, uint k, uint n, uint m) {
+__device__ __forceinline__ void mm_tensor(const W *w, u64 stride, const float *x, float *y, uint k, uint n, uint m) {
     // Eight values of K per element, in the order that the lanes read them.
     __shared__ uint4 xs[4][128], ws[4][128];
     const uint thread = threadIdx.x, warp = thread / 32, lane = thread % 32, blocks = (k + 31) / 32;
@@ -283,7 +284,7 @@ __device__ __forceinline__ void mm_tensor(const W *w, const float *x, float *y, 
     Weights<W> weights;
     float4 in[4];
     const auto fetch = [&](uint block) {
-        if (thread < 128) weights.fetch(w, k, min(col + thread, n - 1), block);
+        if (thread < 128) weights.fetch(w + min(col + thread, n - 1) * stride, k, 0, block);
 #pragma unroll
         for (uint i = 0; i < 4; ++i)
             in[i] = four_of(x + u64(min(row + i / 2 * 64 + thread / 4, m - 1)) * k, block * 32 + thread % 4 * 8 + i % 2 * 4, k);
@@ -337,7 +338,7 @@ __device__ __forceinline__ void mm_tensor(const W *w, const float *x, float *y, 
 
 #define PRODUCTS(TYPE, W) \
     extern "C" __global__ void mm_tensor_##TYPE(const W *w, const float *x, float *y, uint k, uint n, uint m) { \
-        mm_tensor<W>(w, x, y, k, n, m); \
+        mm_tensor<W>(w, sizeof(W) == sizeof(Q8) ? k / 32 : k, x, y, k, n, m); \
     } \
     extern "C" __global__ void mm_one_##TYPE(const W *w, const float *x, float *y, uint k, uint n, uint parts) { \
         mm_one<W>(w, x, y, k, n, parts); \
@@ -459,18 +460,31 @@ __device__ __forceinline__ void unpack(Half4 a, float *out) {
 __device__ __forceinline__ void unpack(Float2 a, float *out) {
     for (uint i = 0; i < 2; ++i) out[i] = a.v[i];
 }
+__device__ __forceinline__ void unpack(float4 a, float *out) {
+    out[0] = a.x;
+    out[1] = a.y;
+    out[2] = a.z;
+    out[3] = a.w;
+}
+// Three or five halves are only 2-byte aligned.
+template <uint N> struct Halves { unsigned short v[N]; };
+template <uint N> __device__ __forceinline__ void unpack(Halves<N> a, float *out) {
+    for (uint i = 0; i < N; ++i) out[i] = half_to_float(a.v[i]);
+}
 
-// All pointers start at the head. `stride` counts elements of T per row.
+// Keys and values start at the head, and `query` holds this lane's channels.
+// `stride` counts elements of T per row. `score(key, dot)` scales the product,
+// and -FLT_MAX leaves a key out.
 // The result is `acc` over `total`, both relative to exp(`peak`).
-template <typename T, uint Width>
-__device__ __forceinline__ void attend(const float *q, const T *keys, const T *values, uint stride, uint end,
-                                       float scale, uint part, uint parts, float (&acc)[Width], float &peak, float &total) {
+template <typename T, uint Width, typename Score>
+__device__ __forceinline__ void attend(const float (&query)[Width], const T *keys, const T *values, uint stride,
+                                       uint begin, uint end, Score score_of, uint parts,
+                                       float (&acc)[Width], float &peak, float &total) {
     const uint lane = threadIdx.x % 32;
-    float query[Width];
-    peak = -FLT_MAX;
+    peak = -FLT_MAX / 2;
     total = 0.0f;
-    for (uint i = 0; i < Width; ++i) { query[i] = q[lane * Width + i]; acc[i] = 0.0f; }
-    for (uint start = part * 32; start < end; start += parts * 32) {
+    for (uint i = 0; i < Width; ++i) acc[i] = 0.0f;
+    for (uint start = begin; start < end; start += parts * 32) {
         const uint n = min(32u, end - start);
         // Request all 32 rows before using any. Masked rows repeat the last.
         T row[32];
@@ -485,7 +499,7 @@ __device__ __forceinline__ void attend(const float *q, const T *keys, const T *v
             for (uint i = 0; i < Width; ++i) p[t] = fmaf(v[i], query[i], p[t]);
         }
         fold<16>(p, lane);
-        const float score = lane < n ? p[0] * scale : -FLT_MAX;
+        const float score = lane < n ? score_of(start + lane, p[0]) : -FLT_MAX;
         const float top = warp_max(fmaxf(peak, score));
         const float factor = expf(peak - top), w = lane < n ? expf(score - top) : 0.0f;
         for (uint i = 0; i < Width; ++i) acc[i] *= factor;
@@ -503,13 +517,19 @@ __device__ __forceinline__ void attend(const float *q, const T *keys, const T *v
     }
 }
 
+template <uint Width> __device__ __forceinline__ void load_query(const float *q, float (&query)[Width]) {
+    for (uint i = 0; i < Width; ++i) query[i] = q[threadIdx.x % 32 * Width + i];
+}
+
 // 64-channel heads. Every row attends to all rows.
 extern "C" __global__ void enc_attention(const float *q, const Float2 *k, const Float2 *v, float *y, uint rows, uint d) {
     const uint row = blockIdx.y * (blockDim.x / 32) + threadIdx.x / 32;
     if (row >= rows) return;
     const u64 at = u64(row) * d + blockIdx.x * 64;
-    float acc[2], peak, total;
-    attend(q + at, k + blockIdx.x * 32, v + blockIdx.x * 32, d / 2, rows, 0.125f, 0, 1, acc, peak, total);
+    float query[2], acc[2], peak, total;
+    load_query(q + at, query);
+    attend(query, k + blockIdx.x * 32, v + blockIdx.x * 32, d / 2, 0, rows,
+           [](uint, float x) { return x * 0.125f; }, 1, acc, peak, total);
     for (uint i = 0; i < 2; ++i) y[at + threadIdx.x % 32 * 2 + i] = acc[i] / total;
 }
 
@@ -521,8 +541,10 @@ extern "C" __global__ void dec_attention(const float *q, const Half4 *keys, cons
     if (row >= rows) return;
     const u64 at = (u64(row) * heads + head) * 128;
     const uint kv = head / (heads / kv_heads) * 32;
-    float acc[4], peak, total;
-    attend(q + at, keys + kv, values + kv, kv_heads * 32, past + row + 1, HEAD_128, 0, 1, acc, peak, total);
+    float query[4], acc[4], peak, total;
+    load_query(q + at, query);
+    attend(query, keys + kv, values + kv, kv_heads * 32, 0, past + row + 1,
+           [](uint, float x) { return x * HEAD_128; }, 1, acc, peak, total);
     for (uint i = 0; i < 4; ++i) out[at + threadIdx.x % 32 * 4 + i] = acc[i] / total;
 }
 
@@ -533,8 +555,10 @@ extern "C" __global__ void dec_step(const float *q, const Half4 *keys, const Hal
     const uint row = blockIdx.y, head = blockIdx.x, part = threadIdx.x / 32, lane = threadIdx.x % 32;
     const u64 at = (u64(row) * heads + head) * 128;
     const uint kv = head / (heads / kv_heads) * 32;
-    float acc[4], peak, total;
-    attend(q + at, keys + kv, values + kv, kv_heads * 32, past + row + 1, HEAD_128, part, 8, acc, peak, total);
+    float query[4], acc[4], peak, total;
+    load_query(q + at, query);
+    attend(query, keys + kv, values + kv, kv_heads * 32, part * 32, past + row + 1,
+           [](uint, float x) { return x * HEAD_128; }, 8, acc, peak, total);
     for (uint i = 0; i < 4; ++i) parts[part][lane * 4 + i] = acc[i];
     if (lane == 0) {
         peaks[part] = peak;
@@ -664,3 +688,228 @@ extern "C" __global__ void dec_argmax(const float *logits, uint *ids, uint vocab
     warp_first_max(best, index);
     if (lane == 0) ids[blockIdx.x] = index;
 }
+
+// Conformers of Parakeet and Cohere. Images are [time, frequency, channel].
+// Unsigned wraparound also excludes positions before the start.
+extern "C" __global__ void pk_patch(const float *mel, float *patch, uint bins, uint frames, uint stride, uint start) {
+    const uint col = blockIdx.x * blockDim.x + threadIdx.x, row = blockIdx.y;
+    if (col >= bins / 2) return;
+    const u64 pixel = u64(row) * (bins / 2) + col;
+    for (uint j = 0; j < 9; ++j) {
+        const uint t = 2 * row + j / 3 - 1, f = 2 * col + j % 3 - 1;
+        patch[pixel * 9 + j] = t < frames && f < bins ? mel[u64(f) * stride + start + t] : 0.0f;
+    }
+}
+
+__device__ __forceinline__ float silu(float x) { return x / (1.0f + expf(-x)); }
+
+// Depthwise 3x3 convolution with stride two, after the bias and activation of
+// the previous one. Rows from `frames` up to `extent` are zero before the bias.
+template <typename Activation>
+__device__ __forceinline__ void spatial(const float *x, const float *previous_bias, const float *w, const float *bias,
+                                        float *y, uint channels, uint bins, uint frames, uint extent, Activation activate) {
+    const uint c = blockIdx.x * blockDim.x + threadIdx.x;
+    if (c >= channels) return;
+    float sum = 0.0f;
+    for (uint j = 0; j < 9; ++j) {
+        const uint t = 2 * blockIdx.z + j / 3 - 1, f = 2 * blockIdx.y + j % 3 - 1;
+        if (t < extent && f < bins)
+            sum = fmaf(activate((t < frames ? x[(u64(t) * bins + f) * channels + c] : 0.0f) + previous_bias[c]), w[9 * c + j], sum);
+    }
+    y[(u64(blockIdx.z) * (bins / 2) + blockIdx.y) * channels + c] = sum + bias[c];
+}
+extern "C" __global__ void pk_spatial(const float *x, const float *previous_bias, const float *w, const float *bias,
+                                      float *y, uint channels, uint bins, uint frames, uint extent) {
+    spatial(x, previous_bias, w, bias, y, channels, bins, frames, extent, [](float v) { return fmaxf(0.0f, v); });
+}
+extern "C" __global__ void co_spatial(const float *x, const float *previous_bias, const float *w, const float *bias,
+                                      float *y, uint channels, uint bins, uint frames) {
+    spatial(x, previous_bias, w, bias, y, channels, bins, frames, frames, [](float v) { return silu(v); });
+}
+
+template <typename Activation>
+__device__ __forceinline__ void flatten(const float *x, const float *bias, float *flat, uint channels, uint bins,
+                                        uint skip, Activation activate) {
+    const uint c = blockIdx.x * blockDim.x + threadIdx.x;
+    if (c >= channels) return;
+    const u64 pixel = u64(blockIdx.z + skip) * bins + blockIdx.y;
+    flat[(u64(blockIdx.z) * channels + c) * bins + blockIdx.y] = activate(x[pixel * channels + c] + bias[c]);
+}
+extern "C" __global__ void pk_flatten(const float *x, const float *bias, float *flat, uint channels, uint bins, uint skip) {
+    flatten(x, bias, flat, channels, bins, skip, [](float v) { return fmaxf(0.0f, v); });
+}
+extern "C" __global__ void co_flatten(const float *x, const float *bias, float *flat, uint channels, uint bins, uint skip) {
+    flatten(x, bias, flat, channels, bins, skip, [](float v) { return silu(v); });
+}
+
+extern "C" __global__ void pk_scale(float *x, uint n, float scale) {
+    const uint i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < n) x[i] *= scale;
+}
+
+extern "C" __global__ void pk_silu(float *x, const float *bias, uint n, uint period) {
+    const uint i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < n) x[i] = silu(x[i] + bias[i % period]);
+}
+
+extern "C" __global__ void pk_residual(float *x, const float *delta, const float *bias, uint n, uint period, float scale) {
+    const uint i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < n) x[i] += (delta[i] + bias[i % period]) * scale;
+}
+
+// The padding mask belongs after GLU. The convolution and the rest of the
+// block still compute the rows past `valid`.
+extern "C" __global__ void pk_glu(const float *x, const float *bias, float *y, uint d, uint valid) {
+    const uint col = blockIdx.x * blockDim.x + threadIdx.x, row = blockIdx.y;
+    if (col >= d) return;
+    const u64 a = u64(row) * 2 * d + col;
+    const float gate = x[a] + bias[col], value = x[a + d] + bias[col + d];
+    y[u64(row) * d + col] = row < valid ? gate * (1.0f / (1.0f + expf(-value))) : 0.0f;
+}
+
+extern "C" __global__ void pk_temporal(const float *x, const float *w, const float *bias, const float *scale, float *y,
+                                       uint d, uint rows, uint taps) {
+    const uint col = blockIdx.x * blockDim.x + threadIdx.x, row = blockIdx.y;
+    if (col >= d) return;
+    float sum = 0.0f;
+    for (uint j = 0; j < taps; ++j) {
+        const uint t = row + j - taps / 2;
+        if (t < rows) sum = fmaf(x[u64(t) * d + col], w[col * taps + j], sum);
+    }
+    // Keep the rounding between the two batch-norm operations.
+    y[u64(row) * d + col] = (sum + bias[col]) * scale[col];
+}
+
+__device__ __forceinline__ float to_half_and_back(float x) { return half_to_float(float_to_half(x)); }
+__device__ __forceinline__ float4 to_half_and_back(float4 a) {
+    return make_float4(to_half_and_back(a.x), to_half_and_back(a.y), to_half_and_back(a.z), to_half_and_back(a.w));
+}
+__device__ __forceinline__ float4 add(float4 a, float4 b) {
+    return make_float4(a.x + b.x, a.y + b.y, a.z + b.z, a.w + b.w);
+}
+
+// Split Q + u (content) and Q + v (position) before rounding. The latter goes
+// to head-major order for its own product. Rows past the end are zero.
+extern "C" __global__ void pk_qkv(const float4 *raw, const float4 *qb, const float4 *kb, const float4 *vb,
+                                  const float4 *u, const float4 *v, float4 *qkv, float4 *relative,
+                                  uint rows, uint d, uint padded, uint kind) {
+    const uint width = d / 4, col = blockIdx.x * 32 + threadIdx.x, row = blockIdx.y;
+    const u64 pos = u64(row) * width + col, plane = u64(rows) * width, size = u64(padded) * width;
+    if (row >= rows) {
+        qkv[pos] = qkv[size + pos] = qkv[2 * size + pos] = make_float4(0.0f, 0.0f, 0.0f, 0.0f);
+        return;
+    }
+    const float4 q = add(raw[pos], qb[col]), key = add(raw[plane + pos], kb[col]), value = add(raw[2 * plane + pos], vb[col]);
+    relative[(u64(blockIdx.x) * rows + row) * 32 + threadIdx.x] = add(q, v[col]);
+    qkv[pos] = to_half_and_back(add(q, u[col]));
+    qkv[size + pos] = kind ? to_half_and_back(key) : key;
+    qkv[2 * size + pos] = kind ? to_half_and_back(value) : value;
+}
+
+extern "C" __global__ void pk_positions(const float4 *x, float4 *y, uint count) {
+    y[(u64(blockIdx.x) * count + blockIdx.y) * 32 + threadIdx.x] = x[(u64(blockIdx.y) * gridDim.x + blockIdx.x) * 32 + threadIdx.x];
+}
+
+// Scores of each row against every relative offset, one head per grid.z.
+// Skips tiles that no pair of rows can reach.
+extern "C" __global__ void pk_relative(const float *pos, const float *query, float *scores,
+                                       uint rows, uint d, uint start, uint count) {
+    const uint first = (blockIdx.x + blockIdx.y) * 128, radius = count / 2, head = start + blockIdx.z;
+    if (first >= rows + radius || first + 254 < radius) return;
+    mm_tensor(pos + head * 128, d, query + u64(head) * rows * 128, scores + u64(blockIdx.z) * rows * count, 128, count, rows);
+}
+
+// Relative attention over 128-channel heads. Both axes exclude rows past
+// `valid`, and with chunks a query sees its own chunk and part of its neighbors.
+extern "C" __global__ void pk_attention(const float *qkv, const float *rel, float *y, uint rows, uint d, uint start,
+                                        uint valid, uint left, uint chunk, uint right, uint radius) {
+    const uint row = blockIdx.y * (blockDim.x / 32) + threadIdx.x / 32, lane = threadIdx.x % 32;
+    if (row >= rows) return;
+    const u64 plane = u64((rows + 7) / 8 * 8) * d, at = u64(row) * d + (start + blockIdx.x) * 128;
+    uint begin = row > radius ? row - radius : 0, end = min(valid, row + radius + 1);
+    if (chunk) {
+        const uint own = row / chunk * chunk;
+        begin = max(begin, own > left ? own - left : 0);
+        end = min(end, own + chunk + right);
+    }
+    if (row >= valid) end = 0;
+    rel += (u64(blockIdx.x) * rows + row) * (2 * radius + 1) + radius - row;
+    float query[4], acc[4], peak, total;
+    load_query(qkv + at, query);
+    const float4 *keys = (const float4 *)(qkv + plane) + (start + blockIdx.x) * 32;
+    attend(query, keys, keys + plane / 4, d / 4, begin, end, [&](uint key, float x) {
+        const float mask = to_half_and_back(rel[key] * HEAD_128);
+        // The reference fuses the scale and mask only for short inputs.
+        return rows < 20 ? fmaf(x, HEAD_128, mask) : x * HEAD_128 + mask;
+    }, 1, acc, peak, total);
+    for (uint i = 0; i < 4; ++i) y[at + lane * 4 + i] = total == 0.0f ? 0.0f : acc[i] / total;
+}
+
+extern "C" __global__ void co_swiglu(float *gate, const float *up, const float *gate_bias, const float *up_bias,
+                                     uint n, uint period) {
+    const uint i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < n) gate[i] = silu(gate[i] + gate_bias[i % period]) * (up[i] + up_bias[i % period]);
+}
+
+__device__ __forceinline__ void store(Half *p, float v) { p->v = float_to_half(v); }
+__device__ __forceinline__ void store(float *p, float v) { *p = v; }
+
+// One warp per head and row, for any head width divisible by 32. RMS
+// normalization, then rotation of the first half of the head against the
+// second. A zero theta leaves the positions out. Rows past the end are zero.
+template <typename T>
+__device__ __forceinline__ void normalize_heads(const float *x, const float *weight, T *out, uint dim, uint heads,
+                                                uint rows, float eps, float theta) {
+    const uint lane = threadIdx.x, row = blockIdx.y, half = dim / 2;
+    const u64 start = (u64(row) * heads + blockIdx.x) * dim;
+    const bool live = row < rows;
+    float sum = 0.0f;
+    for (uint i = lane; i < dim && live; i += 32) sum += x[start + i] * x[start + i];
+    const float scale = rsqrtf(warp_sum(sum) / float(dim) + eps);
+    for (uint i = lane; i < half; i += 32) {
+        float a = 0.0f, b = 0.0f;
+        if (live) {
+            const float low = x[start + i] * scale * weight[i], high = x[start + i + half] * scale * weight[i + half];
+            const float angle = theta > 0.0f ? float(row) * powf(theta, float(2 * i) * (-1.0f / float(dim))) : 0.0f;
+            const float c = cosf(angle), s = sinf(angle);
+            a = low * c - high * s;
+            b = high * c + low * s;
+        }
+        store(out + start + i, a);
+        store(out + start + i + half, b);
+    }
+}
+extern "C" __global__ void co_heads_half(const float *x, const float *weight, Half *out, uint dim, uint heads, uint rows,
+                                         float eps, float theta) {
+    normalize_heads(x, weight, out, dim, heads, rows, eps, theta);
+}
+extern "C" __global__ void co_heads_float(const float *x, const float *weight, float *out, uint dim, uint heads, uint rows,
+                                          float eps, float theta) {
+    normalize_heads(x, weight, out, dim, heads, rows, eps, theta);
+}
+
+// Values past the last live element are zero.
+extern "C" __global__ void co_half(const float4 *x, Half4 *y, uint live, uint n) {
+    const uint i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    const float4 a = i < live ? x[i] : make_float4(0.0f, 0.0f, 0.0f, 0.0f);
+    y[i] = {{float_to_half(a.x), float_to_half(a.y), float_to_half(a.z), float_to_half(a.w)}};
+}
+
+// Every row attends to all rows. The suffix is the head's width.
+#define CO_ATTENTION(DIM, T) \
+    extern "C" __global__ void co_attention_##DIM(const Half *q, const T *k, const T *v, float *y, uint heads, uint rows) { \
+        const uint row = blockIdx.y * (blockDim.x / 32) + threadIdx.x / 32, lane = threadIdx.x % 32; \
+        if (row >= rows) return; \
+        constexpr uint width = DIM / 32; \
+        const u64 at = (u64(row) * heads + blockIdx.x) * DIM + lane * width; \
+        const float scale = rsqrtf(float(DIM)); \
+        float query[width], acc[width], peak, total; \
+        for (uint i = 0; i < width; ++i) query[i] = half_to_float(q[at + i].v); \
+        attend(query, k + blockIdx.x * 32, v + blockIdx.x * 32, heads * 32, 0, rows, \
+               [&](uint, float x) { return x * scale; }, 1, acc, peak, total); \
+        for (uint i = 0; i < width; ++i) y[at + i] = acc[i] / total; \
+    }
+CO_ATTENTION(96, Halves<3>)
+CO_ATTENTION(128, Half4)
+CO_ATTENTION(160, Halves<5>)
