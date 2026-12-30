@@ -1,11 +1,5 @@
 namespace transcribe_ffi
 
-priv extern service Vad {
-    fn aborted(session: u64) -> bool = "tb_vad_aborted";
-    fn result(session: u64, first: u64, probs: [f32], n: u64, encode: u64, decode: u64) -> bool = "tb_vad_result";
-    fn segment(session: u64, i: u64, start: u64, end: u64) = "tb_vad_segment";
-}
-
 @repr(C) @derive(Copy)
 pub struct VadParams {
     pub run: bool
@@ -42,7 +36,7 @@ pub fn reset_vad(handle: u64) {
 }
 
 @export("tb_score_vad")
-pub fn score_vad(handle: u64, stream: u64, out: u64, pcm: [f32], p: VadParams) -> i32 {
+pub fn score_vad(cb: Callbacks, handle: u64, stream: u64, out: u64, pcm: [f32], p: VadParams) -> i32 {
     let action: silero.Action = if p.run {
         .Run(silero.Options {
             threshold: p.threshold, neg_threshold: p.neg_threshold
@@ -50,19 +44,23 @@ pub fn score_vad(handle: u64, stream: u64, out: u64, pcm: [f32], p: VadParams) -
             speech_pad_ms: p.speech_pad_ms, max_speech_ms: p.max_speech_ms
         })
     } else if p.flush { .Flush } else { .Feed }
-    provide { Sink, Vad } {
-        std.hot.with_box<silero.Model, i32>(handle) { model =>
-            std.hot.with_box_mut<silero.Stream, i32>(stream) { mut s =>
-                try {
-                    let b = s.process(model, pcm, action) { Vad.aborted(out) }?
-                    if !Vad.result(out, b.first_frame, b.probs, b.segments.len(), b.encode_ns, b.decode_ns) {
-                        s = silero.Stream.new()
-                        OOM
-                    } else {
-                        for i in 0..b.segments.len() { Vad.segment(out, i, b.segments[i].start, b.segments[i].end) }
-                        0
-                    }
-                } catch { err => report(err, BACKEND) }
+    provide { std.Unsafe } {
+        provide { Indirect } {
+            std.hot.with_box<silero.Model, i32>(handle) { model =>
+                std.hot.with_box_mut<silero.Stream, i32>(stream) { mut s =>
+                    try {
+                        let b = s.process(model, pcm, action) { Indirect.vad_aborted(cb.vad_aborted, out) }?
+                        if !Indirect.vad_result(cb.vad_result, out, b.first_frame, b.probs, b.segments.len(), b.encode_ns, b.decode_ns) {
+                            s = silero.Stream.new()
+                            OOM
+                        } else {
+                            for i in 0..b.segments.len() {
+                                Indirect.vad_segment(cb.vad_segment, out, i, b.segments[i].start, b.segments[i].end)
+                            }
+                            0
+                        }
+                    } catch { err => report(cb, err, BACKEND) }
+                }
             }
         }
     }

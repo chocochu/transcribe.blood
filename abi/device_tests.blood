@@ -1,0 +1,21 @@
+namespace transcribe_ffi
+
+test "TRANSCRIBE_BACKENDS byte parser narrows malformed entries without widening to ALL" {
+    assert parse_backends_env([]) == MASK_ALL
+    assert parse_backends_env(b"cpu") == MASK_CPU
+    assert parse_backends_env(b"Metal, CPU") == (MASK_METAL | MASK_CPU)
+    assert parse_backends_env(b"all") == MASK_ALL
+    assert parse_backends_env([0xff, ',', 'c', 'p', 'u']) == MASK_CPU
+    assert parse_backends_env(['c', 'p', 'u', ',', 0xff]) == MASK_CPU
+    assert parse_backends_env([0xff]) == 0
+    assert parse_backends_env([0xff, ',', 'm', 'e', 't', 'a', 'l']) == MASK_METAL
+}
+
+test "compiled GPU backend mask matches the compilation target" {
+    let mask = supported_gpu_backends()
+    if std.os.target() is .MacOs {
+        assert mask == MASK_METAL
+    } else {
+        assert mask == 0
+    }
+}

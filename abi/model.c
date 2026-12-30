@@ -37,7 +37,7 @@ void drop_handle(uint64_t handle, void (*destroy)(uint64_t)) {
 }
 
 // The string table and capability pointers become immutable at publication.
-void tb_metadata(uint64_t address, const uint8_t *key, size_t nk, const uint8_t *value, size_t nv) {
+static void tb_metadata(uint64_t address, const uint8_t *key, size_t nk, const uint8_t *value, size_t nv) {
     Model *m = (Model *)address;
     if (m->oom) return;
     struct Metadata *items = realloc(m->metadata, (m->n_metadata + 1) * sizeof *items);
@@ -52,7 +52,7 @@ void tb_metadata(uint64_t address, const uint8_t *key, size_t nk, const uint8_t 
     m->oom = !entry->key || !entry->value;
 }
 
-void tb_language(uint64_t address, const uint8_t *code, size_t length) {
+static void tb_language(uint64_t address, const uint8_t *code, size_t length) {
     Model *m = (Model *)address;
     if (m->oom) return;
     char **languages = realloc(m->languages, ((size_t)m->caps.n_languages + 1) * sizeof *languages);
@@ -71,7 +71,7 @@ static int64_t max_audio_ms(const Model *m, int32_t context) {
     return context > 304 ? (int64_t)(context - 304) * m->ms_per_token : 0;
 }
 
-void tb_qwen(uint64_t address, bool detect, uint32_t context, uint64_t kv_elements, uint32_t hop) {
+static void tb_qwen(uint64_t address, bool detect, uint32_t context, uint64_t kv_elements, uint32_t hop) {
     Model *m = (Model *)address;
     m->family = QWEN;
     m->context = context;
@@ -81,7 +81,7 @@ void tb_qwen(uint64_t address, bool detect, uint32_t context, uint64_t kv_elemen
     m->caps.max_audio_ms = max_audio_ms(m, m->context);
 }
 
-void tb_parakeet(uint64_t address, bool streaming, bool detect, bool long_form) {
+static void tb_parakeet(uint64_t address, bool streaming, bool detect, bool long_form) {
     Model *m = (Model *)address;
     m->family = PARAKEET;
     m->caps.max_timestamp_kind = TRANSCRIBE_TIMESTAMPS_TOKEN;
@@ -90,14 +90,14 @@ void tb_parakeet(uint64_t address, bool streaming, bool detect, bool long_form) 
     m->caps.supports_language_detect = detect;
 }
 
-void tb_tiny(uint64_t address) {
+static void tb_tiny(uint64_t address) {
     Model *m = (Model *)address;
     m->family = TINYASR;
     m->caps.max_timestamp_kind = TRANSCRIBE_TIMESTAMPS_WORD;
     m->long_form = true;
 }
 
-void tb_cohere(uint64_t address) {
+static void tb_cohere(uint64_t address) {
     Model *m = (Model *)address;
     m->family = COHERE;
     m->caps.supports_language_detect = true;
@@ -108,13 +108,13 @@ void tb_cohere(uint64_t address) {
 // Silero and TinyASR never use the GPU.
 static bool on_cpu(const Model *m) { return m->family == SILERO || m->family == TINYASR; }
 
-void tb_vad_model(uint64_t address, uint64_t handle) {
+static void tb_vad_model(uint64_t address, uint64_t handle) {
     Model *m = (Model *)address;
     m->family = SILERO;
     m->handle = handle;
 }
 
-void tb_whisper(uint64_t address, bool detect, bool translate, bool timestamps) {
+static void tb_whisper(uint64_t address, bool detect, bool translate, bool timestamps) {
     static const char *const targets[] = {"en"};
     Model *m = (Model *)address;
     m->family = WHISPER;
@@ -213,8 +213,23 @@ void transcribe_model_free(Model *m) {
     free(m);
 }
 
+static transcribe_ffi_Callbacks model_callbacks(void) {
+    return (transcribe_ffi_Callbacks){
+        .log_error = TB_FN(tb_log_error),
+        .metadata = TB_FN(tb_metadata),
+        .language = TB_FN(tb_language),
+        .qwen = TB_FN(tb_qwen),
+        .parakeet = TB_FN(tb_parakeet),
+        .vad_model = TB_FN(tb_vad_model),
+        .whisper = TB_FN(tb_whisper),
+        .tiny = TB_FN(tb_tiny),
+        .cohere = TB_FN(tb_cohere),
+    };
+}
+
 static Status inspect(Model *m, const char *path, bool metadata_only) {
-    Status status = checked_call(tb_inspect((uintptr_t)m, (const uint8_t *)path, strlen(path), metadata_only, &m->tokenizer));
+    transcribe_ffi_Callbacks cb = model_callbacks();
+    Status status = checked_call(tb_inspect(&cb, (uintptr_t)m, (const uint8_t *)path, strlen(path), metadata_only, &m->tokenizer));
     return m->oom ? TRANSCRIBE_ERR_OOM : status;
 }
 
@@ -239,7 +254,8 @@ static Status load(Model *m, const char *path, const struct transcribe_model_loa
         const char *env = getenv("TRANSCRIBE_NO_MMAP");
         bool no_mmap = p->no_mmap || (env && *env && *env != '0');
         uint64_t handle = 0;
-        status = checked_call(tb_load((uintptr_t)m, (const uint8_t *)path, strlen(path), no_mmap, &handle));
+        transcribe_ffi_Callbacks cb = model_callbacks();
+        status = checked_call(tb_load(&cb, (uintptr_t)m, (const uint8_t *)path, strlen(path), no_mmap, &handle));
         m->handle = handle;
         if (status != TRANSCRIBE_OK) return status;
         if (m->oom) return TRANSCRIBE_ERR_OOM;

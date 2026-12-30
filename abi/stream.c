@@ -76,7 +76,8 @@ static Status step(Session *s, const float *pcm, int n, Result *next) {
     if (s->abort && s->abort(s->userdata)) return TRANSCRIBE_ERR_ABORTED;
     if (!acquire_model(s->model)) return TRANSCRIBE_ERR_BACKEND;
     Session *previous = activate_callback(s);
-    Status status = checked_call(tb_feed(s->model->handle, s->stream.handle, (uintptr_t)next,
+    transcribe_ffi_Callbacks cb = result_callbacks();
+    Status status = checked_call(tb_feed(&cb, s->model->handle, s->stream.handle, (uintptr_t)next,
                                          pcm, n, s->stream.keep_tags));
     activate_callback(previous);
     release_model(s->model);

@@ -16,5 +16,5 @@ Package {
         Dep { name: "whisper", allow_ffi: true }
         Dep { name: "whisperenc", allow_ffi: true }
     ]
-    ffi: Ffi { symbols: ["tb_*"] }
+    ffi: Ffi { symbols: ["tb_*", "@indirect"] }
 }

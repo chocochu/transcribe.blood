@@ -9,6 +9,7 @@ pub shareable extern service Api {
     pub fn tanhf(x: f32) -> f32 = "tanhf";
     priv fn last_error(mut dst: [u8], mut kind: u32) -> u64 = "asr_last_error";
     priv fn open() -> u64 = "asr_open";
+    priv fn set_abort_callback(cb: u64, userdata: u64) = "asr_set_abort_callback";
     priv fn device_info(mut name: [u8], mut info: RawDeviceInfo) -> i32 = "asr_device_info";
     priv fn prepare(raw: u64) = "asr_prepare";
     priv fn release(raw: u64) = "asr_release";
@@ -63,6 +64,10 @@ pub struct DeviceInfo {
     pub unified_memory: bool
     pub memory_total: u64
     pub memory_free: u64
+}
+
+pub fn set_abort_callback(cb: u64, userdata: u64) needs { Api } {
+    if std.os.target() is .MacOs { Api.set_abort_callback(cb, userdata) }
 }
 
 pub fn probe_device() -> Option<DeviceInfo> needs { Api } {

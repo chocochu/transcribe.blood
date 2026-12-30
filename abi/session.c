@@ -22,9 +22,7 @@ bool tb_aborted(void) {
 Session *activate_callback(Session *s) {
     Session *previous = active_session;
     active_session = s;
-#ifdef __APPLE__
-    asr_set_abort_callback(s ? s->abort : NULL, s ? s->userdata : NULL);
-#endif
+    tb_set_abort_callback(TB_FN(s ? s->abort : NULL), (uint64_t)(uintptr_t)(s ? s->userdata : NULL));
     return previous;
 }
 
@@ -113,7 +111,7 @@ Status validate_run(Session *s, const Run *params, Run *p) {
 
 // A string array has no direct slice representation in Blood. Every element
 // was checked in validate_run. This callback is used only inside tb_prepare.
-const char *tb_vocabulary(uint64_t address, uint32_t index) {
+static const char *tb_vocabulary(uint64_t address, uint32_t index) {
     return ((const char *const *)address)[index];
 }
 
@@ -137,7 +135,11 @@ static Status prepare(const Session *s, const Run *p, uint64_t *request) {
         .seed = w->seed,
         .max_initial_timestamp = w->max_initial_timestamp,
     };
-    return checked_call(tb_prepare(s->model->handle, &options, p->language, (uintptr_t)p->vocabulary,
+    transcribe_ffi_Callbacks cb = {
+        .log_error = TB_FN(tb_log_error),
+        .vocabulary = TB_FN(tb_vocabulary),
+    };
+    return checked_call(tb_prepare(&cb, s->model->handle, &options, p->language, (uintptr_t)p->vocabulary,
                                     p->n_vocabulary, p->prompt, p->prefix, w->initial_prompt, w->prompt_tokens,
                                     w->prompt_tokens ? w->n_prompt_tokens : 0, request));
 }
@@ -162,7 +164,8 @@ static Status recognize(Session *s, Result *r, const float *pcm, int n, uint64_t
     }
     if (!acquire_model(s->model)) return TRANSCRIBE_ERR_BACKEND;
     Session *previous = activate_callback(s);
-    Status status = checked_call(tb_decode(s->model->handle, request, (uintptr_t)r, pcm, n));
+    transcribe_ffi_Callbacks cb = result_callbacks();
+    Status status = checked_call(tb_decode(&cb, s->model->handle, request, (uintptr_t)r, pcm, n));
     activate_callback(previous);
     release_model(s->model);
     bool partial = status == TRANSCRIBE_ERR_OUTPUT_TRUNCATED || status == TRANSCRIBE_ERR_OUTPUT_REPETITION;

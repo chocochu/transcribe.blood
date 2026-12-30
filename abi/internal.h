@@ -35,7 +35,13 @@ static inline void copy_prefix(void *dst, const void *src, uint64_t size, size_t
     copy_prefix((out), &(value), (out)->struct_size, sizeof(value)); \
 } while (0)
 
+#define TB_FN(fn) ((uint64_t)(uintptr_t)(fn))
+
 void emit(transcribe_log_level level, const char *message);
+void tb_log_error(const uint8_t *bytes, size_t size);
+void tb_log_warning(const uint8_t *bytes, size_t size);
+bool tb_aborted(void);
+transcribe_ffi_Callbacks result_callbacks(void);
 Status checked_call(int status);
 char *copy_text(const uint8_t *bytes, size_t size);
 
@@ -127,7 +133,4 @@ void end_stream(Stream *stream);
 Status validate_run(Session *s, const Run *params, Run *out);
 Status validate_stream_vocabulary(const Session *s, const Run *params);
 Status finish_result(Result *r, const Model *model, transcribe_timestamp_kind requested, int samples);
-#ifdef __APPLE__
-void asr_set_abort_callback(transcribe_abort_callback cb, void *userdata);
-#endif
 bool finite_pcm(const float *pcm, int n);

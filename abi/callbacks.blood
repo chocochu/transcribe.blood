@@ -1,0 +1,57 @@
+namespace transcribe_ffi
+
+// Function-pointer table supplied by the C ABI layer so transcribe_ffi links
+// cleanly as a standalone --emit cdylib (required on Windows) with no circular
+// symbol references back into the C facade.
+@repr(C)
+pub struct Callbacks {
+    pub log_error: u64
+    pub log_warning: u64
+    pub metadata: u64
+    pub language: u64
+    pub qwen: u64
+    pub parakeet: u64
+    pub vad_model: u64
+    pub whisper: u64
+    pub tiny: u64
+    pub cohere: u64
+    pub word: u64
+    pub segment: u64
+    pub chunk: u64
+    pub timings: u64
+    pub token: u64
+    pub text: u64
+    pub aborted: u64
+    pub vocabulary: u64
+    pub vad_aborted: u64
+    pub vad_result: u64
+    pub vad_segment: u64
+}
+
+priv shareable extern service IndirectAbort {
+    @indirect fn aborted(fp: u64) -> bool;
+}
+
+priv extern service Indirect {
+    @indirect fn log(fp: u64, message: [u8]);
+    @indirect fn metadata(fp: u64, out: u64, key: [u8], value: [u8]);
+    @indirect fn language(fp: u64, out: u64, code: [u8]);
+    @indirect fn qwen(fp: u64, out: u64, detect: bool, ctx: u32, kv_elements: u64, hop: u32);
+    @indirect fn parakeet(fp: u64, out: u64, streaming: bool, detect: bool, long_form: bool);
+    @indirect fn vad_model(fp: u64, out: u64, handle: u64);
+    @indirect fn whisper_model(fp: u64, out: u64, detect: bool, translate: bool, timestamps: bool);
+    @indirect fn notify(fp: u64, out: u64);
+    @indirect fn word(fp: u64, out: u64, count: u64, start: i64, end: i64, segment: u32, text: [u8]);
+    @indirect fn segment(fp: u64, out: u64, count: u64, start: i64, end: i64, text: [u8]);
+    @indirect fn chunk(fp: u64, out: u64, count: u64, start: i64, end: i64, temperature: f32,
+                       compression: f32, avg_logprob: f32, no_speech_prob: f32, no_speech: bool, fallbacks: i32);
+    @indirect fn timings(fp: u64, out: u64, mel: u64, encode: u64, decode: u64);
+    @indirect fn token(fp: u64, out: u64, capacity: u64, id: u32, p: f32, start: i64, end: i64,
+                       part: u32, starts: bool, piece: [u8]);
+    @indirect fn text(fp: u64, out: u64, text: [u8], raw: [u8], language: [u8]);
+    @indirect fn vocabulary(fp: u64, address: u64, index: u32) -> std.ffi.CStr;
+    @indirect fn vad_aborted(fp: u64, session: u64) -> bool;
+    @indirect fn vad_result(fp: u64, session: u64, first: u64, probs: [f32], n: u64,
+                            encode: u64, decode: u64) -> bool;
+    @indirect fn vad_segment(fp: u64, session: u64, i: u64, start: u64, end: u64);
+}
