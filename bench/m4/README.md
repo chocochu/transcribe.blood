@@ -85,7 +85,7 @@ In the [Qwen3-ASR TSV](qwen-live.tsv), filter `blood_commit` to `c81a4de` for th
 
 ### Repeat the comparison
 
-From the project root, use Blood 0.0.26, Apple Clang, Git, Ninja, FFmpeg and `uv`. Save the linked Q8_0 file as `.m2/base17.gguf` or pass `--base`. The [runner](qwen_live.py) verifies the model digest, fetches only the selected dataset's sources, and writes plans, logs, binary hashes and a paired TSV into a new local folder. Audio and weights stay out of Git. Run one GPU job at a time.
+From the project root, use Blood 0.0.28, Apple Clang, Git, Ninja, FFmpeg and `uv`. Save the linked Q8_0 file as `.m2/base17.gguf` or pass `--base`. The [runner](qwen_live.py) verifies the model digest, fetches only the selected dataset's sources, and writes plans, logs, binary hashes and a paired TSV into a new local folder. Audio and weights stay out of Git. Run one GPU job at a time.
 
 ```sh
 set -eu

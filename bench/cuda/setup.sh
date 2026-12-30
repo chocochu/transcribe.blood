@@ -32,7 +32,7 @@ fi
 apt-get install -y -qq clang-18 lld-18 >/dev/null
 echo "export PATH=$root/.cuda/blood:/usr/lib/llvm-18/bin:\$PATH" > .cuda/env
 jobs=()
-fetch 48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6 blood.tar.gz \
+fetch 6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b blood.tar.gz \
     "https://github.com/anomalyco/blood/releases/download/v$blood/blood-$blood-linux-x86_64.tar.gz" & jobs+=($!)
 fetch 7a1a5b652e5ef85c82b721d10672fc9a2dbaab44e9bd3c65a69517bf53998c35 nvcc.tar.xz \
     "$nvidia/cuda_nvcc/linux-x86_64/cuda_nvcc-linux-x86_64-12.9.86-archive.tar.xz" & jobs+=($!)

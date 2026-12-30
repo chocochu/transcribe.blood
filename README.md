@@ -4,7 +4,7 @@
 
 <div align="center">
 
-**Local speech-to-text on Apple Silicon, rebuilt from scratch in [Blood `0.0.26`](https://blood-lang.org/) and Metal**
+**Local speech-to-text on Apple Silicon, rebuilt from scratch in [Blood `0.0.28`](https://blood-lang.org/) and Metal**
 
 Live dictation and file transcription · transcribe.cpp v0.6.0 C API · Offline inference
 
@@ -25,7 +25,7 @@ Live dictation and file transcription · transcribe.cpp v0.6.0 C API · Offline 
 </p>
 
 <p>
-  <b>transcribe.blood 0.1.0 alpha</b> · macOS 15+ · PRs welcome for <b>M1–M5 testing</b>, <b>new model families</b>, <b>quantizations</b>, and <b>CUDA/Vulkan</b>.
+  <b>transcribe.blood 0.1.1 alpha</b> · macOS 15+ · PRs welcome for <b>M1–M5 testing</b>, <b>new model families</b>, <b>quantizations</b>, and <b>CUDA/Vulkan</b>.
 </p>
 
 </div>
@@ -82,12 +82,12 @@ To skip downloads entirely, pass a [compatible GGUF](#supported-models) directly
 
 For the C library, [build the dylib](#use-an-existing-transcribecpp-client) or [unpack the full archive](packaging/INSTALL.md#verify-and-unpack).
 
-Use Git, Apple Clang with `#embed` support and [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26). From the project directory, use `./transcribe` in place of `transcribe` in the examples above.
+Use Git, Apple Clang with `#embed` support and [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28). From the project directory, use `./transcribe` in place of `transcribe` in the examples above.
 
 ```sh
-# 1. Install Blood 0.0.26 (skip if installed)
-curl -fsSL https://github.com/anomalyco/blood/raw/v0.0.26/tools/install/install.sh -o install.sh
-sh install.sh --version 0.0.26 && rm install.sh
+# 1. Install Blood 0.0.28 (skip if installed)
+curl -fsSL https://github.com/anomalyco/blood/raw/v0.0.28/tools/install/install.sh -o install.sh
+sh install.sh --version 0.0.28 && rm install.sh
 export PATH="$HOME/.blood/bin:$PATH"
 
 # 2. Clone & build

@@ -1,4 +1,4 @@
-# Install transcribe.blood 0.1.0 alpha
+# Install transcribe.blood 0.1.1 alpha
 
 Use an Apple Silicon Mac with macOS 15+ and Metal 3.2. Start with a **16 kHz mono WAV**.
 
