@@ -2,6 +2,7 @@
 #include <transcribe/extensions.h>
 #include "../../../shared/platform.h"
 #include <dlfcn.h>
+#include <inttypes.h>
 #include <limits.h>
 #include <math.h>
 #include <stdatomic.h>

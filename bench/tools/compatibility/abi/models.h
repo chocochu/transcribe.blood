@@ -36,7 +36,7 @@ static Caps describe(Model *m, const char *family) {
     CHECK(c.supports_streaming == unified && !c.supports_spec_decode && (!c.supports_translate || whisper));
     CHECK(c.max_timestamp_kind == (qwen ? TRANSCRIBE_TIMESTAMPS_NONE :
                                   whisper ? TRANSCRIBE_TIMESTAMPS_SEGMENT : TRANSCRIBE_TIMESTAMPS_TOKEN));
-    printf("capabilities %d %d %d %lld\n", c.max_timestamp_kind, c.supports_streaming,
+    printf("capabilities %d %d %d %" PRId64 "\n", c.max_timestamp_kind, c.supports_streaming,
            c.supports_language_detect, c.max_audio_ms);
     for (int i = 0; i < c.n_languages; ++i) {
         CHECK(c.languages[i] && *c.languages[i]);
@@ -146,19 +146,19 @@ static void rows(Session *s) {
         PAIR(segment);
         CHECK(!a.speaker_id && !b.speaker_id && a.first_word == b.first_word && a.n_words == b.n_words &&
               a.first_token == b.first_token && a.n_tokens == b.n_tokens);
-        printf("segment %lld %lld %d %d %d %d %s\n", a.t0_ms, a.t1_ms, a.first_word, a.n_words,
+        printf("segment %" PRId64 " %" PRId64 " %d %d %d %d %s\n", a.t0_ms, a.t1_ms, a.first_word, a.n_words,
                a.first_token, a.n_tokens, a.text);
     }
     for (int i = 0; i < nw; ++i) {
         PAIR(word);
         CHECK(a.seg_index == b.seg_index && a.first_token == b.first_token && a.n_tokens == b.n_tokens);
-        printf("word %lld %lld %d %d %d %s\n", a.t0_ms, a.t1_ms, a.seg_index, a.first_token, a.n_tokens, a.text);
+        printf("word %" PRId64 " %" PRId64 " %d %d %d %s\n", a.t0_ms, a.t1_ms, a.seg_index, a.first_token, a.n_tokens, a.text);
     }
     for (int i = 0; i < nt; ++i) {
         PAIR(token);
         CHECK(a.seg_index == b.seg_index && a.word_index == b.word_index && a.id == b.id);
         CHECK((isnan(a.p) && isnan(b.p)) || (a.p == b.p && a.p >= 0 && a.p <= 1));
-        printf("token %lld %lld %d %d %d %s\n", a.t0_ms, a.t1_ms, a.seg_index, a.word_index, a.id, a.text);
+        printf("token %" PRId64 " %" PRId64 " %d %d %d %s\n", a.t0_ms, a.t1_ms, a.seg_index, a.word_index, a.id, a.text);
     }
 #undef PAIR
     INIT(segment, small);
@@ -235,7 +235,7 @@ static void limits(Model *m, Session *s, Caps caps, const float *pcm, int n) {
     api.session_limits_init(&lim);
     OK(session_get_limits(s, &lim));
     CHECK(lim.effective_max_audio_ms == caps.max_audio_ms);
-    printf("limits %d %lld %lld\n", lim.effective_n_ctx, lim.effective_max_audio_ms, lim.max_kv_bytes);
+    printf("limits %d %" PRId64 " %" PRId64 "\n", lim.effective_n_ctx, lim.effective_max_audio_ms, lim.max_kv_bytes);
 #define REJECT_SESSION(field, v, code) do { \
     INIT(session_params, p); p.field = (v); other = POISON; \
     EXPECT(session_init(m, &p, &other), TRANSCRIBE_ERR_##code); CHECK(!other); \
@@ -554,9 +554,9 @@ static void stream(Session *s, const float *pcm, int n, transcribe_stream_commit
             INIT(token, row);
             OK(get_token(s, i, &row));
             CHECK(row.text && row.word_index == -1 && row.seg_index == 0 && row.t1_ms > row.t0_ms);
-            printf("live %d %lld %lld %s\n", row.id, row.t0_ms, row.t1_ms, row.text);
+            printf("live %d %" PRId64 " %" PRId64 " %s\n", row.id, row.t0_ms, row.t1_ms, row.text);
         }
-        printf("stream %d %d %d %d %d %lld %lld %s | %s | %s\n", policy, pos, final, revision,
+        printf("stream %d %d %d %d %d %" PRId64 " %" PRId64 " %s | %s | %s\n", policy, pos, final, revision,
                tokens, u.audio_committed_ms, u.buffered_ms, t.full_text, committed, tentative);
         if (final) {
             CHECK(api.stream_get_state(s) == TRANSCRIBE_STREAM_FINISHED && !api.was_truncated(s));

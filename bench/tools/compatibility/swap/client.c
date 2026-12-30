@@ -1,4 +1,5 @@
 // Compile once with the stock v0.6.0 headers and dylib. No dlopen or symbol shims.
+#define _GNU_SOURCE
 #include <transcribe.h>
 #include <transcribe/parakeet.h>
 #include "../../../shared/platform.h"
