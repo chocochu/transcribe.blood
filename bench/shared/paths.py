@@ -22,3 +22,8 @@ PROBE = CPP / f"probe/src/libtranscribe{SUFFIX}"
 
 # Blood builds.
 NATIVE = ROOT / ".native/bin"
+
+
+def is_pinned(commit, revision):
+    """Whether transcribe.cpp reports the pinned commit. Its Linux package, which setup verifies, names none."""
+    return commit == "unknown" if LINUX else len(commit) >= 7 and revision.startswith(commit)

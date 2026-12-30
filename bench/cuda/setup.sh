@@ -32,7 +32,7 @@ fi
 apt-get install -y -qq clang-18 lld-18 >/dev/null
 cat > .cuda/env <<EOF
 export PATH=$root/.cuda/blood:/usr/lib/llvm-18/bin:\$PATH
-export LD_LIBRARY_PATH=$root/.cuda/python/nvidia/cuda_runtime/lib:$root/.cuda/python/nvidia/cublas/lib
+export LD_LIBRARY_PATH=$root/.cuda/python/nvidia/cuda_runtime/lib:$root/.cuda/python/nvidia/cublas/lib:\${LD_LIBRARY_PATH:-}
 EOF
 jobs=()
 fetch 6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b blood.tar.gz \

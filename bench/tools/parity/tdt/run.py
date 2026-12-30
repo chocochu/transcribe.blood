@@ -30,6 +30,7 @@ from fixtures import (
 
 # Spawned timing workers inherit this path. Keep our run.py ahead of shared/run.py.
 sys.path.append(str(HERE.parents[2] / "shared"))
+from paths import is_pinned
 from score import align
 
 GOLDEN = HERE / "golden.jsonl"
@@ -53,8 +54,7 @@ def open_session(library, backend, logger=None):
     if Path(tc.library_path()).resolve() != library or tc.native_version() != "0.6.0":
         raise ValueError("Expected transcribe.cpp 0.6.0 ABI at " + str(library))
     if library in (STOCK.resolve(), PROBE.resolve()):
-        revision = tc.native_commit()
-        if len(revision) < 7 or not COMMIT.startswith(revision):
+        if not is_pinned(tc.native_commit(), COMMIT):
             raise ValueError("Stock library is not the pinned build")
     tc.set_log_callback(logger)
     with tc.Model(MODEL, backend=backend) as model, model.session(n_threads=THREADS) as session:

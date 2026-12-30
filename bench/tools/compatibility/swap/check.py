@@ -20,7 +20,7 @@ COMMIT = "fcdf11ce393741db1bf7a84c9d3b6d74c6684866"
 
 sys.path.insert(0, str(HERE.parents[3]))
 from bench.shared import corpus
-from bench.shared.paths import GPU, LINUX, MODELS, PROBE, ROOT, STOCK, UPSTREAM
+from bench.shared.paths import GPU, LINUX, MODELS, PROBE, ROOT, STOCK, UPSTREAM, is_pinned
 
 # The name an app linked against transcribe.cpp looks for. Its Linux package has no version in it.
 SONAME = "libtranscribe.so" if LINUX else "libtranscribe.0.6.dylib"
@@ -314,7 +314,7 @@ def main():
                         record.update(result=result, images=images)
                         validate(result, case, backend, frozen)
                         commit = result["commit"]
-                        if lib == STOCK and (len(commit) < 7 or not COMMIT.startswith(commit)):
+                        if lib == STOCK and not is_pinned(commit, COMMIT):
                             raise ValueError(f"Unexpected stock commit: {commit}")
                         if commits.setdefault(lib, commit) != commit:
                             raise ValueError(f"Native commit changed for {lib}")

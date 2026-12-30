@@ -26,7 +26,7 @@ from check import (
     sha,
 )
 from replay import SMOKE, manifest, reference, samples
-from paths import MODELS, PROBE, STOCK, UPSTREAM
+from paths import MODELS, PROBE, STOCK, UPSTREAM, is_pinned
 from score import gpu_ms, gpu_trials, p95, rtfx
 
 WORKLOADS = {"hk17": ("mix", "yue", 0), "unified": ("en", "en", 0), "unified-stream": ("en", "en", 320)}
@@ -143,7 +143,7 @@ def resident(client, library, model, lang, audio, *, stream=False, gpu=False):
             version, commit = header
             if version != "0.6.0":
                 raise ValueError(f"Unexpected version {version}")
-            if library in (STOCK, PROBE) and (len(commit) < 7 or not COMMIT.startswith(commit)):
+            if library in (STOCK, PROBE) and not is_pinned(commit, COMMIT):
                 raise ValueError(f"Unexpected stock commit {commit}")
 
             def submit(key, previous):

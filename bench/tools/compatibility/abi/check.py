@@ -145,7 +145,7 @@ def probe(directory, library, include, functions, args, expected=None):
     results, failed = {}, []
     for case in ["abi", "mask", *args.models]:
         cmd = [binary, library, case]
-        if case == "abi" and library == STOCK:
+        if case == "abi" and library == STOCK and not LINUX:
             cmd.append(REVISION)
         pcm = b""
         if case in MODELS:
