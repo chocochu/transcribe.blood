@@ -303,7 +303,7 @@ test "a CUDA product row has the same bits alone and in any batch" {
         let e = g.begin()?
         defer e.discard()
         let plane = m * n * 4
-        e.matmul(w.view(), 8, x.view(), y.view(), k.to_u32(), n.to_u32(), m.to_u32())?
+        e.dispatch("dec_batch_q8", [w.view(), x.view(), y.view()], [k.to_u32(), n.to_u32(), m.to_u32()], [1, 1, 1], [1, 1, 1])?
         for i in 0..m {
             e.matmul(w.view(), 8, x.view(i * k * 4), y.view(plane + i * n * 4), k.to_u32(), n.to_u32(), 1)?
         }

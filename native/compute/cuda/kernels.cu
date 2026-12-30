@@ -19,151 +19,87 @@ __device__ __forceinline__ unsigned short float_to_half(float f) {
     return h;
 }
 
-// Read `count` weights of one column, starting at `at` within a block of 32.
-// A Q8_0 weight times its scale fits in a float exactly.
-template <uint Count>
-__device__ __forceinline__ void load(const Q8 *w, uint k, uint col, uint block, uint at, float *out) {
-    const Q8 &b = w[u64(col) * (k / 32) + block];
-    const float d = half_to_float(b.d);
-    for (uint i = 0; i < Count; i += 2) {
-        const short pair = *(const short *)(b.q + at + i);
-        out[i] = float((signed char)(pair & 0xff)) * d;
-        out[i + 1] = float(pair >> 8) * d;
+// Weights `block * 32` to `block * 32 + 31` of one column, or zeros past the
+// end. Fetch the block early, prepare it once it is needed, then decode four at
+// a time. Q8_0 and half weights
+// are only 2-byte aligned. `mid` means they start in the middle of a word.
+__device__ __forceinline__ const uint *word_at(const void *p) { return (const uint *)((u64)p & ~3ull); }
+__device__ __forceinline__ bool mid_word(const void *p) { return (u64)p & 2; }
+
+template <typename W> struct Weights;
+
+template <> struct Weights<Q8> {
+    uint4 raw[3];
+    uint words[9], offset;
+    float scale;
+    __device__ __forceinline__ void fetch(const Q8 *w, uint k, uint col, uint block) {
+        const u64 at = (u64)(w + u64(col) * (k / 32) + block);
+        const uint4 *p = (const uint4 *)(at & ~15ull);
+        raw[0] = p[0];
+        raw[1] = p[1];
+        raw[2] = p[2];
+        offset = at & 15;
     }
-}
-template <uint Count>
-__device__ __forceinline__ void load(const Half *w, uint k, uint col, uint block, uint at, float *out) {
-    const uint first = block * 32 + at;
-    for (uint i = 0; i < Count; ++i)
-        out[i] = first + i < k ? half_to_float(w[u64(col) * k + first + i].v) : 0.0f;
-}
-template <uint Count>
-__device__ __forceinline__ void load(const float *w, uint k, uint col, uint block, uint at, float *out) {
-    const uint first = block * 32 + at;
-    for (uint i = 0; i < Count; ++i)
-        out[i] = first + i < k ? w[u64(col) * k + first + i] : 0.0f;
-}
+    __device__ __forceinline__ void prepare() {
+        const uint4 a = raw[0], b = raw[1], c = raw[2];
+        const uint all[12] = {a.x, a.y, a.z, a.w, b.x, b.y, b.z, b.w, c.x, c.y, c.z, c.w};
+        uint half[10];
+#pragma unroll
+        for (uint i = 0; i < 10; ++i) half[i] = offset & 8 ? all[i + 2] : all[i];
+#pragma unroll
+        for (uint i = 0; i < 9; ++i) words[i] = offset & 4 ? half[i + 1] : half[i];
+        scale = half_to_float((unsigned short)(offset & 2 ? words[0] >> 16 : words[0]));
+    }
+    // A weight times its scale fits in a float exactly.
+    __device__ __forceinline__ float4 four(uint i) const {
+        const uint q = offset & 2 ? words[i + 1] : words[i] >> 16 | words[i + 1] << 16;
+        return make_float4(float((signed char)q) * scale, float((signed char)(q >> 8)) * scale,
+                           float((signed char)(q >> 16)) * scale, float((signed char)(q >> 24)) * scale);
+    }
+};
 
-// Y[m,n] = X[m,k] * W[n,k]^T. Each output adds K in order within segments of
-// eight blocks, then adds the segments in order. Both kernels below follow
-// this, so a row does not depend on how many others share its batch.
-constexpr uint SEGMENT = 8;
-
-// One segment of K for one column and up to Rows rows.
-template <typename W, uint Rows>
-__device__ __forceinline__ void accumulate(const W *w, const float *x, uint k, uint m, uint row, bool active,
-                                           uint col, uint segment, float *acc) {
-    const uint blocks = (k + 31) / 32;
-    for (uint r = 0; r < Rows; ++r) acc[r] = 0.0f;
-    if (!active) return;
-    const uint end = min((segment + 1) * SEGMENT, blocks);
-    for (uint block = segment * SEGMENT; block < end; ++block) {
-        for (uint at = 0; at < 32; at += 8) {
-            float v[8];
-            load<8>(w, k, col, block, at, v);
-            const uint first = block * 32 + at;
-            for (uint r = 0; r < Rows; ++r) {
-                if (row + r >= m) break;
-                const float *src = x + u64(row + r) * k + first;
-                for (uint i = 0; i < 8; ++i)
-                    if (first + i < k) acc[r] = fmaf(src[i], v[i], acc[r]);
-            }
+template <> struct Weights<Half> {
+    uint words[17];
+    bool mid;
+    __device__ __forceinline__ void fetch(const Half *w, uint k, uint col, uint block) {
+        const uint first = block * 32, left = first < k ? k - first : 0;
+        const Half *b = w + u64(col) * k + first;
+        const uint *p = word_at(b);
+        mid = mid_word(b);
+#pragma unroll
+        for (uint i = 0; i < 17; ++i) {
+            // Halves before this word, counting the one ahead of the block.
+            const uint before = 2 * i, end = left + mid;
+            words[i] = before + 1 < end ? p[i] : before < end ? p[i] & 0xffff : 0;
         }
     }
+    __device__ __forceinline__ void prepare() {}
+    __device__ __forceinline__ float4 four(uint i) const {
+        const uint a = mid ? words[2 * i] >> 16 | words[2 * i + 1] << 16 : words[2 * i];
+        const uint b = mid ? words[2 * i + 1] >> 16 | words[2 * i + 2] << 16 : words[2 * i + 1];
+        return make_float4(half_to_float((unsigned short)a), half_to_float((unsigned short)(a >> 16)),
+                           half_to_float((unsigned short)b), half_to_float((unsigned short)(b >> 16)));
+    }
+};
+
+// Up to four floats from a row of k, or zeros past the end.
+__device__ __forceinline__ float4 four_of(const float *row, uint first, uint k) {
+    if (first + 4 <= k && !((u64)(row + first) & 15)) return *(const float4 *)(row + first);
+    return make_float4(first < k ? row[first] : 0.0f, first + 1 < k ? row[first + 1] : 0.0f,
+                       first + 2 < k ? row[first + 2] : 0.0f, first + 3 < k ? row[first + 3] : 0.0f);
 }
 
-// Up to eight rows: one thread per column and segment, reading weights once.
-template <typename W, uint Rows>
-__device__ __forceinline__ void mm_short(const W *w, const float *x, float *y, uint k, uint n, uint m, uint segments) {
-    __shared__ float sums[1024];
-    const uint cols = blockDim.x / segments;
-    const uint c = threadIdx.x % cols, segment = threadIdx.x / cols;
-    const uint col = blockIdx.x * cols + c, row = blockIdx.y * Rows;
-    float acc[Rows];
-    accumulate<W, Rows>(w, x, k, m, row, col < n, col, segment, acc);
-    // Rows share the staging area in turn, which bounds it for large K.
-    for (uint r = 0; r < Rows; ++r) {
-        sums[threadIdx.x] = acc[r];
-        __syncthreads();
-        if (segment == 0 && col < n && row + r < m) {
-            float total = sums[c];
-            for (uint s = 1; s < segments; ++s) total += sums[s * cols + c];
-            y[u64(row + r) * n + col] = total;
-        }
-        __syncthreads();
+template <> struct Weights<float> {
+    const float *column;
+    uint first, size;
+    __device__ __forceinline__ void fetch(const float *w, uint k, uint col, uint block) {
+        column = w + u64(col) * k;
+        first = block * 32;
+        size = k;
     }
-}
-
-// Larger batches: 32 rows by 64 columns, with 4 x 4 outputs per thread.
-template <typename W>
-__device__ __forceinline__ void mm_tile(const W *w, const float *x, float *y, uint k, uint n, uint m) {
-    __shared__ float4 xs[32][8], ws[64][8];
-    const uint t = threadIdx.x, row = blockIdx.y * 32, col = blockIdx.x * 64;
-    const uint r0 = t / 16 * 4, c0 = t % 16 * 4;
-    const bool active = row + r0 < m && col + c0 < n;
-    const uint blocks = (k + 31) / 32;
-    float acc[4][4], total[4][4];
-    for (uint r = 0; r < 4; ++r)
-        for (uint c = 0; c < 4; ++c) acc[r][c] = total[r][c] = 0.0f;
-
-    for (uint block = 0; block < blocks; ++block) {
-        // Eight inputs and sixteen weights per thread.
-        const uint xr = t / 4, xk = t % 4 * 8;
-        for (uint j = 0; j < 8; j += 4) {
-            const uint at = block * 32 + xk + j;
-            const float *src = x + u64(min(row + xr, m - 1)) * k + at;
-            xs[xr][(xk + j) / 4] = make_float4(at < k ? src[0] : 0.0f, at + 1 < k ? src[1] : 0.0f,
-                                               at + 2 < k ? src[2] : 0.0f, at + 3 < k ? src[3] : 0.0f);
-        }
-        const uint wc = t / 2, wk = t % 2 * 16;
-        float v[16];
-        load<16>(w, k, min(col + wc, n - 1), block, wk, v);
-        for (uint j = 0; j < 4; ++j)
-            ws[wc][wk / 4 + j] = make_float4(v[4 * j], v[4 * j + 1], v[4 * j + 2], v[4 * j + 3]);
-        __syncthreads();
-        if (active) {
-            for (uint j = 0; j < 8; ++j) {
-                float4 a[4], b[4];
-                for (uint i = 0; i < 4; ++i) { a[i] = xs[r0 + i][j]; b[i] = ws[c0 + i][j]; }
-                for (uint r = 0; r < 4; ++r) {
-                    for (uint c = 0; c < 4; ++c) {
-                        float s = acc[r][c];
-                        s = fmaf(a[r].x, b[c].x, s);
-                        s = fmaf(a[r].y, b[c].y, s);
-                        s = fmaf(a[r].z, b[c].z, s);
-                        acc[r][c] = fmaf(a[r].w, b[c].w, s);
-                    }
-                }
-            }
-            if (block % SEGMENT == SEGMENT - 1 || block + 1 == blocks) {
-                for (uint r = 0; r < 4; ++r) {
-                    for (uint c = 0; c < 4; ++c) {
-                        total[r][c] = block < SEGMENT ? acc[r][c] : total[r][c] + acc[r][c];
-                        acc[r][c] = 0.0f;
-                    }
-                }
-            }
-        }
-        __syncthreads();
-    }
-    for (uint r = 0; r < 4; ++r)
-        for (uint c = 0; c < 4; ++c)
-            if (row + r0 + r < m && col + c0 + c < n) y[u64(row + r0 + r) * n + col + c0 + c] = total[r][c];
-}
-
-#define PRODUCTS(TYPE, W) \
-    extern "C" __global__ void mm_one_##TYPE(const W *w, const float *x, float *y, uint k, uint n, uint m, uint s) { \
-        mm_short<W, 1>(w, x, y, k, n, m, s); \
-    } \
-    extern "C" __global__ void mm_short_##TYPE(const W *w, const float *x, float *y, uint k, uint n, uint m, uint s) { \
-        mm_short<W, 8>(w, x, y, k, n, m, s); \
-    } \
-    extern "C" __global__ void mm_tile_##TYPE(const W *w, const float *x, float *y, uint k, uint n, uint m, uint) { \
-        mm_tile<W>(w, x, y, k, n, m); \
-    }
-PRODUCTS(q8, Q8)
-PRODUCTS(f16, Half)
-PRODUCTS(f32, float)
+    __device__ __forceinline__ void prepare() {}
+    __device__ __forceinline__ float4 four(uint i) const { return four_of(column, first + 4 * i, size); }
+};
 
 // Every lane gets the same total, added in the same order for every warp.
 __device__ __forceinline__ float warp_sum(float v) {
@@ -171,6 +107,158 @@ __device__ __forceinline__ float warp_sum(float v) {
     for (uint d = 16; d; d >>= 1) v += __shfl_xor_sync(~0u, v, d);
     return v;
 }
+
+// Add all lanes of 32 values at once, halving the values each lane holds at
+// every step. Lane t ends up with warp_sum of value t in p[0].
+// Recursion instead of loops keeps the array in registers on older cards.
+template <uint Half, uint T = 0>
+__device__ __forceinline__ void fold(float *p, uint lane) {
+    const bool upper = lane & Half;
+    const float low = p[T], high = p[T + Half];
+    p[T] = (upper ? high : low) + __shfl_xor_sync(~0u, upper ? low : high, Half);
+    if constexpr (T + 1 < Half) fold<Half, T + 1>(p, lane);
+    else if constexpr (Half > 1) fold<Half / 2>(p, lane);
+}
+
+// Products read inputs in an order that gives neighboring lanes neighboring
+// values: [row][1024 of K][8 fours][32 blocks], as float4.
+__device__ __forceinline__ uint packed_at(uint four) { return four / 256 * 256 + four % 8 * 32 + four / 8 % 32; }
+
+extern "C" __global__ void mm_pack(const float *x, float4 *packed, uint k) {
+    const uint blocks = (k + 31) / 32, four = blockIdx.x * blockDim.x + threadIdx.x;
+    if (four >= blocks * 8) return;
+    const u64 stride = u64((blocks + 31) / 32) * 256;
+    packed[blockIdx.y * stride + packed_at(four)] = four_of(x + u64(blockIdx.y) * k, four * 4, k);
+}
+
+// Y[m,n] = X[m,k] * W[n,k]^T. A warp owns Cols columns and up to Rows rows,
+// with one lane per 32 values in K, so weights are read in order and once for
+// all rows. Every kernel adds the lanes of 1024 values as in warp_sum, then
+// those sums in order. A row thus has the same bits alone and in any batch,
+// which verifying drafts needs.
+//
+// Add one block of 32 values. `x` holds its inputs as eight fours, `step` apart,
+// and `stride` separates rows.
+template <uint Rows, uint Cols, typename W>
+__device__ __forceinline__ void add_block(Weights<W> *weights, const float4 *x, uint step, u64 stride, uint count,
+                                          float *acc) {
+#pragma unroll
+    for (uint c = 0; c < Cols; ++c) weights[c].prepare();
+#pragma unroll
+    for (uint i = 0; i < 8; ++i) {
+        float4 b[Cols];
+#pragma unroll
+        for (uint c = 0; c < Cols; ++c) b[c] = weights[c].four(i);
+#pragma unroll
+        for (uint r = 0; r < Rows; ++r) {
+            if (r >= count) continue;
+            const float4 a = x[r * stride + i * step];
+#pragma unroll
+            for (uint c = 0; c < Cols; ++c) {
+                float s = acc[r * Cols + c];
+                s = fmaf(a.x, b[c].x, s);
+                s = fmaf(a.y, b[c].y, s);
+                s = fmaf(a.z, b[c].z, s);
+                acc[r * Cols + c] = fmaf(a.w, b[c].w, s);
+            }
+        }
+    }
+}
+
+// One row and one column, for one or two matrices with the same input. Warps
+// split K into `parts` of 1024. Reading the input in place costs less than
+// packing it for one row.
+template <typename W, uint Matrices>
+__device__ __forceinline__ bool one_row(const W *const (&w)[Matrices], const float *x, uint k, uint n, uint parts,
+                                        uint &col, float (&total)[Matrices]) {
+    __shared__ float sums[8][Matrices];
+    const uint warp = threadIdx.x / 32, lane = threadIdx.x % 32, part = warp % parts;
+    const uint blocks = (k + 31) / 32;
+    col = blockIdx.x * (blockDim.x / 32 / parts) + warp / parts;
+#pragma unroll
+    for (uint i = 0; i < Matrices; ++i) total[i] = 0.0f;
+    for (uint first = 0; first < blocks; first += 32 * parts) {
+        const uint block = first + part * 32 + lane;
+        float acc[Matrices];
+#pragma unroll
+        for (uint i = 0; i < Matrices; ++i) acc[i] = 0.0f;
+        if (col < n && block < blocks) {
+            Weights<W> weights[Matrices];
+            float4 in[8];
+#pragma unroll
+            for (uint i = 0; i < Matrices; ++i) weights[i].fetch(w[i], k, col, block);
+#pragma unroll
+            for (uint i = 0; i < 8; ++i) in[i] = four_of(x, block * 32 + i * 4, k);
+#pragma unroll
+            for (uint i = 0; i < Matrices; ++i) add_block<1, 1>(&weights[i], in, 1, 0, 1, &acc[i]);
+        }
+#pragma unroll
+        for (uint i = 0; i < Matrices; ++i) {
+            acc[i] = warp_sum(acc[i]);
+            if (lane == 0) sums[warp][i] = acc[i];
+        }
+        __syncthreads();
+#pragma unroll
+        for (uint i = 0; i < Matrices; ++i)
+            if (part == 0 && lane == 0)
+                for (uint p = 0; p < parts; ++p) total[i] += sums[warp + p][i];
+        if (first + 32 * parts < blocks) __syncthreads();
+    }
+    return col < n && part == 0 && lane == 0;
+}
+template <typename W>
+__device__ __forceinline__ void mm_one(const W *w, const float *x, float *y, uint k, uint n, uint parts) {
+    const W *const matrices[] = {w};
+    uint col;
+    float total[1];
+    if (one_row<W, 1>(matrices, x, k, n, parts, col, total)) y[col] = total[0];
+}
+
+// Sixteen rows and four columns per warp. The input comes from mm_pack. The
+// warps of a block read the same 1024 inputs at a time, which fit in L1, and
+// neighboring blocks read the same weights, which then come from L2.
+template <typename W>
+__device__ __forceinline__ void mm_many(const W *w, const float4 *x, float *y, uint k, uint n, uint m) {
+    const uint warp = threadIdx.x / 32, lane = threadIdx.x % 32;
+    const uint col = (blockIdx.y * (blockDim.x / 32) + warp) * 4, row = blockIdx.x * 16;
+    if (col >= n) return;
+    const uint blocks = (k + 31) / 32;
+    const u64 stride = u64((blocks + 31) / 32) * 256;
+    x += row * stride + lane;
+    float total[2] = {0.0f, 0.0f};
+    for (uint block = lane; block < (blocks + 31) / 32 * 32; block += 32, x += 256) {
+        float acc[64];
+#pragma unroll
+        for (uint i = 0; i < 64; ++i) acc[i] = 0.0f;
+        if (block < blocks) {
+            Weights<W> weights[4];
+#pragma unroll
+            for (uint c = 0; c < 4; ++c) weights[c].fetch(w, k, min(col + c, n - 1), block);
+            add_block<16, 4>(weights, x, 32, stride, min(16u, m - row), acc);
+        }
+        fold<16>(acc, lane);
+        fold<16>(acc + 32, lane);
+        total[0] += acc[0];
+        total[1] += acc[32];
+    }
+#pragma unroll
+    for (uint half = 0; half < 2; ++half) {
+        const uint r = row + half * 8 + lane / 4, c = col + lane % 4;
+        if (r < m && c < n) y[u64(r) * n + c] = total[half];
+    }
+}
+
+#define PRODUCTS(TYPE, W) \
+    extern "C" __global__ void mm_one_##TYPE(const W *w, const float *x, float *y, uint k, uint n, uint parts) { \
+        mm_one<W>(w, x, y, k, n, parts); \
+    } \
+    extern "C" __global__ void mm_many_##TYPE(const W *w, const float4 *x, float *y, uint k, uint n, uint m) { \
+        mm_many<W>(w, x, y, k, n, m); \
+    }
+PRODUCTS(q8, Q8)
+PRODUCTS(f16, Half)
+PRODUCTS(f32, float)
+
 __device__ __forceinline__ float warp_max(float v) {
 #pragma unroll
     for (uint d = 16; d; d >>= 1) v = fmaxf(v, __shfl_xor_sync(~0u, v, d));
@@ -274,25 +362,11 @@ extern "C" __global__ void enc_norm(const float4 *x, const float4 *weight, const
 // Keys and values of a head span 256 bytes: 64 floats or 128 halves.
 struct alignas(8) Half4 { unsigned short v[4]; };
 struct alignas(8) Float2 { float v[2]; };
-__device__ __forceinline__ void unpack(const Half4 *p, float *out) {
-    const Half4 a = *p;
+__device__ __forceinline__ void unpack(Half4 a, float *out) {
     for (uint i = 0; i < 4; ++i) out[i] = half_to_float(a.v[i]);
 }
-__device__ __forceinline__ void unpack(const Float2 *p, float *out) {
-    const Float2 a = *p;
+__device__ __forceinline__ void unpack(Float2 a, float *out) {
     for (uint i = 0; i < 2; ++i) out[i] = a.v[i];
-}
-
-// Add all lanes of 32 values at once, halving the values each lane holds at
-// every step. Lane t ends up with the total of value t in p[0].
-// Recursion instead of loops keeps the array in registers on older cards.
-template <uint Half, uint T = 0>
-__device__ __forceinline__ void fold(float *p, uint lane) {
-    const bool upper = lane & Half;
-    const float low = p[T], high = p[T + Half];
-    p[T] = (upper ? high : low) + __shfl_xor_sync(~0u, upper ? low : high, Half);
-    if constexpr (T + 1 < Half) fold<Half, T + 1>(p, lane);
-    else if constexpr (Half > 1) fold<Half / 2>(p, lane);
 }
 
 // All pointers start at the head. `stride` counts elements of T per row.
@@ -304,14 +378,17 @@ __device__ __forceinline__ void attend(const float *q, const T *keys, const T *v
     for (uint i = 0; i < Width; ++i) { query[i] = q[lane * Width + i]; acc[i] = 0.0f; }
     for (uint start = 0; start < end; start += 32) {
         const uint n = min(32u, end - start);
+        // Request all 32 rows before using any. Masked rows repeat the last.
+        T row[32];
         float p[32], v[Width];
 #pragma unroll
+        for (uint t = 0; t < 32; ++t) row[t] = keys[u64(min(start + t, end - 1)) * stride + lane];
+#pragma unroll
         for (uint t = 0; t < 32; ++t) {
+            unpack(row[t], v);
             p[t] = 0.0f;
-            if (t < n) {
-                unpack(keys + u64(start + t) * stride + lane, v);
-                for (uint i = 0; i < Width; ++i) p[t] = fmaf(v[i], query[i], p[t]);
-            }
+#pragma unroll
+            for (uint i = 0; i < Width; ++i) p[t] = fmaf(v[i], query[i], p[t]);
         }
         fold<16>(p, lane);
         const float score = lane < n ? p[0] * scale : -FLT_MAX;
@@ -319,12 +396,13 @@ __device__ __forceinline__ void attend(const float *q, const T *keys, const T *v
         const float factor = expf(peak - top), w = lane < n ? expf(score - top) : 0.0f;
         for (uint i = 0; i < Width; ++i) acc[i] *= factor;
 #pragma unroll
+        for (uint t = 0; t < 32; ++t) row[t] = values[u64(min(start + t, end - 1)) * stride + lane];
+#pragma unroll
         for (uint t = 0; t < 32; ++t) {
             const float share = __shfl_sync(~0u, w, t);
-            if (t < n) {
-                unpack(values + u64(start + t) * stride + lane, v);
-                for (uint i = 0; i < Width; ++i) acc[i] = fmaf(v[i], share, acc[i]);
-            }
+            unpack(row[t], v);
+#pragma unroll
+            for (uint i = 0; i < Width; ++i) acc[i] = fmaf(v[i], share, acc[i]);
         }
         total = fmaf(total, factor, warp_sum(w));
         peak = top;
@@ -425,21 +503,13 @@ extern "C" __global__ void dec_swiglu(float4 *gate, const float4 *up, uint n) {
     gate[i] = make_float4(swiglu(g.x, u.x), swiglu(g.y, u.y), swiglu(g.z, u.z), swiglu(g.w, u.w));
 }
 
-// Both one-row projections and SwiGLU, with the additions of mm_short.
+// Both one-row projections and SwiGLU.
 extern "C" __global__ void dec_gate_pair(const Q8 *gate, const Q8 *up, const float *x, float *out,
-                                         uint k, uint n, uint segments) {
-    __shared__ float sums[2][1024];
-    const uint cols = blockDim.x / segments;
-    const uint c = threadIdx.x % cols, segment = threadIdx.x / cols, col = blockIdx.x * cols + c;
-    float g, u;
-    accumulate<Q8, 1>(gate, x, k, 1, 0, col < n, col, segment, &g);
-    accumulate<Q8, 1>(up, x, k, 1, 0, col < n, col, segment, &u);
-    sums[0][threadIdx.x] = g;
-    sums[1][threadIdx.x] = u;
-    __syncthreads();
-    if (segment != 0 || col >= n) return;
-    for (uint s = 1; s < segments; ++s) { g += sums[0][s * cols + c]; u += sums[1][s * cols + c]; }
-    out[col] = swiglu(g, u);
+                                         uint k, uint n, uint parts) {
+    const Q8 *const matrices[] = {gate, up};
+    uint col;
+    float total[2];
+    if (one_row<Q8, 2>(matrices, x, k, n, parts, col, total)) out[col] = swiglu(total[0], total[1]);
 }
 
 // The first of equal maxima wins.

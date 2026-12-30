@@ -144,6 +144,9 @@ typedef struct {
     pthread_mutex_t lock;
     Function *functions;
     Storage scratch;
+    // Inputs of batched products. Batches use it one at a time.
+    pthread_mutex_t submit;
+    Storage packed;
     bool log_times;
 } Gpu;
 
@@ -162,6 +165,7 @@ typedef struct {
     CUdeviceptr views[MAX_VIEWS];
     uint32_t args[MAX_WORDS]; // Integers or the bits of floats.
     uint32_t count, words, groups[3], threads[3];
+    int32_t packed; // The view that is the GPU's packing area, or -1.
 } Launch;
 
 // Launches wait here until commit. Abandoned batches never reach the GPU.
@@ -171,6 +175,10 @@ typedef struct {
     Launch *launches;
     Buffer **buffers;
     size_t count, capacity, held, held_capacity;
+    // The packing area this batch needs, and the input it holds now.
+    size_t packed_size;
+    View packed;
+    uint32_t packed_k, packed_rows;
     CUevent start, end;
     uint64_t submitted_ns;
     bool committed;
@@ -196,12 +204,14 @@ static void destroy_gpu(Gpu *g) {
         cuCtxSetCurrent(g->context);
         if (g->stream) cuStreamDestroy_v2(g->stream);
         if (g->scratch.ptr) cuMemFree_v2(g->scratch.ptr);
+        if (g->packed.ptr) cuMemFree_v2(g->packed.ptr);
         if (g->module) cuModuleUnload(g->module);
         cuCtxSetCurrent(NULL);
         cuDevicePrimaryCtxRelease_v2(g->device);
     }
     for (Function *f = g->functions, *next; f; f = next) { next = f->next; free(f); }
     pthread_mutex_destroy(&g->lock);
+    pthread_mutex_destroy(&g->submit);
     free(g);
 }
 
@@ -285,6 +295,7 @@ uint64_t asr_open(void) {
     Gpu *g = make(GPU, sizeof *g);
     if (!g) return 0;
     pthread_mutex_init(&g->lock, NULL);
+    pthread_mutex_init(&g->submit, NULL);
     const char *log_times = getenv("TRANSCRIBE_BLOOD_GPU_TIMES");
     g->log_times = log_times && !strcmp(log_times, "1");
     // CUDA_VISIBLE_DEVICES already selects and orders devices.
@@ -473,24 +484,31 @@ static bool grow(void **items, size_t *capacity, size_t need, size_t size) {
     return true;
 }
 
-static int32_t record(Batch *b, const char *name, const View *views, uint32_t count, const uint32_t *args,
+static bool append(Batch *b, const char *name, const View *views, uint32_t count, const uint32_t *args,
                       uint32_t words, const uint32_t groups[3], const uint32_t threads[3]) {
-    if (b->committed) return fail("CUDA batch already submitted");
-    if (groups[1] > 65535 || groups[2] > 65535) return fail("too many rows for %s", name);
+    if (b->committed) { fail("CUDA batch already submitted"); return false; }
+    if (groups[1] > 65535 || groups[2] > 65535) { fail("too many rows for %s", name); return false; }
     CUfunction fn = function(b->gpu, name);
     if (!fn || !grow((void **)&b->launches, &b->capacity, b->count + 1, sizeof *b->launches) ||
-        !grow((void **)&b->buffers, &b->held_capacity, b->held + count, sizeof *b->buffers)) return -1;
+        !grow((void **)&b->buffers, &b->held_capacity, b->held + count, sizeof *b->buffers)) return false;
     Launch *l = &b->launches[b->count++];
-    *l = (Launch){.fn = fn, .count = count, .words = words};
+    *l = (Launch){.fn = fn, .count = count, .words = words, .packed = -1};
     memcpy(l->args, args, words * sizeof *args);
     memcpy(l->groups, groups, sizeof l->groups);
     memcpy(l->threads, threads, sizeof l->threads);
     for (uint32_t i = 0; i < count; ++i) {
+        if (!views[i].raw) { l->packed = (int32_t)i; continue; }
         Buffer *buf = OBJ(Buffer, views[i].raw);
         l->views[i] = buf->storage.ptr + views[i].off;
         b->buffers[b->held++] = retain(buf);
     }
-    return 0;
+    return true;
+}
+
+static int32_t record(Batch *b, const char *name, const View *views, uint32_t count, const uint32_t *args,
+                      uint32_t words, const uint32_t groups[3], const uint32_t threads[3]) {
+    b->packed_rows = 0; // This may write to the packed input.
+    return append(b, name, views, count, args, words, groups, threads) ? 0 : -1;
 }
 
 static bool matrix_fits(View v, size_t rows, size_t stride) {
@@ -502,13 +520,13 @@ static bool overlap(View a, size_t bytes_a, View b, size_t bytes_b) {
     return a.raw == b.raw && a.off < b.off + bytes_b && b.off < a.off + bytes_a;
 }
 
-// Columns per block when each thread covers one segment of K.
-static uint32_t short_columns(uint32_t segments) {
-    return segments > 256 ? 1 : segments < 8 ? 32 : 256 / segments;
+// Warps that share a column of a one-row product, each with up to 1024 inputs at a time.
+static uint32_t column_parts(uint32_t k) {
+    uint32_t parts = 1 + (k - 1) / 1024;
+    return parts < 8 ? parts : 8;
 }
 
-// Both kernels add the products of each output in the same order, so a row
-// has identical bits whether it is computed alone or in a batch.
+// A row has the same bits alone and in any batch.
 int32_t asr_matmul(uint64_t enc, const View *w, uint32_t kind, const View *x, const View *y,
                    uint32_t k, uint32_t n, uint32_t m) {
     if (!k || !n || !m || (kind == 8 && k % 32)) return fail("invalid matrix dimensions");
@@ -523,19 +541,36 @@ int32_t asr_matmul(uint64_t enc, const View *w, uint32_t kind, const View *x, co
         return fail("matrix output overlaps input");
     const char *type = kind == 8 ? "q8" : kind == 1 ? "f16" : "f32";
     char name[32];
-    uint32_t segments = 1 + (k - 1) / 256;
-    // The short kernel holds one segment of K per thread, up to 1024 threads.
-    bool tile = m > 8 || segments > 1024;
-    uint32_t rows = tile ? 32 : m == 1 ? 1 : 8, cols = tile ? 64 : 1, lanes = 128;
-    if (!tile) {
-        cols = short_columns(segments);
-        lanes = cols * segments;
+    Batch *b = OBJ(Batch, enc);
+    snprintf(name, sizeof name, "mm_%s_%s", m == 1 ? "one" : "many", type);
+    if (m == 1) {
+        View views[] = {*w, *x, *y};
+        uint32_t parts = column_parts(k), columns = 8 / parts, args[] = {k, n, parts};
+        uint32_t groups[] = {1 + (n - 1) / columns, 1, 1}, threads[] = {32 * parts * columns, 1, 1};
+        if (!append(b, name, views, 3, args, 3, groups, threads)) return -1;
+        if (b->packed_rows && overlap(*y, y_stride, b->packed, (size_t)b->packed_rows * b->packed_k * 4)) b->packed_rows = 0;
+        return 0;
     }
-    snprintf(name, sizeof name, tile ? "mm_tile_%s" : rows == 1 ? "mm_one_%s" : "mm_short_%s", type);
-    uint32_t groups[] = {1 + (n - 1) / cols, 1 + (m - 1) / rows, 1}, threads[] = {lanes, 1, 1};
-    View views[] = {*w, *x, *y};
-    uint32_t args[] = {k, n, m, segments};
-    return record(OBJ(Batch, enc), name, views, 3, args, 4, groups, threads);
+    // Pack at most 512 rows at a time, which bounds the packing area.
+    for (uint32_t row = 0; row < m; row += 512) {
+        uint32_t rows = m - row < 512 ? m - row : 512, blocks = 1 + (k - 1) / 32;
+        View in = {x->raw, x->off + row * x_stride}, out = {y->raw, y->off + row * y_stride}, area = {0, 0};
+        if (b->packed_rows < rows || b->packed_k != k || b->packed.raw != in.raw || b->packed.off != in.off) {
+            size_t size = (size_t)rows * (1 + (blocks - 1) / 32) * 4096;
+            View views[] = {in, area};
+            uint32_t groups[] = {1 + (blocks - 1) / 32, rows, 1}, block[] = {256, 1, 1};
+            if (!append(b, "mm_pack", views, 2, &k, 1, groups, block)) return -1;
+            if (size > b->packed_size) b->packed_size = size;
+            b->packed = in;
+            b->packed_k = k;
+            b->packed_rows = rows;
+        }
+        View views[] = {*w, area, out};
+        uint32_t groups[] = {1 + (rows - 1) / 16, 1 + (n - 1) / 32, 1}, threads[] = {256, 1, 1}, args[] = {k, n, rows};
+        if (!append(b, name, views, 3, args, 3, groups, threads)) return -1;
+        if (overlap(out, rows * y_stride, b->packed, (size_t)b->packed_rows * k * 4)) b->packed_rows = 0;
+    }
+    return 0;
 }
 
 // Most kernels keep the grid that the models chose for Metal.
@@ -573,11 +608,11 @@ int32_t asr_dispatch(uint64_t enc, const uint8_t *name, size_t len, const View *
         case PRODUCT:
             return asr_matmul(enc, &views[0], kernels[i].kind, &views[1], &views[2], args[0], args[1], args[2]);
         case PAIR: {
-            uint32_t k = args[0], n = args[1], segments = 1 + (k - 1) / 256;
-            if (!k || k % 32 || !n || segments > 256) return fail("invalid matrix dimensions");
-            uint32_t cols = short_columns(segments);
-            uint32_t words3[] = {k, n, segments}, grid[] = {1 + (n - 1) / cols, 1, 1}, block[] = {cols * segments, 1, 1};
-            return record(b, key, views, (uint32_t)count, words3, 3, grid, block);
+            uint32_t k = args[0], n = args[1];
+            if (!k || k % 32 || !n) return fail("invalid matrix dimensions");
+            uint32_t parts = column_parts(k), cols = 8 / parts, pair[] = {k, n, parts};
+            uint32_t grid[] = {1 + (n - 1) / cols, 1, 1}, block[] = {32 * parts * cols, 1, 1};
+            return record(b, key, views, (uint32_t)count, pair, 3, grid, block);
         }
         // Metal has separate kernels for few rows. Here a warp per query
         // covers every row count, so a row always has the same bits.
@@ -614,8 +649,17 @@ uint64_t asr_commit(uint64_t enc) {
         check(cuEventRecord(b->start, g->stream), "cannot time the CUDA batch")) return 0;
     b->submitted_ns = now_ns();
     int32_t status = 0;
+    pthread_mutex_lock(&g->submit);
+    if (b->packed_size > g->packed.size) {
+        cuStreamSynchronize(g->stream);
+        if (g->packed.ptr) cuMemFree_v2(g->packed.ptr);
+        g->packed = (Storage){0};
+        status = check(cuMemAlloc_v2(&g->packed.ptr, b->packed_size), "cannot allocate GPU memory");
+        if (!status) g->packed.size = b->packed_size;
+    }
     for (size_t i = 0; i < b->count && !status; ++i) {
         Launch *l = &b->launches[i];
+        if (l->packed >= 0) l->views[l->packed] = g->packed.ptr;
         void *params[MAX_VIEWS + MAX_WORDS];
         for (uint32_t j = 0; j < l->count; ++j) params[j] = &l->views[j];
         for (uint32_t j = 0; j < l->words; ++j) params[l->count + j] = &l->args[j];
@@ -623,6 +667,7 @@ uint64_t asr_commit(uint64_t enc) {
                                       l->threads[2], 0, g->stream, params, NULL), "CUDA kernel failed to start");
     }
     if (!status) status = check(cuEventRecord(b->end, g->stream), "cannot time the CUDA batch");
+    pthread_mutex_unlock(&g->submit);
     if (status) {
         // Finish what did start before its buffers can be released.
         cuStreamSynchronize(g->stream);
