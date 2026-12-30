@@ -5,6 +5,7 @@ pub linear enum Checkpoint {
     Qwen(qwen.Engine)
     Parakeet(parakeet.Engine)
     Whisper(whisper.Engine)
+    Cohere(cohere.Engine)
     Tiny(tiny.Engine)
 }
 
@@ -71,6 +72,7 @@ pub fn Checkpoint.open(path: str, no_mmap: bool = false) -> Checkpoint needs { m
         "qwen3_asr" => .Qwen(qwen.Engine.init(gpu, file, weights.parse(head, len)?)?)
         "whisper" => .Whisper(whisper.Engine.init(gpu, file, whisperenc.parse(head, len)?)?)
         "parakeet" => .Parakeet(parakeet.Engine.init(gpu, file, weights.parse_parakeet(head, len)?)?)
+        "cohere_v2" => .Cohere(cohere.Engine.init(gpu, file, weights.parse_cohere(head, len)?)?)
         _ => fail transcribe.Error { kind: .UnsupportedArchitecture, message: "unsupported GGUF architecture '$arch'" }
     }
 }
@@ -80,6 +82,7 @@ pub fn Checkpoint.close(move c: Checkpoint) needs { metal.Api } {
         .Qwen(e) => qwen.Engine.close(move e)
         .Parakeet(e) => parakeet.Engine.close(move e)
         .Whisper(e) => whisper.Engine.close(move e)
+        .Cohere(e) => cohere.Engine.close(move e)
         .Tiny(_) => ()
     }
 }
@@ -89,6 +92,7 @@ pub fn Checkpoint.capabilities(c: Checkpoint) -> transcribe.Capabilities {
         .Qwen(e) => e.capabilities()
         .Parakeet(e) => e.capabilities()
         .Whisper(e) => e.capabilities()
+        .Cohere(e) => e.capabilities()
         .Tiny(e) => e.capabilities()
     }
 }
@@ -112,6 +116,11 @@ pub fn Checkpoint.as_unified(c: Checkpoint) -> view parakeet.Engine fails { tran
 pub fn Checkpoint.as_whisper(c: Checkpoint) -> view whisper.Engine fails { transcribe.Error } {
     if c is .Whisper(e) { return e }
     fail transcribe.Error { message: "expected Whisper" }
+}
+
+pub fn Checkpoint.as_cohere(c: Checkpoint) -> view cohere.Engine fails { transcribe.Error } {
+    if c is .Cohere(e) { return e }
+    fail transcribe.Error { message: "expected Cohere Transcribe" }
 }
 
 pub fn Checkpoint.as_tiny(c: Checkpoint) -> view tiny.Engine fails { transcribe.Error } {

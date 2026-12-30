@@ -98,6 +98,14 @@ void tb_tiny(uint64_t address) {
     m->long_form = true;
 }
 
+void tb_cohere(uint64_t address) {
+    Model *m = (Model *)address;
+    m->family = COHERE;
+    m->caps.supports_language_detect = true;
+    m->caps.max_timestamp_kind = TRANSCRIBE_TIMESTAMPS_SEGMENT;
+    m->long_form = true;
+}
+
 // Silero and TinyASR never use the GPU.
 static bool on_cpu(const Model *m) { return m->family == SILERO || m->family == TINYASR; }
 
@@ -177,7 +185,7 @@ bool transcribe_model_supports(const Model *m, transcribe_feature feature) {
         case TRANSCRIBE_FEATURE_CANCELLATION:
             return true;
         case TRANSCRIBE_FEATURE_VOCABULARY:
-            return m->family != TINYASR;
+            return m->family != TINYASR && m->family != COHERE;
         case TRANSCRIBE_FEATURE_CONTEXT_PROMPT:
             return m->family == QWEN || m->family == WHISPER;
         case TRANSCRIBE_FEATURE_INITIAL_PROMPT:

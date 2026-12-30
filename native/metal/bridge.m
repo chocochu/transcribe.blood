@@ -22,6 +22,8 @@ static const char source[] = {
 #embed "../whisperenc/encoder.metal"
     , '\n',
 #embed "../whisper/decoder.metal"
+    , '\n',
+#embed "../cohere/cohere.metal"
     , 0
 };
 

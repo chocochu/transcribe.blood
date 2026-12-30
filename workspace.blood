@@ -4,7 +4,7 @@ Workspace {
         "src", "cmd"
         "native/weights", "native/metal", "native/encoder", "native/decoder", "native/qwen"
         "native/conformer", "native/rnnt", "native/parakeet", "native/silero",
-        "native/whisperenc", "native/whisper", "native/tiny",
+        "native/whisperenc", "native/whisper", "native/tiny", "native/cohere",
         "native/engine", "native/cli"
         "abi", "bench/reference", "bench/m1", "bench/native"
     ]

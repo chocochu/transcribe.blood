@@ -324,7 +324,7 @@ priv fn frontend(g: metal.Gpu, file: metal.Buf, model: weights.Parakeet, pcm: [f
                  state: metal.Buf, stop: Atomic<u32>, mut trace: weights.Trace) -> u64
     needs { metal.Api } fails { transcribe.Error } {
     let start = std.perf.now_ns()
-    let data = log_mel(pcm, model.hp, t, stop)?
+    let data = log_mel(pcm, model.hp.frontend(), stop)?
     transcribe.check_cancelled(stop)?
     let mel = upload(g, data)?
     let elapsed = std.perf.now_ns() - start

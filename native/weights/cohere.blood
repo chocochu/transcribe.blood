@@ -1,0 +1,278 @@
+namespace weights
+
+/// Cohere Transcribe 2: a Conformer encoder with rotary attention and an
+/// autoregressive decoder that attends to its output.
+pub struct CohereConfig {
+    pub enc_n_layers: u32
+    pub enc_d_model: u32
+    pub enc_n_heads: u32
+    pub enc_head_dim: u32
+    pub enc_d_ff: u32
+    pub enc_rms_eps: f32
+    pub enc_rope_theta: f32
+    pub enc_conv_kernel: u32
+    pub enc_channels: u32
+    pub dec_n_layers: u32
+    pub dec_d_model: u32
+    pub dec_n_heads: u32
+    pub dec_n_kv_heads: u32
+    pub dec_d_ff: u32
+    pub dec_rms_eps: f32
+    pub dec_rope_theta: f32
+    pub vocab: u32
+    pub eos: u32
+    // Longest token sequence, including the prompt.
+    pub max_length: u32
+    pub mel: Frontend
+    // Recordings longer than chunk - overlap seconds are split at the
+    // quietest window in the last overlap seconds of each chunk. In samples.
+    pub chunk: u64
+    pub overlap: u64
+    pub energy_window: u64
+}
+
+/// The log-mel transform shared with Parakeet.
+@derive(Copy)
+pub struct Frontend {
+    pub bins: u32
+    pub rate: u32
+    pub window: u32
+    pub hop: u32
+    pub pre_emphasis: f32
+}
+
+pub struct Cohere {
+    pub hp: CohereConfig
+    pub variant: str
+    pub tensors: Map<str, Tensor>
+    pub tokens: Vec<str>
+    pub token_types: Vec<u32>
+    pub languages: Vec<str>
+    // Every token before the language: the fixed prefix and the default style.
+    pub prompt: Vec<u32>
+    pub language_ids: Vec<u32>
+    pub auto_language_id: u32
+    // Pieces of a long recording in these languages join without a space.
+    pub unspaced: Vec<str>
+}
+
+pub fn Cohere.tensor(m: Cohere, name: str) -> Tensor fails { transcribe.Error } { tensor(m.tensors, name)? }
+
+pub fn is_letter(c: std.text.Char) -> bool { classify(c) == .Letters }
+
+priv fn token_ids(m: Metadata, key: str, count: u64, vocab: u32) -> Vec<u32> fails { transcribe.Error } {
+    let e = entry(m, key)?
+    let a = e.as_array_info(m.head) ?? fail invalid(key)
+    if a.elem_type != .Int32 && a.elem_type != .Uint32 { fail invalid(key) }
+    if a.count == 0 || a.count > vocab || (count != 0 && a.count != count) { fail invalid(key) }
+    let reader = std.bytes.Reader.new(m.head[a.data_offset..])
+    let ids: Vec<u32> = []
+    for i in 0..a.count {
+        let id = reader.u32_le() ?? fail invalid(key)
+        if id >= vocab { fail invalid("$key[$i]") }
+        ids.push(id)
+    }
+    ids
+}
+
+priv fn positive(m: Metadata, key: str) -> f32 fails { transcribe.Error } {
+    let x = number(m, key)?
+    if x <= 0.0 { fail invalid(key) }
+    x
+}
+
+priv fn expect_dim(m: Metadata, key: str, want: u32) fails { transcribe.Error } {
+    let actual = dim(m, key)?
+    if actual != want {
+        fail transcribe.Error { kind: .UnsupportedVariant, message: "unsupported $key $actual, expected $want" }
+    }
+}
+
+priv fn expect_flag(m: Metadata, key: str, want: bool) fails { transcribe.Error } {
+    let actual = entry(m, key)?.as_bool(m.head) ?? fail invalid(key)
+    if actual != want { fail transcribe.Error { kind: .UnsupportedVariant, message: "unsupported $key $actual" } }
+}
+
+priv fn cohere_frontend(m: Metadata) -> Frontend fails { transcribe.Error } {
+    let fe = "stt.frontend"
+    expect(m, "$fe.type", "mel")?
+    expect(m, "$fe.window", "hann")?
+    expect(m, "$fe.normalize", "per_feature")?
+    expect(m, "$fe.pad_mode", "constant")?
+    expect(m, "stt.cohere_v2.frontend.mel_scale", "slaney")?
+    expect(m, "stt.cohere_v2.frontend.mel_norm", "slaney")?
+    expect_dim(m, "$fe.n_fft", 512)?
+    expect_dim(m, "$fe.sample_rate", transcribe.SAMPLE_RATE.to_u32())?
+    expect_dim(m, "$fe.win_length", 400)?
+    expect_dim(m, "$fe.hop_length", 160)?
+    expect_dim(m, "$fe.num_mels", 128)?
+    let mel = Frontend { bins: 128, rate: transcribe.SAMPLE_RATE.to_u32(), window: 400, hop: 160, pre_emphasis: number(m, "$fe.pre_emphasis")? }
+    if mel.pre_emphasis < 0.0 || mel.pre_emphasis > 1.0 { fail invalid("$fe.pre_emphasis") }
+    if number(m, "$fe.dither")? != 0.0 { fail invalid("$fe.dither") }
+    if number(m, "$fe.f_min")? != 0.0 { fail invalid("$fe.f_min") }
+    if number(m, "$fe.f_max")? != mel.rate.to_f32() / 2.0 { fail invalid("$fe.f_max") }
+    mel
+}
+
+priv fn cohere_config(m: Metadata) -> CohereConfig fails { transcribe.Error } {
+    let enc = "stt.cohere_v2.encoder"
+    let dec = "stt.cohere_v2.decoder"
+    let chunk = "stt.cohere_v2.chunk"
+    expect(m, "$enc.ffn_act", "swiglu_silu")?
+    expect(m, "$enc.norm", "rms_norm")?
+    expect(m, "$enc.rope_style", "neox")?
+    expect(m, "$enc.conv_act", "silu")?
+    expect(m, "$enc.subsampling_act", "silu")?
+    expect(m, "$dec.ffn_act", "swiglu_silu")?
+    expect(m, "$dec.rope_style", "neox")?
+    expect(m, "stt.cohere_v2.generation.strategy", "greedy")?
+    for key in ["$enc.mlp_bias", "$enc.attention_output_bias", "$enc.qk_norm", "$enc.conv_bias", "$dec.qk_norm", "$dec.tied_head"] {
+        expect_flag(m, key, true)?
+    }
+    for key in ["$enc.attention_bias", "$dec.mlp_bias", "$dec.attention_bias"] { expect_flag(m, key, false)? }
+    expect_dim(m, "$enc.subsampling_factor", 8)?
+    expect_dim(m, "$enc.subsampling_kernel", 3)?
+    expect_dim(m, "$enc.subsampling_stride", 2)?
+    expect_dim(m, "$enc.num_mel_bins", 128)?
+    if number(m, "$enc.ffn_residual_scale")? != 0.5 { fail invalid("$enc.ffn_residual_scale") }
+    let seconds = positive(m, "$chunk.max_audio_clip_s")?
+    let overlap = positive(m, "$chunk.overlap_s")?
+    // The bound also keeps one chunk's activations within Metal's index range.
+    if seconds > 60.0 || overlap >= seconds { fail invalid("$chunk.max_audio_clip_s") }
+    let rate = transcribe.SAMPLE_RATE.to_f32()
+    let hp = CohereConfig {
+        enc_n_layers: dim(m, "$enc.n_layers")?
+        enc_d_model: dim(m, "$enc.d_model")?
+        enc_n_heads: dim(m, "$enc.n_heads")?
+        enc_head_dim: dim(m, "$enc.head_dim")?
+        enc_d_ff: dim(m, "$enc.d_ff")?
+        enc_rms_eps: positive(m, "$enc.rms_norm_eps")?
+        enc_rope_theta: positive(m, "$enc.rope_theta")?
+        enc_conv_kernel: dim(m, "$enc.conv_kernel")?
+        enc_channels: dim(m, "$enc.subsampling_channels")?
+        dec_n_layers: dim(m, "$dec.n_layers")?
+        dec_d_model: dim(m, "$dec.d_model")?
+        dec_n_heads: dim(m, "$dec.n_heads")?
+        dec_n_kv_heads: dim(m, "$dec.n_kv_heads")?
+        dec_d_ff: dim(m, "$dec.d_ff")?
+        dec_rms_eps: positive(m, "$dec.rms_norm_eps")?
+        dec_rope_theta: positive(m, "$dec.rope_theta")?
+        vocab: dim(m, "$dec.vocab_size")?
+        eos: token_id(m, "tokenizer.ggml.eos_token_id")?
+        max_length: dim(m, "stt.cohere_v2.generation.max_length")?
+        mel: cohere_frontend(m)?
+        chunk: (seconds * rate).to_u64()
+        overlap: (overlap * rate).to_u64()
+        energy_window: dim(m, "$chunk.energy_window_samples")?.to_u64()
+    }
+    // The kernels split heads into 32 lanes and widths into 128-value SIMD groups.
+    let d = hp.enc_d_model
+    if d % 128 != 0 || d > 4096 || hp.enc_head_dim % 32 != 0 || hp.enc_head_dim > 160 ||
+        d != hp.enc_n_heads.to_u64() * hp.enc_head_dim.to_u64() || hp.enc_d_ff > 16384 {
+        fail transcribe.Error { kind: .UnsupportedVariant, message: "unsupported Cohere encoder dimensions" }
+    }
+    if hp.enc_conv_kernel % 2 == 0 || hp.enc_conv_kernel > 63 { fail invalid("$enc.conv_kernel") }
+    if hp.enc_channels > 1024 { fail invalid("$enc.subsampling_channels") }
+    let h = hp.dec_d_model
+    expect_dim(m, "$dec.head_dim", 128)?
+    expect_dim(m, "$dec.cross_n_heads", hp.dec_n_heads)?
+    expect_dim(m, "$dec.encoder_d_model", d)?
+    if h % 128 != 0 || h > 4096 || h != hp.dec_n_heads.to_u64() * 128 || hp.dec_n_heads % hp.dec_n_kv_heads != 0 ||
+        hp.dec_d_ff % 4 != 0 || hp.dec_d_ff > 16384 {
+        fail transcribe.Error { kind: .UnsupportedVariant, message: "unsupported Cohere decoder dimensions" }
+    }
+    if hp.eos >= hp.vocab { fail invalid("tokenizer.ggml.eos_token_id") }
+    // The attention kernel reads one uninterrupted span of up to 1024 positions.
+    if hp.max_length > 1024 || hp.max_length > dim(m, "$dec.max_position_embeddings")? {
+        fail invalid("stt.cohere_v2.generation.max_length")
+    }
+    hp
+}
+
+priv fn check_cohere(tensors: Map<str, Tensor>, hp: CohereConfig) fails { transcribe.Error } {
+    let c = hp.enc_channels
+    let d = hp.enc_d_model
+    let f = hp.enc_d_ff
+    for i in [0u32, 2, 5] {
+        require_tensor(tensors, "enc.pre_encode.conv.$i.weight", [3, 3, 1, c])?
+        require_tensor(tensors, "enc.pre_encode.conv.$i.bias", [c])?
+    }
+    for i in [3u32, 6] {
+        require_tensor(tensors, "enc.pre_encode.conv.$i.weight", [1, 1, c, c])?
+        require_tensor(tensors, "enc.pre_encode.conv.$i.bias", [c])?
+    }
+    affine(tensors, "enc.pre_encode.out", c * 16, d)?
+    for i in 0..hp.enc_n_layers {
+        let p = "enc.blocks.$i"
+        for norm in ["norm_ff1", "norm_attn", "norm_conv", "norm_ff2"] { require_tensor(tensors, "$p.$norm.weight", [d], false, 16)? }
+        for ff in ["ff1", "ff2"] {
+            affine(tensors, "$p.$ff.gate_proj", d, f)?
+            affine(tensors, "$p.$ff.up_proj", d, f)?
+            affine(tensors, "$p.$ff.down_proj", f, d)?
+        }
+        for op in ["q", "k", "v"] { require_tensor(tensors, "$p.attn.linear_$op.weight", [d, d], true)? }
+        affine(tensors, "$p.attn.linear_out", d, d)?
+        for norm in ["q_norm", "k_norm"] { require_tensor(tensors, "$p.attn.$norm.weight", [hp.enc_head_dim])? }
+        affine(tensors, "$p.conv.pointwise1", d, 2 * d)?
+        affine(tensors, "$p.conv.pointwise2", d, d)?
+        require_tensor(tensors, "$p.conv.depthwise.weight", [hp.enc_conv_kernel, 1, d])?
+        require_tensor(tensors, "$p.conv.depthwise.bias", [d])?
+        for part in ["weight", "bias", "running_mean", "running_var"] { require_tensor(tensors, "$p.conv.bn.$part", [d])? }
+    }
+    require_tensor(tensors, "enc.final_norm.weight", [d], false, 16)?
+    let h = hp.dec_d_model
+    let kv = hp.dec_n_kv_heads * 128
+    require_tensor(tensors, "enc_dec_proj.weight", [d, h], true)?
+    require_tensor(tensors, "dec.embed.token.weight", [h, hp.vocab], true)?
+    require_tensor(tensors, "dec.final_norm.weight", [h], false, 16)?
+    for i in 0..hp.dec_n_layers {
+        let p = "dec.blocks.$i"
+        for norm in ["norm_self", "norm_cross", "norm_ff"] { require_tensor(tensors, "$p.$norm.weight", [h], false, 16)? }
+        for kind in ["self", "cross"] {
+            let width = if kind == "self" { kv } else { h }
+            require_tensor(tensors, "$p.${kind}_attn.q.weight", [h, h], true)?
+            require_tensor(tensors, "$p.${kind}_attn.k.weight", [h, width], true)?
+            require_tensor(tensors, "$p.${kind}_attn.v.weight", [h, width], true)?
+            require_tensor(tensors, "$p.${kind}_attn.out.weight", [h, h], true)?
+            for norm in ["q_norm", "k_norm"] { require_tensor(tensors, "$p.${kind}_attn.$norm.weight", [128], false, 16)? }
+        }
+        require_tensor(tensors, "$p.ffn.gate_proj.weight", [h, hp.dec_d_ff], true)?
+        require_tensor(tensors, "$p.ffn.up_proj.weight", [h, hp.dec_d_ff], true)?
+        require_tensor(tensors, "$p.ffn.down_proj.weight", [hp.dec_d_ff, h], true)?
+    }
+}
+
+pub fn parse_cohere(head: [u8], file_len: u64) -> Cohere fails { transcribe.Error } {
+    let info = inspect_header(head, file_len)?
+    let m = metadata(head, info)?
+    expect(m, "general.architecture", "cohere_v2")?
+    expect(m, "tokenizer.ggml.model", "bpe")?
+    let hp = cohere_config(m)?
+    let (tensors, file_type) = tensor_table(head, info)?
+    check_cohere(tensors, hp)?
+    check_preset(info, file_type, "Cohere")?
+    let prompt = "stt.cohere_v2.prompt"
+    let languages = strings(m, "$prompt.languages")?
+    let _ = unique("$prompt.languages", languages)?
+    let styles = strings(m, "$prompt.transcript_styles")?
+    let style_ids = token_ids(m, "$prompt.transcript_style_token_ids", styles.len(), hp.vocab)?
+    let style = read_text(m, "$prompt.default_transcript_style")?
+    let ids = token_ids(m, "$prompt.prefix_token_ids", 0, hp.vocab)?
+    let default = for i in 0..styles.len() { if styles[i] == style { break style_ids[i] } } else { fail invalid("$prompt.default_transcript_style") }
+    ids.push(default)
+    // Leave room for the language and at least one word.
+    if ids.len() > 16 || ids.len() + 2 > hp.max_length { fail invalid("$prompt.prefix_token_ids") }
+    let auto = token_id(m, "$prompt.auto_language_token_id")?
+    if auto >= hp.vocab { fail invalid("$prompt.auto_language_token_id") }
+    let vocab = hp.vocab.to_u64()
+    Cohere {
+        variant: read_text(m, "stt.variant")?
+        tensors
+        tokens: strings(m, "tokenizer.ggml.tokens", vocab)?
+        token_types: token_types(m, vocab)?
+        language_ids: token_ids(m, "$prompt.language_token_ids", languages.len(), hp.vocab)?
+        languages, prompt: ids, auto_language_id: auto
+        unspaced: strings(m, "stt.cohere_v2.no_space_languages")?
+        hp
+    }
+}

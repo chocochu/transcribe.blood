@@ -107,24 +107,25 @@ priv fn normalize_mel(mut row: [f32]) {
     for v in mut row { v = ((v.to_f64() - mean) * scale).to_f32() }
 }
 
-// NeMo centers the symmetric Hann window against zero-padded audio. Keep
-// the trailing zero frame in [mel, time] for tracing and buffered inference,
-// excluding it from the per-feature sample mean and variance in both modes.
-priv fn log_mel(pcm: [f32], hp: weights.ParakeetConfig, shape: Layout, stop: Atomic<u32>) -> Vec<f32>
+/// NeMo centers the symmetric Hann window against zero-padded audio. Keep
+/// the trailing zero frame in [mel, time] for tracing and buffered inference,
+/// excluding it from the per-feature sample mean and variance in both modes.
+pub fn log_mel(pcm: [f32], fe: weights.Frontend, stop: Atomic<u32>) -> Vec<f32>
     needs { metal.Api } fails { transcribe.Error } {
     transcribe.check_cancelled(stop)?
-    let hop = hp.fe_hop_length.to_u64()
-    let stride = shape.stride.to_u64()
-    let valid = stride - 1
+    let hop = fe.hop.to_u64()
+    let valid = pcm.len() / hop
+    if valid < 2 { fail transcribe.Error { kind: .InvalidInput, message: "at least ${2 * hop} samples of audio are required" } }
+    let stride = valid + 1
     let padded = Vec.filled<f64>(pcm.len() + 512, 0.0)
-    let alpha = hp.fe_pre_emphasis.to_f64()
+    let alpha = fe.pre_emphasis.to_f64()
     padded[256] = pcm[0].to_f64()
     for i in 1..pcm.len() {
         if i % 16384 == 0 { transcribe.check_cancelled(stop)? }
         padded[i + 256] = pcm[i].to_f64() - alpha * pcm[i - 1].to_f64()
     }
     let window: [f64; 512] = [0.0; 512]
-    let win = hp.fe_win_length.to_u64()
+    let win = fe.window.to_u64()
     for k in 0..win {
         window[(512 - win) / 2 + k] = 0.5 - 0.5 * std.f64.cos(std.f64.TAU * k.to_f64() / (win - 1).to_f64())
     }
@@ -135,8 +136,8 @@ priv fn log_mel(pcm: [f32], hp: weights.ParakeetConfig, shape: Layout, stop: Ato
         sin[k] = s
         cos[k] = c
     }
-    let bins = hp.fe_num_mels.to_u64()
-    let bank = slaney(bins, hp.fe_sample_rate)
+    let bins = fe.bins.to_u64()
+    let bank = slaney(bins, fe.rate)
     let mel = Vec.filled<f32>(bins * stride, 0.0)
     let power = [std.simd.f64x2.splat(0.0); 257]
     let t: u64 = 0

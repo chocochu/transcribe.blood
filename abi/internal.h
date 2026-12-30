@@ -47,7 +47,7 @@ struct Metadata {
     char *key, *value;
 };
 
-enum Family { PARAKEET, QWEN, WHISPER, SILERO, TINYASR };
+enum Family { PARAKEET, QWEN, WHISPER, SILERO, TINYASR, COHERE };
 
 transcribe_device_t cpu_device(void);
 

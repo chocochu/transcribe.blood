@@ -5,7 +5,7 @@ The native engine adapts the following MIT-licensed work.
 - [llama.blood](https://github.com/Heman10x-NGU/llama.blood/tree/43d65dd4480de96d230c98014667d6a70b69ea11) and its blood-metal bridge design for Metal execution, matrix multiplication, attention and the GPT-2 byte alphabet
 - [Hex Blood](https://github.com/anomalyco/hex/tree/0a365c77604412fd8587bb76c3f5b284c78567bf/libs/hex_dsp) for batched audio frames, the real FFT, RNN-T vector operations and SentencePiece decoding
 - [Silero VAD](https://github.com/snakers4/silero-vad/tree/5cd7945) for the 16 kHz model and speech segmentation algorithm
-- [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp/tree/fcdf11ce393741db1bf7a84c9d3b6d74c6684866) for the speech GGUF schemas, audio processing, Qwen prompts and stopping rules, the FastConformer graph, RNN-T state transitions and buffered streaming
+- [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp/tree/fcdf11ce393741db1bf7a84c9d3b6d74c6684866) for the speech GGUF schemas, audio processing, Qwen prompts and stopping rules, the FastConformer and Cohere Transcribe 2 graphs, RNN-T state transitions and buffered streaming
 - [miniz](https://github.com/handy-computer/transcribe.cpp/tree/fcdf11ce393741db1bf7a84c9d3b6d74c6684866/src/third_party/miniz) for the block size estimate used in Whisper's repetition check
 - [ggml](https://github.com/ggml-org/ggml) for Metal kernel algorithms and numerical conventions, including the ARM reduction order in [llamafile](https://github.com/Mozilla-Ocho/llamafile)
 

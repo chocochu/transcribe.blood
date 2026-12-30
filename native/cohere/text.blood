@@ -1,0 +1,79 @@
+namespace cohere
+
+// SentencePiece byte fallback, such as <0xE4>.
+priv fn byte_piece(piece: str) -> Option<u8> {
+    if piece.len() != 6 || !piece.starts_with("<0x") || piece.byte(5) != '>' { return .None }
+    let hi = std.enc.hex_nibble(piece.byte(3))?
+    let lo = std.enc.hex_nibble(piece.byte(4))?
+    .Some((hi << 4) | lo)
+}
+
+// A run of byte pieces is either whole characters or one mark for each byte.
+priv fn flush(mut out: str, mut bytes: Vec<u8>) {
+    if (try std.text.from_utf8_slice(bytes)) is .Ok(s) {
+        out.push(s)
+    } else {
+        for _ in 0..bytes.len() { out.push("\u{FFFD}") }
+    }
+    bytes.clear()
+}
+
+/// Text without control tokens or surrounding spaces.
+priv fn detokenize(pieces: [str], types: [u32], ids: [u32]) -> str {
+    let out = ""
+    let bytes: Vec<u8> = []
+    for id in ids {
+        // Unknown and control pieces.
+        if types[id] == 2 || types[id] == 3 { continue }
+        if byte_piece(pieces[id]) is .Some(b) {
+            bytes.push(b)
+            continue
+        }
+        flush(mut out, mut bytes)
+        out.push(pieces[id].replace("▁", " "))
+    }
+    flush(mut out, mut bytes)
+    out.trim().clone()
+}
+
+priv fn is_cjk(c: u32) -> bool {
+    (c >= 0x3040 && c <= 0x30ff) || (c >= 0x31f0 && c <= 0x31ff) || (c >= 0x3400 && c <= 0x4dbf) ||
+        (c >= 0x4e00 && c <= 0x9fff) || (c >= 0xf900 && c <= 0xfaff) || (c >= 0xff66 && c <= 0xff9d) || (c >= 0x20000 && c <= 0x323af)
+}
+
+/// Chinese and Japanese pieces join without a space. When the language was
+/// not given, go by whether most letters belong to those scripts.
+priv fn join(texts: Vec<str>, language: str, unspaced: [str]) -> str {
+    let tight = false
+    for code in unspaced { if code == language { tight = true } }
+    if language.is_empty() {
+        let letters: u64 = 0
+        let cjk: u64 = 0
+        for text in texts {
+            for c in text.chars() {
+                if !weights.is_letter(c) { continue }
+                letters += 1
+                if is_cjk(c) { cjk += 1 }
+            }
+        }
+        tight = 2 * cjk > letters
+    }
+    std.text.join(texts, if tight { "" } else { " " })
+}
+
+test "byte pieces join into characters and control pieces disappear" {
+    let pieces = ["<unk>", "<|endoftext|>", "▁Hé", "<0xE4>", "<0xBD>", "<0xA0>", "llo", "▁"]
+    let types = [2u32, 3, 1, 6, 6, 6, 1, 1]
+    assert detokenize(pieces, types, [2, 6, 3, 4, 5, 1, 7]) == "Héllo你"
+    assert detokenize(pieces, types, [2, 3, 4, 6]) == "Hé\u{FFFD}\u{FFFD}llo"
+    assert detokenize(pieces, types, [1, 0, 7]) == ""
+}
+
+test "pieces of a long recording join by language or script" {
+    let unspaced = ["ja", "zh"]
+    assert join(["one", "two"], "en", unspaced) == "one two"
+    assert join(["一二", "三"], "zh", unspaced) == "一二三"
+    assert join(["一二", "三 okay"], "", unspaced) == "一二 三 okay"
+    assert join(["一二三", "四"], "", unspaced) == "一二三四"
+    assert join(["안녕", "하세요"], "", unspaced) == "안녕 하세요"
+}

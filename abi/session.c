@@ -154,7 +154,9 @@ static Status recognize(Session *s, Result *r, const float *pcm, int n, uint64_t
     activate_callback(previous);
     release_model(s->model);
     bool partial = status == TRANSCRIBE_ERR_OUTPUT_TRUNCATED || status == TRANSCRIBE_ERR_OUTPUT_REPETITION;
-    if (status == TRANSCRIBE_OK || partial || (status == TRANSCRIBE_ERR_ABORTED && r->chunks.count)) {
+    // Cancelling keeps the windows or pieces that were already finished.
+    bool finished = r->chunks.count || (s->model->family == COHERE && r->text && *r->text);
+    if (status == TRANSCRIBE_OK || partial || (status == TRANSCRIBE_ERR_ABORTED && finished)) {
         Status saved = finish_result(r, s->model, timestamps, n);
         if (saved == TRANSCRIBE_OK) {
             if (partial) s->truncated = true;

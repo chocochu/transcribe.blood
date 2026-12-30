@@ -1,0 +1,240 @@
+namespace cohere
+
+// Each of the three 3x3 convolutions has stride two and padding one. Output
+// row i depends on mel frames 8i-7 to 8i+7, so tiles overlap by one row.
+priv const TILE: u32 = 128
+
+priv struct Encoder {
+    gpu: metal.Gpu
+    file: metal.Buf
+    model: view weights.Cohere
+    norms: metal.Buf
+    rows: u32
+    state: metal.Buf
+    tmp: metal.Buf
+    gate: metal.Buf
+    up: metal.Buf
+    qkv: metal.Buf
+    packed: Option<metal.Buf>
+}
+
+priv fn allocate(g: metal.Gpu, mut owned: Vec<metal.Buf>, bytes: u64) -> metal.Buf needs { metal.Api } fails { transcribe.Error } {
+    let b = g.buffer(bytes)?
+    owned.push(b)
+    b
+}
+
+priv fn release(owned: [metal.Buf]) needs { metal.Api } {
+    for b in owned { b.free() }
+}
+
+/// Fold each batch norm into one scale and one shift per channel, scales first.
+priv fn batch_norms(g: metal.Gpu, file: metal.Buf, model: weights.Cohere) -> metal.Buf needs { metal.Api } fails { transcribe.Error } {
+    let d = model.hp.enc_d_model.to_u64()
+    let out = g.buffer(model.hp.enc_n_layers.to_u64() * d * 8)?
+    errdefer out.free()
+    let scale = Vec.filled<f32>(d, 0.0)
+    let shift = Vec.filled<f32>(d, 0.0)
+    let mean = Vec.filled<f32>(d, 0.0)
+    let variance = Vec.filled<f32>(d, 0.0)
+    for i in 0..model.hp.enc_n_layers {
+        let p = "enc.blocks.$i.conv.bn"
+        file.read_f32(model.tensor("$p.weight")?.off, mut scale)?
+        file.read_f32(model.tensor("$p.bias")?.off, mut shift)?
+        file.read_f32(model.tensor("$p.running_mean")?.off, mut mean)?
+        file.read_f32(model.tensor("$p.running_var")?.off, mut variance)?
+        for j in 0..d {
+            scale[j] /= std.f32.sqrt(variance[j] + 1.0e-5)
+            shift[j] = std.f32.fma(-mean[j], scale[j], shift[j])
+        }
+        out.write_f32(i.to_u64() * d * 8, scale)?
+        out.write_f32(i.to_u64() * d * 8 + d * 4, shift)?
+    }
+    out
+}
+
+/// Output rows for this much audio, one per 80 ms.
+priv fn encoder_rows(samples: u64, hop: u32) -> u32 { ((samples / hop.to_u64() + 7) / 8).to_u32() }
+
+priv fn encoder(g: metal.Gpu, file: metal.Buf, model: weights.Cohere, norms: metal.Buf, rows: u32, mut owned: Vec<metal.Buf>)
+    -> Encoder needs { metal.Api } fails { transcribe.Error } {
+    let hp = model.hp
+    let n = rows.to_u64()
+    let d = hp.enc_d_model.to_u64()
+    let wide = std.num.max(hp.enc_d_ff, 2 * hp.enc_d_model).to_u64()
+    let packed = g.pack_buffer(n, std.num.max(wide, 16 * hp.enc_channels.to_u64()), 8)?
+    if packed is .Some(b) { owned.push(b) }
+    Encoder {
+        gpu: g, file, model, norms, rows, packed
+        state: allocate(g, mut owned, n * d * 4)?
+        tmp: allocate(g, mut owned, n * d * 4)?
+        gate: allocate(g, mut owned, n * wide * 4)?
+        up: allocate(g, mut owned, n * std.num.max(wide, 3 * d) * 4)?
+        qkv: allocate(g, mut owned, (n + 7) / 8 * 8 * d * 6)?
+    }
+}
+
+priv fn Encoder.at(s: Encoder, name: str) -> metal.View fails { transcribe.Error } { s.file.view(s.model.tensor(name)?.off) }
+
+priv fn Encoder.pack(s: Encoder, e: metal.Enc, x: metal.View, width: u32) -> Option<metal.View>
+    needs { metal.Api } fails { transcribe.Error } { e.pack(s.packed, x, width, s.rows)? }
+
+priv fn Encoder.product(s: Encoder, e: metal.Enc, name: str, x: metal.View, y: metal.View, packed: Option<metal.View> = .None)
+    needs { metal.Api } fails { transcribe.Error } {
+    let w = s.model.tensor("$name.weight")?
+    e.matmul(s.file.view(w.off), w.ggml_type, x, y, w.dims[0], w.dims[1], s.rows, packed)?
+}
+
+// Groups of 256 threads for one thread per value.
+priv fn each(e: metal.Enc, kernel: str, views: [metal.View], args: [u32], count: u32) needs { metal.Api } fails { transcribe.Error } {
+    e.dispatch(kernel, views, args, [(count + 255) / 256, 1, 1], [256, 1, 1])?
+}
+
+priv fn rms(e: metal.Enc, x: metal.View, residual: metal.View, weight: metal.View, out: metal.View, width: u32, eps: f32, rows: u32, add: bool)
+    needs { metal.Api } fails { transcribe.Error } {
+    e.dispatch("dec_rms", [x, residual, weight, out], [width, eps.to_bits(), if add { 1u32 } else { 0u32 }],
+               [rows, 1, 1], [width / 4, 1, 1])?
+}
+
+priv fn Encoder.normalize(s: Encoder, e: metal.Enc, name: str) needs { metal.Api } fails { transcribe.Error } {
+    let hp = s.model.hp
+    rms(e, s.state.view(), s.state.view(), s.at("$name.weight")?, s.tmp.view(), hp.enc_d_model, hp.enc_rms_eps, s.rows, false)?
+}
+
+priv fn Encoder.residual(s: Encoder, e: metal.Enc, name: str, x: metal.View, scale: f32) needs { metal.Api } fails { transcribe.Error } {
+    let d = s.model.hp.enc_d_model
+    s.product(e, name, x, s.tmp.view())?
+    each(e, "pk_residual", [s.state.view(), s.tmp.view(), s.at("$name.bias")?], [s.rows * d, d, scale.to_bits()], s.rows * d)?
+}
+
+priv fn Encoder.feed_forward(s: Encoder, e: metal.Enc, block: str, unit: str) needs { metal.Api } fails { transcribe.Error } {
+    s.normalize(e, "$block.norm_$unit")?
+    let f = s.model.hp.enc_d_ff
+    let p = "$block.$unit"
+    let packed = s.pack(e, s.tmp.view(), s.model.hp.enc_d_model)?
+    s.product(e, "$p.gate_proj", s.tmp.view(), s.gate.view(), packed)?
+    e.independent()
+    s.product(e, "$p.up_proj", s.tmp.view(), s.up.view(), packed)?
+    each(e, "co_swiglu", [s.gate.view(), s.up.view(), s.at("$p.gate_proj.bias")?, s.at("$p.up_proj.bias")?], [s.rows * f, f], s.rows * f)?
+    s.residual(e, "$p.down_proj", s.gate.view(), 0.5)?
+}
+
+priv fn Encoder.attention(s: Encoder, e: metal.Enc, block: str) needs { metal.Api } fails { transcribe.Error } {
+    s.normalize(e, "$block.norm_attn")?
+    let hp = s.model.hp
+    let p = "$block.attn"
+    let plane = s.rows.to_u64() * hp.enc_d_model.to_u64() * 4
+    let packed = s.pack(e, s.tmp.view(), hp.enc_d_model)?
+    let names = ["q", "k", "v"]
+    for i in 0..3 {
+        if i != 0 { e.independent() }
+        s.product(e, "$p.linear_${names[i]}", s.tmp.view(), s.up.view(i * plane), packed)?
+    }
+    let padded = (s.rows + 7) / 8 * 8
+    let half = padded.to_u64() * hp.enc_d_model.to_u64() * 2
+    for i in 0..2 {
+        if i != 0 { e.independent() }
+        e.dispatch("co_heads_half", [s.up.view(i * plane), s.at("$p.${names[i]}_norm.weight")?, s.qkv.view(i * half)],
+                   [hp.enc_head_dim, hp.enc_n_heads, s.rows, hp.enc_rms_eps.to_bits(), hp.enc_rope_theta.to_bits()],
+                   [hp.enc_n_heads, padded, 1], [32, 1, 1])?
+    }
+    let quarter = hp.enc_d_model / 4
+    e.independent()
+    each(e, "co_half", [s.up.view(2 * plane), s.qkv.view(2 * half)], [s.rows * quarter, padded * quarter], padded * quarter)?
+    e.dispatch("co_attention", [s.qkv.view(), s.qkv.view(half), s.qkv.view(2 * half), s.gate.view()],
+               [hp.enc_head_dim, hp.enc_n_heads, s.rows], [hp.enc_n_heads, padded / 8, 1], [128, 1, 1])?
+    s.residual(e, "$p.linear_out", s.gate.view(), 1.0)?
+}
+
+priv fn Encoder.convolution(s: Encoder, e: metal.Enc, block: str, layer: u32) needs { metal.Api } fails { transcribe.Error } {
+    s.normalize(e, "$block.norm_conv")?
+    let d = s.model.hp.enc_d_model
+    let p = "$block.conv"
+    let groups = [(d + 127) / 128, s.rows, 1]
+    s.product(e, "$p.pointwise1", s.tmp.view(), s.gate.view(), s.pack(e, s.tmp.view(), d)?)?
+    e.dispatch("pk_glu", [s.gate.view(), s.at("$p.pointwise1.bias")?, s.tmp.view()], [d, s.rows], groups, [128, 1, 1])?
+    let off = layer.to_u64() * d.to_u64() * 8
+    e.dispatch("pk_temporal", [s.tmp.view(), s.at("$p.depthwise.weight")?, s.at("$p.depthwise.bias")?, s.norms.view(off), s.gate.view()],
+               [d, s.rows, s.model.hp.enc_conv_kernel], groups, [128, 1, 1])?
+    each(e, "pk_silu", [s.gate.view(), s.norms.view(off + d.to_u64() * 4)], [s.rows * d, d], s.rows * d)?
+    s.residual(e, "$p.pointwise2", s.gate.view(), 1.0)?
+}
+
+// The two pointwise projections and the first convolution are matrix products.
+priv fn spatial_product(e: metal.Enc, w: metal.View, x: metal.View, y: metal.View, k: u32, channels: u32, pixels: u32)
+    needs { metal.Api } fails { transcribe.Error } {
+    e.dispatch("mm_f32", [w, x, y], [k, channels, pixels], [(channels + 63) / 64, (pixels + 31) / 32, 1], [128, 1, 1])?
+}
+
+priv fn subsample(s: Encoder, mel: metal.Buf, frames: u32, stop: Atomic<u32>) needs { metal.Api } fails { transcribe.Error } {
+    let c = s.model.hp.enc_channels
+    let bins = s.model.hp.mel.bins
+    let capacity = std.num.min(s.rows, TILE + 1).to_u64()
+    let pixels = capacity * 4 * (bins / 2).to_u64()
+    let width = c * (bins / 8)
+    let owned: Vec<metal.Buf> = []
+    defer release(owned)
+    let image = allocate(s.gpu, mut owned, 4 * pixels * c.to_u64())?
+    let scratch = allocate(s.gpu, mut owned, 4 * pixels * std.num.max(9, (c.to_u64() + 3) / 4))?
+    let flat = allocate(s.gpu, mut owned, 4 * width.to_u64() * s.rows.to_u64())?
+    let prefix = "enc.pre_encode.conv"
+    let groups = (c + 127) / 128
+    let first: u32 = 0
+    while first < s.rows {
+        transcribe.check_cancelled(stop)?
+        let skip: u32 = if first == 0 { 0 } else { 1 }
+        let start = (first - skip) * 8
+        let tile = std.num.min(frames - start, (TILE + skip) * 8)
+        let h = (tile + 1) / 2
+        let w = bins / 2
+        let e = s.gpu.begin()?
+        defer e.discard()
+        e.dispatch("pk_patch", [mel.view(), scratch.view()], [bins, tile, frames + 1, start], [(w + 63) / 64, h, 1], [64, 1, 1])?
+        spatial_product(e, s.at("$prefix.0.weight")?, scratch.view(), image.view(), 9, c, h * w)?
+        for layer in [2u32, 5] {
+            let shape = [c, w, h]
+            w /= 2
+            h = (h + 1) / 2
+            e.dispatch("co_spatial", [image.view(), s.at("$prefix.${layer - 2}.bias")?, s.at("$prefix.$layer.weight")?,
+                       s.at("$prefix.$layer.bias")?, scratch.view()], shape, [groups, w, h], [128, 1, 1])?
+            spatial_product(e, s.at("$prefix.${layer + 1}.weight")?, scratch.view(), image.view(), c, c, h * w)?
+        }
+        e.dispatch("co_flatten", [image.view(), s.at("$prefix.6.bias")?, flat.view(4 * first.to_u64() * width.to_u64())],
+                   [c, w, skip], [groups, w, h - skip], [128, 1, 1])?
+        let _ = e.submit()?
+        first += h - skip
+    }
+    let e = s.gpu.begin()?
+    defer e.discard()
+    s.product(e, "enc.pre_encode.out", flat.view(), s.state.view())?
+    let d = s.model.hp.enc_d_model
+    each(e, "enc_bias", [s.state.view(), s.at("enc.pre_encode.out.bias")?], [s.rows * d, d, 0], s.rows * d)?
+    let _ = e.submit()?
+}
+
+/// Write the audio's rows, projected to the decoder's width, to out.
+priv fn encode(s: Encoder, out: metal.Buf, stop: Atomic<u32>) needs { metal.Api } fails { transcribe.Error } {
+    let layers = s.model.hp.enc_n_layers
+    let pipeline = metal.Pipeline.new()
+    defer metal.Pipeline.close(move pipeline)
+    let first: u32 = 0
+    while first < layers {
+        transcribe.check_cancelled(stop)?
+        let end = std.num.min(first + 4, layers)
+        let e = s.gpu.overlap()?
+        defer e.discard()
+        for i in first..end {
+            let p = "enc.blocks.$i"
+            s.feed_forward(e, p, "ff1")?
+            s.attention(e, p)?
+            s.convolution(e, p, i)?
+            s.feed_forward(e, p, "ff2")?
+        }
+        if end == layers {
+            s.normalize(e, "enc.final_norm")?
+            s.product(e, "enc_dec_proj", s.tmp.view(), out.view())?
+        }
+        let _ = pipeline.submit(e, end == layers)?
+        first = end
+    }
+}

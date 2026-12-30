@@ -1,0 +1,258 @@
+namespace cohere
+
+priv struct Attention {
+    norm: metal.View
+    q_norm: metal.View
+    k_norm: metal.View
+    q: weights.Tensor
+    k: weights.Tensor
+    v: weights.Tensor
+    out: weights.Tensor
+}
+
+priv struct Block {
+    causal: Attention
+    cross: Attention
+    norm: metal.View
+    gate: weights.Tensor
+    up: weights.Tensor
+    down: weights.Tensor
+}
+
+/// Tensors looked up once per model, not once per token.
+priv struct Network {
+    file: metal.Buf
+    hp: weights.CohereConfig
+    embedding: weights.Tensor
+    norm: metal.View
+    blocks: Vec<Block>
+}
+
+priv fn network(file: metal.Buf, model: weights.Cohere) -> Network fails { transcribe.Error } {
+    let blocks: Vec<Block> = []
+    for i in 0..model.hp.dec_n_layers {
+        let p = "dec.blocks.$i"
+        blocks.push(Block {
+            causal: attention(file, model, p, "self")?
+            cross: attention(file, model, p, "cross")?
+            norm: file.view(model.tensor("$p.norm_ff.weight")?.off)
+            gate: model.tensor("$p.ffn.gate_proj.weight")?
+            up: model.tensor("$p.ffn.up_proj.weight")?
+            down: model.tensor("$p.ffn.down_proj.weight")?
+        })
+    }
+    Network {
+        file, blocks, hp: model.hp.clone()
+        embedding: model.tensor("dec.embed.token.weight")?
+        norm: file.view(model.tensor("dec.final_norm.weight")?.off)
+    }
+}
+
+priv fn attention(file: metal.Buf, model: weights.Cohere, block: str, kind: str) -> Attention fails { transcribe.Error } {
+    let p = "$block.${kind}_attn"
+    Attention {
+        norm: file.view(model.tensor("$block.norm_$kind.weight")?.off)
+        q_norm: file.view(model.tensor("$p.q_norm.weight")?.off)
+        k_norm: file.view(model.tensor("$p.k_norm.weight")?.off)
+        q: model.tensor("$p.q.weight")?
+        k: model.tensor("$p.k.weight")?
+        v: model.tensor("$p.v.weight")?
+        out: model.tensor("$p.out.weight")?
+    }
+}
+
+priv struct Decoder {
+    gpu: metal.Gpu
+    net: view Network
+    // Encoder rows, and the keys and values computed from them.
+    audio: metal.Buf
+    frames: u32
+    ids: metal.Buf
+    x: metal.Buf
+    norm: metal.Buf
+    residual: metal.Buf
+    qkv: metal.Buf
+    attended: metal.Buf
+    gate: metal.Buf
+    up: metal.Buf
+    logits: metal.Buf
+    cache: metal.Buf
+    // Bytes of one causal and one cross plane. Each layer has two of both.
+    causal_plane: u64
+    cross_plane: u64
+}
+
+priv fn decoder(g: metal.Gpu, net: Network, audio: metal.Buf, frames: u32, prompt: u64, mut owned: Vec<metal.Buf>)
+    -> Decoder needs { metal.Api } fails { transcribe.Error } {
+    let hp = net.hp
+    let h = hp.dec_d_model.to_u64()
+    let hidden = prompt * h * 4
+    // Attention may read the whole of the last eight-row tile.
+    let causal_plane = (hp.max_length.to_u64() + 7) / 8 * 8 * hp.dec_n_kv_heads.to_u64() * 256
+    let cross_plane = frames.to_u64() * h * 2
+    let wide = std.num.max(prompt * 3, frames.to_u64() * 2) * h * 4
+    Decoder {
+        gpu: g, net, audio, frames, causal_plane, cross_plane
+        ids: allocate(g, mut owned, hp.max_length.to_u64() * 4)?
+        x: allocate(g, mut owned, hidden)?
+        norm: allocate(g, mut owned, hidden)?
+        residual: allocate(g, mut owned, hidden)?
+        qkv: allocate(g, mut owned, wide)?
+        attended: allocate(g, mut owned, hidden)?
+        gate: allocate(g, mut owned, prompt * hp.dec_d_ff.to_u64() * 4)?
+        up: allocate(g, mut owned, prompt * hp.dec_d_ff.to_u64() * 4)?
+        logits: allocate(g, mut owned, hp.vocab.to_u64() * 4)?
+        cache: allocate(g, mut owned, net.blocks.len() * 2 * (causal_plane + cross_plane))?
+    }
+}
+
+priv fn Decoder.project(s: Decoder, e: metal.Enc, w: weights.Tensor, x: metal.View, y: metal.View, rows: u32)
+    needs { metal.Api } fails { transcribe.Error } {
+    e.matmul(s.net.file.view(w.off), w.ggml_type, x, y, w.dims[0], w.dims[1], rows)?
+}
+
+priv fn Decoder.normalize(s: Decoder, e: metal.Enc, weight: metal.View, rows: u32, add: bool)
+    needs { metal.Api } fails { transcribe.Error } {
+    rms(e, s.x.view(), s.residual.view(), weight, s.norm.view(), s.net.hp.dec_d_model, s.net.hp.dec_rms_eps, rows, add)?
+}
+
+priv fn Decoder.cross_view(s: Decoder, layer: u64, plane: u64) -> metal.View {
+    s.cache.view(s.net.blocks.len() * 2 * s.causal_plane + (2 * layer + plane) * s.cross_plane)
+}
+
+// The audio's keys and values stay the same for every token.
+priv fn Decoder.listen(s: Decoder, e: metal.Enc) needs { metal.Api } fails { transcribe.Error } {
+    let hp = s.net.hp
+    let values = s.cross_plane * 2
+    let quarter = s.frames * hp.dec_d_model / 4
+    for i in 0..s.net.blocks.len() {
+        let a = s.net.blocks[i].cross
+        s.project(e, a.k, s.audio.view(), s.qkv.view(), s.frames)?
+        e.independent()
+        s.project(e, a.v, s.audio.view(), s.qkv.view(values), s.frames)?
+        e.dispatch("co_heads_half", [s.qkv.view(), a.k_norm, s.cross_view(i, 0)],
+                   [128, hp.dec_n_heads, s.frames, hp.dec_rms_eps.to_bits(), 0], [hp.dec_n_heads, s.frames, 1], [32, 1, 1])?
+        e.independent()
+        each(e, "co_half", [s.qkv.view(values), s.cross_view(i, 1)], [quarter, quarter], quarter)?
+    }
+}
+
+// Joined Q8_0 matrices produce Q, K and V in one product.
+priv fn adjacent(a: weights.Tensor, b: weights.Tensor) -> bool {
+    a.ggml_type == 8 && b.ggml_type == 8 && a.off + a.byte_len == b.off
+}
+
+priv fn attend(e: metal.Enc, views: [metal.View], heads: u32, kv_heads: u32, rows: u32, past: u32) needs { metal.Api } fails { transcribe.Error } {
+    let parts = std.num.min(32, (past + rows + 31) / 32)
+    e.dispatch(if rows == 1 { "dec_step_one" } else { "dec_step" }, views, [heads, kv_heads, 1, past], [heads, rows, 1], [32 * parts, 1, 1])?
+}
+
+priv fn Decoder.causal(s: Decoder, e: metal.Enc, a: Attention, layer: u64, rows: u32, past: u32) needs { metal.Api } fails { transcribe.Error } {
+    let hp = s.net.hp
+    let row = rows.to_u64() * 4
+    let h = hp.dec_d_model.to_u64()
+    let kv = hp.dec_n_kv_heads.to_u64() * 128
+    let q = s.qkv.view()
+    let k = s.qkv.view(h * row)
+    let v = s.qkv.view((h + kv) * row)
+    if rows == 1 && adjacent(a.q, a.k) && adjacent(a.k, a.v) {
+        e.matmul(s.net.file.view(a.q.off), 8, s.norm.view(), q, hp.dec_d_model, (h + 2 * kv).to_u32(), 1)?
+    } else {
+        s.project(e, a.q, s.norm.view(), q, rows)?
+        e.independent()
+        s.project(e, a.k, s.norm.view(), k, rows)?
+        e.independent()
+        s.project(e, a.v, s.norm.view(), v, rows)?
+    }
+    let keys = s.cache.view(2 * layer * s.causal_plane)
+    let values = s.cache.view((2 * layer + 1) * s.causal_plane)
+    e.dispatch("dec_heads", [q, k, v, a.q_norm, a.k_norm, keys, values],
+               [hp.dec_n_heads, hp.dec_n_kv_heads, rows, past, hp.dec_rms_eps.to_bits(), hp.dec_rope_theta.to_bits()],
+               [hp.dec_n_heads + hp.dec_n_kv_heads, rows, 1], [32, 1, 1])?
+    attend(e, [q, keys, values, s.attended.view()], hp.dec_n_heads, hp.dec_n_kv_heads, rows, past)?
+    s.project(e, a.out, s.attended.view(), s.residual.view(), rows)?
+}
+
+// Every token sees all of the audio, as if it followed the last frame.
+priv fn Decoder.cross(s: Decoder, e: metal.Enc, a: Attention, layer: u64, rows: u32) needs { metal.Api } fails { transcribe.Error } {
+    let hp = s.net.hp
+    let row = hp.dec_d_model.to_u64() * 4
+    let queries = row * rows.to_u64()
+    s.project(e, a.q, s.norm.view(), s.qkv.view(), rows)?
+    e.dispatch("co_heads_float", [s.qkv.view(), a.q_norm, s.qkv.view(queries)],
+               [128, hp.dec_n_heads, rows, hp.dec_rms_eps.to_bits(), 0], [hp.dec_n_heads, rows, 1], [32, 1, 1])?
+    for i in 0..rows {
+        let off = i.to_u64() * row
+        if i != 0 { e.independent() }
+        attend(e, [s.qkv.view(queries + off), s.cross_view(layer, 0), s.cross_view(layer, 1), s.attended.view(off)],
+               hp.dec_n_heads, hp.dec_n_heads, 1, s.frames - 1)?
+    }
+    s.project(e, a.out, s.attended.view(), s.residual.view(), rows)?
+}
+
+// Read the tokens at past and write the next one after them.
+priv fn Decoder.forward(s: Decoder, e: metal.Enc, rows: u32, past: u32) needs { metal.Api } fails { transcribe.Error } {
+    let hp = s.net.hp
+    let h = hp.dec_d_model
+    let n = hp.dec_d_ff
+    e.dispatch("dec_embed", [s.ids.view(past.to_u64() * 4), s.net.file.view(s.net.embedding.off), s.x.view()],
+               [h, s.net.embedding.ggml_type], [(h + 255) / 256, rows, 1], [256, 1, 1])?
+    for i in 0..s.net.blocks.len() {
+        let b = s.net.blocks[i]
+        s.normalize(e, b.causal.norm, rows, i != 0)?
+        s.causal(e, b.causal, i, rows, past)?
+        s.normalize(e, b.cross.norm, rows, true)?
+        s.cross(e, b.cross, i, rows)?
+        s.normalize(e, b.norm, rows, true)?
+        if rows == 1 && b.gate.ggml_type == 8 && b.up.ggml_type == 8 {
+            e.dispatch("dec_gate_pair", [s.net.file.view(b.gate.off), s.net.file.view(b.up.off), s.norm.view(), s.gate.view()],
+                       [h, n], [n / 2, 1, 1], [128, 1, 1])?
+        } else {
+            s.project(e, b.gate, s.norm.view(), s.gate.view(), rows)?
+            e.independent()
+            s.project(e, b.up, s.norm.view(), s.up.view(), rows)?
+            each(e, "dec_swiglu", [s.gate.view(), s.up.view()], [rows * n / 4], rows * n / 4)?
+        }
+        s.project(e, b.down, s.gate.view(), s.residual.view(), rows)?
+    }
+    s.normalize(e, s.net.norm, rows, true)?
+    s.project(e, s.net.embedding, s.norm.view(((rows - 1) * h).to_u64() * 4), s.logits.view(), 1)?
+    e.dispatch("dec_argmax", [s.logits.view(), s.ids.view((past + rows).to_u64() * 4)], [hp.vocab], [1, 1, 1], [1024, 1, 1])?
+}
+
+/// The most likely token at each step, up to the end of text. The flag is
+/// set if the sequence reached its longest length first.
+priv fn generate(s: Decoder, prompt: [u32], stop: Atomic<u32>) -> (Vec<u32>, bool) needs { metal.Api } fails { transcribe.Error } {
+    let input = std.bytes.Bytes.with_capacity(prompt.len() * 4)
+    for id in prompt { input.push_u32_le(id) }
+    s.ids.write(0, input)?
+    let start = prompt.len().to_u32()
+    let limit = s.net.hp.max_length - start
+    let pipeline = metal.Pipeline.new()
+    defer metal.Pipeline.close(move pipeline)
+    let tokens: Vec<u32> = []
+    let raw: [u8; 4] = [0; 4]
+    // Each step reads its token straight from the previous one's output, so
+    // the GPU starts on the next while the CPU looks at the last.
+    for step in 0..limit {
+        transcribe.check_cancelled(stop)?
+        let e = s.gpu.overlap()?
+        defer e.discard()
+        if step == 0 {
+            s.listen(e)?
+            s.forward(e, start, 0)?
+        } else {
+            s.forward(e, 1, start + step - 1)?
+        }
+        let last = step + 1 == limit
+        let _ = pipeline.submit(e, last)?
+        while tokens.len() < (if last { limit } else { step }) {
+            s.ids.read((start.to_u64() + tokens.len()) * 4, mut raw)?
+            let id = std.bytes.load_u32_le(raw, 0)
+            if id >= s.net.hp.vocab { fail transcribe.Error { message: "invalid decoder argmax" } }
+            if id == s.net.hp.eos { return (tokens, false) }
+            tokens.push(id)
+        }
+    }
+    (tokens, true)
+}

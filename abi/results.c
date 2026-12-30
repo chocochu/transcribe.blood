@@ -165,6 +165,11 @@ Status finish_result(Result *r, const Model *model, transcribe_timestamp_kind re
         r->kind = requested == TRANSCRIBE_TIMESTAMPS_AUTO ? model->caps.max_timestamp_kind : requested;
         return TRANSCRIBE_OK;
     }
+    if (model->family == COHERE) {
+        r->kind = requested == TRANSCRIBE_TIMESTAMPS_AUTO ? model->caps.max_timestamp_kind : requested;
+        // Without timestamps the whole text becomes one segment below.
+        if (r->n_segments || !*r->text) return TRANSCRIBE_OK;
+    }
     if (model->family == TINYASR) {
         r->kind = requested == TRANSCRIBE_TIMESTAMPS_AUTO ? model->caps.max_timestamp_kind : requested;
         if (r->kind < TRANSCRIBE_TIMESTAMPS_WORD) {

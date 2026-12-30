@@ -67,15 +67,13 @@ test "normalization uses sample variance across valid frames and leaves the tail
         let hp = unified_config()
         let stop: Atomic<u32> = Atomic.new(0)
         let pcm: [f32; 511] = [0.0; 511]
-        let tiny = layout(hp, 320, weights.Window {})?
-        let silence = log_mel(pcm[..320], hp, tiny, stop)?
+        let silence = log_mel(pcm[..320], hp.frontend(), stop)?
         assert silence.len() == 3 * 128
         for x in silence { assert x == 0.0 }
         // The impulse is seen only by the third valid window. Even the
         // lowest band has a distinct nonzero response after pre-emphasis.
         pcm[400] = 1.0
-        let t = layout(hp, pcm.len(), weights.Window {})?
-        let mel = log_mel(pcm, hp, t, stop)?
+        let mel = log_mel(pcm, hp.frontend(), stop)?
         assert mel.len() == 4 * 128
         for i in 0..128 {
             let a = mel[4 * i]
@@ -87,7 +85,7 @@ test "normalization uses sample variance across valid frames and leaves the tail
             assert mel[4 * i + 3] == 0.0
         }
         stop.store(1, .Release)
-        let err = try log_mel(pcm, hp, t, stop)
+        let err = try log_mel(pcm, hp.frontend(), stop)
         assert err is .Err(e) && e.message == "cancelled"
     }
 }

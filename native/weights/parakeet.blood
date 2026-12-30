@@ -28,6 +28,10 @@ pub struct ParakeetConfig {
     pub fe_pre_emphasis: f32
 }
 
+pub fn ParakeetConfig.frontend(hp: ParakeetConfig) -> Frontend {
+    Frontend { bins: hp.fe_num_mels, rate: hp.fe_sample_rate, window: hp.fe_win_length, hop: hp.fe_hop_length, pre_emphasis: hp.fe_pre_emphasis }
+}
+
 pub struct Parakeet {
     pub hp: ParakeetConfig
     pub variant: str

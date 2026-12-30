@@ -54,6 +54,20 @@ priv fn catalog() -> Vec<Checkpoint> {
             sha256: "d5f32755d39a97df4300cd469b9b301c097dd018f550f83ab552d4715a38735c"
         }
         Checkpoint {
+            name: "cohere-nano"
+            title: "Cohere Transcribe 2 Nano, 14 languages"
+            size: 527_797_280
+            url: "https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf/resolve/e964315c3683c5c767418452ccce0819f455ac11/cohere-transcribe-2.0-nano-Q8_0.gguf"
+            sha256: "2afb16bce03e75f2c25aefc3dbc0eaba8734a98a6ddb3bba50147d6b6fcbcd89"
+        }
+        Checkpoint {
+            name: "cohere"
+            title: "Cohere Transcribe 2, 14 languages"
+            size: 2_352_361_856
+            url: "https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf/resolve/c5ee570b152bafdede71a08da15a10526d889209/cohere-transcribe-2.0-Q8_0.gguf"
+            sha256: "5541edf296d1c2eac72aa299d653ad750dc1161c8986e1a3df560c3f1507d9ca"
+        }
+        Checkpoint {
             name: "tinyasr-yue"
             title: "TinyASR Cantonese (CPU only)"
             size: 39_728_127

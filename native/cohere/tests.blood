@@ -1,0 +1,113 @@
+namespace cohere
+
+priv fn config() -> weights.CohereConfig {
+    weights.CohereConfig {
+        enc_n_layers: 24, enc_d_model: 768, enc_n_heads: 8, enc_head_dim: 96, enc_d_ff: 2304
+        enc_rms_eps: 2.4414062e-10, enc_rope_theta: 10000.0, enc_conv_kernel: 9, enc_channels: 256
+        dec_n_layers: 4, dec_d_model: 1024, dec_n_heads: 8, dec_n_kv_heads: 4, dec_d_ff: 3072
+        dec_rms_eps: 2.4414062e-10, dec_rope_theta: 10000.0, vocab: 16384, eos: 3, max_length: 512
+        mel: weights.Frontend { bins: 128, rate: 16000, window: 400, hop: 160, pre_emphasis: 0.97 }
+        chunk: 560_000, overlap: 80_000, energy_window: 1600
+    }
+}
+
+test "recordings over 35 seconds are cut at the first quietest window near each limit" {
+    let hp = config()
+    assert cuts([0.0; 320], hp) == [320]
+    let pcm = Vec.filled<f32>(1_200_000, 0.5)
+    assert cuts(pcm[..560_000], hp) == [560_000]
+    // Without a pause the first window of the search wins.
+    assert cuts(pcm[..560_001], hp) == [480_000, 560_001]
+    // A pause outside the search range does not count, one inside it does.
+    for i in 470_000..475_000 { pcm[i] = 0.0 }
+    for i in 502_400..504_000 { pcm[i] = 0.1 }
+    assert cuts(pcm, hp) == [502_400, 982_400, 1_200_000]
+}
+
+test "one row covers 80 ms of audio" {
+    assert encoder_rows(320, 160) == 1
+    assert encoder_rows(1280 + 159, 160) == 1
+    assert encoder_rows(1440, 160) == 2
+    assert encoder_rows(560_000, 160) == 438
+}
+
+// 70 rows need two blocks of keys and leave the last eight-row tile partly filled.
+test "encoder attention matches a direct evaluation with 96-wide heads" {
+    provide { metal.Api } {
+        let DIM: u64 = 96
+        let HEADS: u64 = 2
+        let ROWS: u64 = 70
+        let WIDTH: u64 = DIM * HEADS
+        let gpu = metal.Gpu.open()?
+        defer gpu.close()
+        let owned: Vec<metal.Buf> = []
+        defer release(owned)
+        let input = [Vec.filled<f32>(ROWS * WIDTH, 0.0) for _ in 0..3]
+        let seed: u32 = 7
+        for i in 0..3 {
+            for j in 0..ROWS * WIDTH {
+                seed = (seed * 1103 + 12_345) % 65_521
+                input[i][j] = seed.to_f32() / 32_760.0 - 1.0
+            }
+        }
+        let weight = [1.0f32 + 0.01 * i.to_f32() for i in 0..DIM]
+        let raw = allocate(gpu, mut owned, 3 * ROWS * WIDTH * 4)?
+        for i in 0..3 { raw.write_f32(i * ROWS * WIDTH * 4, input[i])? }
+        let scale = allocate(gpu, mut owned, DIM * 4)?
+        scale.write_f32(0, weight)?
+        let half: u64 = 72 * WIDTH * 2
+        let packed = allocate(gpu, mut owned, 3 * half)?
+        let out = allocate(gpu, mut owned, ROWS * WIDTH * 4)?
+        let e = gpu.begin()?
+        defer e.discard()
+        let eps: f32 = 1.0e-9
+        let theta: f32 = 10000.0
+        for i in 0..2 {
+            e.dispatch("co_heads_half", [raw.view(i * ROWS * WIDTH * 4), scale.view(), packed.view(i * half)],
+                       [96, 2, 70, eps.to_bits(), theta.to_bits()], [2, 72, 1], [32, 1, 1])?
+        }
+        each(e, "co_half", [raw.view(2 * ROWS * WIDTH * 4), packed.view(2 * half)], [70 * 48, 72 * 48], 72 * 48)?
+        e.dispatch("co_attention", [packed.view(), packed.view(half), packed.view(2 * half), out.view()],
+                   [96, 2, 70], [2, 9, 1], [128, 1, 1])?
+        let _ = e.submit()?
+        let actual = Vec.filled<f32>(ROWS * WIDTH, 0.0)
+        out.read_f32(0, mut actual)?
+
+        let rotated = [Vec.filled<f64>(ROWS * WIDTH, 0.0) for _ in 0..2]
+        for i in 0..2 {
+            for at in 0..ROWS * HEADS {
+                let x = input[i][at * DIM..(at + 1) * DIM]
+                let sum: f64 = 0.0
+                for v in x { sum += v.to_f64() * v.to_f64() }
+                let norm = 1.0 / std.f64.sqrt(sum / 96.0 + 1.0e-9)
+                for j in 0..DIM / 2 {
+                    let angle = (at / HEADS).to_f64() * std.f64.pow(10000.0, -2.0 * j.to_f64() / 96.0)
+                    let (s, c) = std.f64.sin_cos(angle)
+                    let a = x[j].to_f64() * norm * weight[j].to_f64()
+                    let b = x[j + DIM / 2].to_f64() * norm * weight[j + DIM / 2].to_f64()
+                    rotated[i][at * DIM + j] = a * c - b * s
+                    rotated[i][at * DIM + j + DIM / 2] = b * c + a * s
+                }
+            }
+        }
+        for row in [0u64, 1, 7, 8, 63, 64, 69] {
+            for head in 0..HEADS {
+                let q = (row * HEADS + head) * DIM
+                let probs: Vec<f64> = []
+                let total: f64 = 0.0
+                for t in 0..ROWS {
+                    let dot: f64 = 0.0
+                    for j in 0..DIM { dot += rotated[0][q + j] * rotated[1][(t * HEADS + head) * DIM + j] }
+                    let p = std.f64.exp(dot / std.f64.sqrt(96.0))
+                    probs.push(p)
+                    total += p
+                }
+                for j in 0..DIM {
+                    let want: f64 = 0.0
+                    for t in 0..ROWS { want += probs[t] / total * input[2][(t * HEADS + head) * DIM + j].to_f64() }
+                    assert (actual[q + j].to_f64() - want).abs() < 0.01
+                }
+            }
+        }
+    }
+}

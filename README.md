@@ -34,7 +34,7 @@ Live dictation and file transcription · transcribe.cpp v0.6.0 C API · Offline 
 
 | | `transcribe.blood` |
 | --- | --- |
-| **Models** | Unmodified `transcribe.cpp` GGUFs — **Qwen3-ASR**, **Parakeet**, **Whisper**, and CPU **Silero VAD** — plus **TinyASR** packs on the CPU (no `ggml`, no `transcribe.cpp`, no Python) |
+| **Models** | Unmodified `transcribe.cpp` GGUFs — **Qwen3-ASR**, **Parakeet**, **Whisper**, **Cohere Transcribe 2**, and CPU **Silero VAD** — plus **TinyASR** packs on the CPU (no `ggml`, no `transcribe.cpp`, no Python) |
 | **C ABI** | Drop-in `transcribe.cpp` v0.6.0 (`171` exported symbols) for C, Python, Swift, TypeScript, and Rust apps |
 | **Parity** | Identical transcripts across [41,260 recordings in eight datasets](bench/results/README.md#public-accuracy) and all paired live trials |
 | **Offline seal** | Engine & `libtranscribe.dylib` declare only `.Scheduler`, for CPU threads (zero `.Net`, zero `.Process`); **0 network symbols** verified by [check_seal.sh](packaging/check_seal.sh) |
@@ -64,6 +64,8 @@ The first run downloads the selected model from Hugging Face and verifies its SH
 | 25 European languages · [Parakeet Ultra][ultra] | `transcribe -m parakeet-ultra recording.wav` | 740 MB |
 | Multilingual · [Qwen3-ASR 1.7B][qwen] | `transcribe -m qwen recording.wav` | 2.19 GB |
 | Cantonese and English · [Koelony HK v2.1][qwen-hk] | `transcribe -m qwen-hk -l yue recording.wav` | 2.19 GB |
+| 14 languages, fast · [Cohere Transcribe 2 Nano][cohere-nano] | `transcribe -m cohere-nano recording.wav` | 528 MB |
+| 14 languages · [Cohere Transcribe 2][cohere] | `transcribe -m cohere recording.wav` | 2.35 GB |
 | Smallest, on the CPU · [TinyASR][tiny] Cantonese | `transcribe -m tinyasr-yue recording.wav` | 41 MB |
 | Smallest, on the CPU · [TinyASR][tiny] English, Russian, Ukrainian | `transcribe -m tinyasr-en-ru-uk -l en recording.wav` | 35 MB |
 | Smallest, on the CPU · [TinyASR][tiny] English, Spanish, Italian, Portuguese | `transcribe -m tinyasr-en-es-it-pt -l en recording.wav` | 33 MB |
@@ -158,6 +160,7 @@ Unmodified `transcribe.cpp` GGUF files (`Q8_0`, `F16`, or `F32`; Silero VAD uses
 | **Qwen3-ASR** | [`qwen3-asr-1.7b`][qwen] (base & [Koelony HK][qwen-hk]), `qwen3-asr-0.6b` | Compatible fine-tunes (`Q8_0`/`F16`/`F32`) | live dictation (400 ms), auto lang ID, offline | [bench/m2](bench/m2/README.md) · [bench/m4](bench/m4/README.md) |
 | **Parakeet** | [`unified-en-0.6b`][unified], [`tdt-0.6b-v3`][tdt], [`tdt-0.6b-ultra`][ultra] | `tdt-0.6b-v2`, `tdt-1.1b`, `rnnt-0.6b`, `rnnt-1.1b` (`Q8_0`/`F16`/`F32`) | buffered streaming (`unified`), token timestamps (C API), long files split at pauses (`ultra`), offline | [bench/m3](bench/m3/README.md) · [bench/tdt](bench/tdt/README.md) |
 | **Whisper** | [`whisper-base`][whisper] | `whisper-tiny`, `small`, `medium`, `large`, `large-v2`, `large-v3`, `large-v3-turbo`, `.en` (`Q8_0`/`F16`/`F32`) | segment timestamps (C API), auto lang ID, multi-window offline | [bench/whisper](bench/whisper/README.md) |
+| **Cohere Transcribe 2** | [`nano`][cohere-nano], [`cohere-transcribe-2.0`][cohere] | `F16`/`F32` | 14 languages, segment timestamps (C API), long files split at quiet moments, offline | [native/cohere](native/cohere/README.md) |
 | **TinyASR** | [`yue`][tiny], [`en-ru-uk`][tiny], [`en-es-it-pt`][tiny] *(CPU)* | The other packs of the same collection | word timestamps (C API), files split at pauses, language must be chosen when a pack has several | [native/tiny](native/tiny/README.md) |
 | **Silero VAD** | [`silero-vad-v6.2`][silero] *(`F32`, CPU)* | — | streaming & batch VAD, `--live --vad`, C API | [native/silero](native/silero/README.md) |
 
@@ -167,10 +170,12 @@ Unmodified `transcribe.cpp` GGUF files (`Q8_0`, `F16`, or `F32`; Silero VAD uses
 [tdt]: https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v3-gguf/blob/d8d8c32cb2017c57e5307767343e97870f8a7f53/parakeet-tdt-0.6b-v3-Q8_0.gguf
 [ultra]: https://huggingface.co/handy-computer/parakeet-ultra-gguf/blob/a1539be1b849ea7463b88343e5277b373d0c4ea9/parakeet-ultra-Q8_0.gguf
 [whisper]: https://huggingface.co/handy-computer/whisper-base-gguf/blob/42fcd2077de47c36d779309e0e91b76ec620f56d/whisper-base-Q8_0.gguf
+[cohere-nano]: https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf/blob/e964315c3683c5c767418452ccce0819f455ac11/cohere-transcribe-2.0-nano-Q8_0.gguf
+[cohere]: https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf/blob/c5ee570b152bafdede71a08da15a10526d889209/cohere-transcribe-2.0-Q8_0.gguf
 [tiny]: https://huggingface.co/TelegramMessenger/TinyASR/tree/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models
 [silero]: https://huggingface.co/handy-computer/silero-vad-v6.2-gguf/blob/a9b2d61c20ae4ddf3644edb34969e8185a485448/silero-vad-v6.2-F32.gguf
 
-Parity and benchmark claims apply to the **Verified & benchmarked** checkpoints of the GGUF families, TinyASR [differs slightly](native/tiny/README.md); additional variants share the same kernels and load-time invariant checks ([checkpoint.blood](native/engine/checkpoint.blood)). **Not yet supported:** Parakeet CTC heads, 4/5/6-bit quants, other `transcribe.cpp` families (Moonshine, Canary, Cohere, SenseVoice, Voxtral, Granite, GigaAM), diarization, standalone lang-ID, and turn detection.
+Parity and benchmark claims apply to the **Verified & benchmarked** checkpoints of the GGUF families, TinyASR [differs slightly](native/tiny/README.md); additional variants share the same kernels and load-time invariant checks ([checkpoint.blood](native/engine/checkpoint.blood)). **Not yet supported:** Parakeet CTC heads, 4/5/6-bit quants, other `transcribe.cpp` families (Moonshine, Canary, the first Cohere Transcribe, SenseVoice, Voxtral, Granite, GigaAM), diarization, standalone lang-ID, and turn detection.
 
 ## Use an existing transcribe.cpp client
 
@@ -193,7 +198,7 @@ TRANSCRIBE_LIBRARY="$lib" python3 app.py
 | **Compiled apps** | Create `ln -s libtranscribe.dylib lib/libtranscribe.0.6.dylib` and match `@rpath/libtranscribe.0.6.dylib` ([switch & rollback guide](packaging/INSTALL.md#switch-an-existing-v060-app-and-roll-back)); static clients need rebuilding |
 | **Bindings tested** | [C & Python](bench/swap/README.md), [Swift, TypeScript & Rust](bench/bindings/README.md) |
 | **Backend & threading** | Metal required, though TinyASR runs on up to 4 CPU threads; batches run serially; Parakeet predictor uses 1 CPU thread; Qwen rejects `TRANSCRIBE_KV_TYPE_F32` |
-| **Streaming & timestamps** | Buffered C API streaming on Unified only; Parakeet token times, TinyASR word times & Whisper segment times in C API (use `TRANSCRIBE_TIMESTAMPS_NONE` for CLI parity) |
+| **Streaming & timestamps** | Buffered C API streaming on Unified only; Parakeet token times, TinyASR word times, Whisper & Cohere segment times in C API (use `TRANSCRIBE_TIMESTAMPS_NONE` for CLI parity) |
 
 ## Embed in Blood
 

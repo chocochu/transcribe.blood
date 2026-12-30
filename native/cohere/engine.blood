@@ -1,0 +1,149 @@
+namespace cohere
+
+/// Cohere Transcribe 2. Every recording starts afresh, so cancelling one leaves nothing behind.
+pub linear struct Engine {
+    pub gpu: metal.Gpu
+    pub file: metal.Buf
+    pub model: weights.Cohere
+    priv net: Network
+    priv norms: metal.Buf
+}
+
+pub fn Engine.init(gpu: metal.Gpu, file: metal.Buf, move model: weights.Cohere) -> Engine needs { metal.Api } fails { transcribe.Error } {
+    let net = network(file, model)?
+    let norms = batch_norms(gpu, file, model)?
+    Engine { gpu, file, model: move model, net, norms }
+}
+
+pub fn Engine.close(move e: Engine) needs { metal.Api } {
+    let Engine { gpu, file, model: _model, net: _net, norms } = move e
+    norms.free()
+    file.free()
+    gpu.close()
+}
+
+pub fn Engine.capabilities(e: Engine) -> transcribe.Capabilities {
+    transcribe.Capabilities {
+        variant: e.model.variant.clone()
+        preview: .Disabled
+        languages: e.model.languages.clone()
+        detect_language: true
+        max_samples: std.i32.MAX.to_u64()
+    }
+}
+
+/// One stretch of the recording, in samples.
+pub struct Part {
+    pub text: str
+    pub start: u64
+    pub end: u64
+}
+
+pub struct Output {
+    pub transcript: transcribe.Transcript = transcribe.Transcript { text: "", language: "" }
+    pub parts: Vec<Part> = []
+    /// Some part ran out of room before its text ended.
+    pub truncated: bool = false
+}
+
+// The start of the quietest window. The first of equals wins.
+priv fn quietest(pcm: [f32], window: u64) -> u64 {
+    if pcm.len() <= window { return pcm.len() / 2 }
+    let best = std.f32.INFINITY
+    let at: u64 = 0
+    let i: u64 = 0
+    while i < pcm.len() - window {
+        let sum: f64 = 0.0
+        for x in pcm[i..i + window] { sum += (x * x).to_f64() }
+        let mean = (sum / window.to_f64()).to_f32()
+        if mean < best {
+            best = mean
+            at = i
+        }
+        i += window
+    }
+    at
+}
+
+// Ends of the pieces that a recording is cut into.
+priv fn cuts(pcm: [f32], hp: weights.CohereConfig) -> Vec<u64> {
+    let ends: Vec<u64> = []
+    let at: u64 = 0
+    while pcm.len() - at > hp.chunk {
+        let from = at + hp.chunk - hp.overlap
+        at = std.num.max(at + 1, from + quietest(pcm[from..at + hp.chunk], hp.energy_window))
+        ends.push(at)
+    }
+    ends.push(pcm.len())
+    ends
+}
+
+/// `language` may be empty to let the model decide. It does not say which one it heard.
+pub fn Engine.run(e: Engine, pcm: [f32], language: str, stop: Atomic<u32>, mut trace: weights.Trace)
+    -> Output needs { metal.Api } fails { transcribe.Error } {
+    let out = Output {}
+    e.run_into(pcm, language, stop, mut trace, mut out)?
+    out
+}
+
+/// Keeps the finished parts in out if cancelled.
+pub fn Engine.run_into(e: Engine, pcm: [f32], language: str, stop: Atomic<u32>, mut trace: weights.Trace, mut out: Output)
+    needs { metal.Api } fails { transcribe.Error } {
+    let m = e.model
+    let prompt = m.prompt.clone()
+    if language.is_empty() {
+        prompt.push(m.auto_language_id)
+    } else {
+        let i = m.languages.index_of(language) ?? fail transcribe.Error {
+            kind: .UnsupportedLanguage, message: "unsupported language '$language' for ${m.variant}"
+        }
+        prompt.push(m.language_ids[i])
+    }
+    // The mel's variance needs two frames.
+    let shortest = 2 * m.hp.mel.hop.to_u64()
+    if pcm.len() < shortest {
+        fail transcribe.Error { kind: .InvalidInput, message: "Cohere Transcribe requires at least $shortest samples (20 ms) of audio" }
+    }
+    let start: u64 = 0
+    for end in cuts(pcm, m.hp) {
+        transcribe.check_cancelled(stop)?
+        // A sliver left over at the end has nothing to say.
+        if end - start >= shortest {
+            let (text, truncated) = e.decode(pcm[start..end], prompt, stop, mut trace)?
+            if truncated { out.truncated = true }
+            if !text.is_empty() {
+                out.parts.push(Part { text, start, end })
+                out.transcript.text = join([p.text.clone() for p in out.parts], language, m.unspaced)
+            }
+        }
+        start = end
+    }
+}
+
+priv fn Engine.decode(e: Engine, pcm: [f32], prompt: [u32], stop: Atomic<u32>, mut trace: weights.Trace)
+    -> (str, bool) needs { metal.Api } fails { transcribe.Error } {
+    let begin = std.perf.now_ns()
+    let hp = e.model.hp
+    let data = conformer.log_mel(pcm, hp.mel, stop)?
+    let owned: Vec<metal.Buf> = []
+    defer release(owned)
+    let mel = allocate(e.gpu, mut owned, data.len() * 4)?
+    mel.write_f32(0, data)?
+    let encoding = std.perf.now_ns()
+    trace.mel_ns += encoding - begin
+    let rows = encoder_rows(pcm.len(), hp.mel.hop)
+    let audio = allocate(e.gpu, mut owned, rows.to_u64() * hp.dec_d_model.to_u64() * 4)?
+    {
+        let scratch: Vec<metal.Buf> = []
+        defer release(scratch)
+        let s = encoder(e.gpu, e.file, e.model, e.norms, rows, mut scratch)?
+        subsample(s, mel, (pcm.len() / hp.mel.hop.to_u64()).to_u32(), stop)?
+        encode(s, audio, stop)?
+    }
+    let decoding = std.perf.now_ns()
+    trace.encode_ns += decoding - encoding
+    let d = decoder(e.gpu, e.net, audio, rows, prompt.len(), mut owned)?
+    let (ids, truncated) = generate(d, prompt, stop)?
+    trace.decode_ns += std.perf.now_ns() - decoding
+    (detokenize(e.model.tokens, e.model.token_types, ids), truncated)
+}
