@@ -663,10 +663,10 @@ int32_t asr_dispatch(uint64_t enc, const uint8_t *name, size_t len, const View *
             uint32_t grid[] = {1 + (n - 1) / cols, 1, 1}, block[] = {32 * parts * cols, 1, 1};
             return record(b, key, views, (uint32_t)count, pair, 3, grid, block);
         }
-        // Eight queries per block, except in decoder steps, whose rows then
+        // At least eight queries per block, except in decoder steps, whose rows then
         // have the same bits in any batch.
         case ENCODER_ATTENTION: {
-            uint32_t grid[] = {groups[0], 1 + (args[0] - 1) / 8, 1}, block[] = {256, 1, 1};
+            uint32_t grid[] = {groups[0], 1 + (args[0] - 1) / 128, 1}, block[] = {256, 1, 1};
             return args[0] ? record(b, "enc_attention", views, 4, args, 2, grid, block) : fail("invalid dispatch dimensions");
         }
         case DECODER_ATTENTION: {

@@ -12,6 +12,7 @@ import subprocess
 import sys
 import time
 import wave
+from functools import partial
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -38,16 +39,17 @@ def stock(model, pcm):
         load = time.perf_counter() - start
         if weights.device.kind != "cuda":
             raise SystemExit(f"transcribe.cpp chose {weights.device.kind}, not CUDA")
-        session.run(pcm)  # Warm up before timing.
+        run = partial(session.run, timestamps="none")  # As in warm.blood. They change what Whisper writes.
+        run(pcm)  # Warm up before timing.
         times = []
         for _ in range(20):
             start = time.perf_counter()
-            text = session.run(pcm).text
+            text = run(pcm).text
             times.append((time.perf_counter() - start) * 1000)
         live = []
         for end in [*range(16000, len(pcm), 16000), len(pcm)]:
             start = time.perf_counter()
-            session.run(pcm[:end])
+            run(pcm[:end])
             live.append((time.perf_counter() - start) * 1000)
     return {"text": text.strip(), "load_ms": load * 1000, "median_ms": statistics.median(times), "ms": times,
             "live_ms": live}

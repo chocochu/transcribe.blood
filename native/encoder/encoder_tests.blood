@@ -150,7 +150,9 @@ test "all queries attend to the last valid row across the short and tiled paths"
             for i in 0..n {
                 let w = std.f64.exp(if i % 128 < 64 { 1.0 } else { -1.0 })
                 let expected = (i % 128 + 1).to_f64() * w / ((rows - 1).to_f64() + w)
-                assert (actual[i].to_f64() - expected).abs() < 0.0001
+                // CUDA rounds the weights to binary16.
+                let tolerance = if std.os.target() is .MacOs { 0.0001 } else { 0.0001 + expected.abs() / 2048.0 }
+                assert (actual[i].to_f64() - expected).abs() < tolerance
             }
         }
     }

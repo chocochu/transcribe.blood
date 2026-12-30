@@ -448,8 +448,9 @@ extern "C" __global__ void enc_norm(const float4 *x, const float4 *weight, const
     }
 }
 
-// Attention. A warp owns one query of one head and streams 32 keys at a time
-// with online softmax, so a row does not depend on the others in its batch.
+// Attention. Most kernels give a warp one query of one head and stream 32 keys
+// at a time with online softmax, so a row does not depend on the others in its
+// batch.
 // Several warps can share a query by taking turns at those groups of keys.
 // Keys and values of a head span 256 bytes: 64 floats or 128 halves.
 struct alignas(8) Half4 { unsigned short v[4]; };
@@ -525,16 +526,113 @@ template <uint Width> __device__ __forceinline__ void load_query(const float *q,
     for (uint i = 0; i < Width; ++i) query[i] = q[threadIdx.x % 32 * Width + i];
 }
 
-// 64-channel heads. Every row attends to all rows.
-extern "C" __global__ void enc_attention(const float *q, const Float2 *k, const Float2 *v, float *y, uint rows, uint d) {
-    const uint row = blockIdx.y * (blockDim.x / 32) + threadIdx.x / 32;
-    if (row >= rows) return;
-    const u64 at = u64(row) * d + blockIdx.x * 64;
-    float query[2], acc[2], peak, total;
-    load_query(q + at, query);
-    attend(query, k + blockIdx.x * 32, v + blockIdx.x * 32, d / 2, 0, rows,
-           [](uint, float x) { return x * 0.125f; }, 1, acc, peak, total);
-    for (uint i = 0; i < 2; ++i) y[at + threadIdx.x % 32 * 2 + i] = acc[i] / total;
+// 64-channel heads. Every row attends to all rows, on the tensor cores with
+// inputs rounded to halves. A block owns 128 queries of one head and a warp 16,
+// again with online softmax, over 64 keys at a time. While a block works on
+// some keys, it loads the next.
+extern "C" __global__ void enc_attention(const float *q, const float *k, const float *v, float *y, uint rows, uint d) {
+    // Pairs of channels by key, and pairs of keys by channel.
+    __shared__ uint ks[64][32], vs[64][32];
+    const uint thread = threadIdx.x, lane = thread % 32, head = blockIdx.x * 64;
+    const uint first = blockIdx.y * 128 + thread / 32 * 16;
+    // Lane t holds words t % 4 and t % 4 + 4 of rows t / 4 and t / 4 + 8.
+    const uint own[2] = {first + lane / 4, first + lane / 4 + 8};
+    uint query[4][4];
+#pragma unroll
+    for (uint i = 0; i < 16; ++i) {
+        const float *at = q + u64(min(own[i % 2], rows - 1)) * d + head + i / 4 * 16 + i % 4 / 2 * 8 + lane % 4 * 2;
+        query[i / 4][i % 4] = two_halves(at[0], at[1]);
+    }
+    float4 key[4], value[4];
+    const auto fetch = [&](uint start) {
+#pragma unroll
+        for (uint i = 0; i < 4; ++i) {
+            key[i] = *(const float4 *)(k + u64(min(start + thread / 4, rows - 1)) * d + head + thread % 4 * 16 + i * 4);
+            value[i] = *(const float4 *)(v + u64(min(start + thread / 8 * 2 + i / 2, rows - 1)) * d + head + thread % 8 * 8 + i % 2 * 4);
+        }
+    };
+    float acc[8][4], peak[2] = {-FLT_MAX / 2, -FLT_MAX / 2}, total[2] = {0.0f, 0.0f};
+#pragma unroll
+    for (uint i = 0; i < 32; ++i) acc[i / 4][i % 4] = 0.0f;
+    fetch(0);
+    for (uint start = 0; start < rows; start += 64) {
+#pragma unroll
+        for (uint i = 0; i < 4; ++i) {
+            ks[thread / 4][thread % 4 * 8 + i * 2] = two_halves(key[i].x, key[i].y);
+            ks[thread / 4][thread % 4 * 8 + i * 2 + 1] = two_halves(key[i].z, key[i].w);
+        }
+#pragma unroll
+        for (uint i = 0; i < 2; ++i) {
+            const float4 a = value[i], b = value[i + 2];
+            const uint channel = thread % 8 * 8 + i * 4, pair = thread / 8;
+            vs[channel][pair] = two_halves(a.x, b.x);
+            vs[channel + 1][pair] = two_halves(a.y, b.y);
+            vs[channel + 2][pair] = two_halves(a.z, b.z);
+            vs[channel + 3][pair] = two_halves(a.w, b.w);
+        }
+        __syncthreads();
+        if (start + 64 < rows) fetch(start + 64);
+        if (first < rows) {
+            float score[8][4], top[2] = {peak[0], peak[1]};
+#pragma unroll
+            for (uint n = 0; n < 8; ++n) {
+#pragma unroll
+                for (uint i = 0; i < 4; ++i) score[n][i] = 0.0f;
+#pragma unroll
+                for (uint i = 0; i < 4; ++i) {
+                    const uint pairs[2] = {ks[n * 8 + lane / 4][i * 8 + lane % 4], ks[n * 8 + lane / 4][i * 8 + 4 + lane % 4]};
+                    tensor_product(score[n], query[i], pairs);
+                }
+#pragma unroll
+                for (uint i = 0; i < 4; ++i) {
+                    const bool live = start + n * 8 + lane % 4 * 2 + i % 2 < rows;
+                    score[n][i] = live ? score[n][i] * 0.125f : -FLT_MAX;
+                    top[i / 2] = fmaxf(top[i / 2], score[n][i]);
+                }
+            }
+            // The four lanes with the same t / 4 share their rows.
+            float sum[2] = {0.0f, 0.0f}, factor[2];
+#pragma unroll
+            for (uint r = 0; r < 2; ++r) {
+                top[r] = fmaxf(top[r], __shfl_xor_sync(~0u, top[r], 1));
+                top[r] = fmaxf(top[r], __shfl_xor_sync(~0u, top[r], 2));
+                factor[r] = expf(peak[r] - top[r]);
+                peak[r] = top[r];
+            }
+            uint weight[8][2];
+#pragma unroll
+            for (uint i = 0; i < 16; ++i) {
+                const uint n = i / 2, r = i % 2;
+                const float low = expf(score[n][r * 2] - top[r]), high = expf(score[n][r * 2 + 1] - top[r]);
+                weight[n][r] = two_halves(low, high);
+                // Add what the product uses, so equal values keep their bits.
+                sum[r] += half_to_float((unsigned short)weight[n][r]) + half_to_float((unsigned short)(weight[n][r] >> 16));
+            }
+#pragma unroll
+            for (uint r = 0; r < 2; ++r) {
+                sum[r] += __shfl_xor_sync(~0u, sum[r], 1);
+                sum[r] += __shfl_xor_sync(~0u, sum[r], 2);
+                total[r] = fmaf(total[r], factor[r], sum[r]);
+            }
+#pragma unroll
+            for (uint n = 0; n < 8; ++n) {
+#pragma unroll
+                for (uint i = 0; i < 4; ++i) acc[n][i] *= factor[i / 2];
+#pragma unroll
+                for (uint i = 0; i < 4; ++i) {
+                    const uint weights[4] = {weight[2 * i][0], weight[2 * i][1], weight[2 * i + 1][0], weight[2 * i + 1][1]};
+                    const uint pairs[2] = {vs[n * 8 + lane / 4][i * 8 + lane % 4], vs[n * 8 + lane / 4][i * 8 + 4 + lane % 4]};
+                    tensor_product(acc[n], weights, pairs);
+                }
+            }
+        }
+        __syncthreads();
+    }
+#pragma unroll
+    for (uint i = 0; i < 32; ++i) {
+        const uint r = i % 4 / 2;
+        if (own[r] < rows) y[u64(own[r]) * d + head + i / 4 * 8 + lane % 4 * 2 + i % 2] = acc[i / 4][i % 4] / total[r];
+    }
 }
 
 // 128-channel heads over a cache of halves. Row r attends to 0..past + r.
