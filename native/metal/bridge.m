@@ -278,8 +278,11 @@ void asr_set_abort_callback(bool (*cb)(void *), void *user_data) {
     abort_data = user_data;
 }
 
+// Work on the CPU polls between steps instead.
+bool asr_aborted(void) { return abort_callback && abort_callback(abort_data); }
+
 static uint64_t start_batch(uint64_t gpu, bool concurrent) {
-    if (abort_callback && abort_callback(abort_data)) {
+    if (asr_aborted()) {
         failed(ASR_CANCELLED, "cancelled");
         return 0;
     }

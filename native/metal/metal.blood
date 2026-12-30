@@ -13,6 +13,7 @@ pub shareable extern service Api {
     priv fn open() -> u64 = "asr_open";
     priv fn prepare(raw: u64) = "asr_prepare";
     priv fn release(raw: u64) = "asr_release";
+    fn aborted() -> bool = "asr_aborted";
     priv fn map_file(g: u64, path: [u8], mut file_len: u64, no_mmap: i32) -> u64 = "asr_map_file";
     priv fn buffer(g: u64, bytes: u64, scratch: i32) -> u64 = "asr_buffer";
     priv fn read(b: u64, off: u64, mut dst: [u8]) -> i32 = "asr_read";

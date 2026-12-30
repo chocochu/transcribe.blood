@@ -50,7 +50,7 @@ jobs:
       - name: Test, build and verify the macOS packages
         id: package
         run: |
-          blood --frozen test src cmd native/weights native/silero
+          blood --frozen test src cmd native/weights native/silero native/tiny
           blood --frozen check
           blood --frozen lint
           mkdir -p .native/bin

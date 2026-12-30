@@ -96,7 +96,7 @@ priv fn run(engine: qwen.Engine, c: Case, dir: str, frozen: str) needs { std.sys
 }
 
 pub fn main() fails { transcribe.Error, std.sys.IoError, std.json.Bad } {
-    provide { std.sys.Host, metal.Api } {
+    provide { std.sys.Host, metal.Api, std.tasks.PoolTasks } {
         let args = std.os.args()
         if args.len() != 3 { fail transcribe.Error { message: "expected MODEL INPUT_TRACE OUTPUT" } }
         let checkpoint = engine.Checkpoint.open(args[0])?

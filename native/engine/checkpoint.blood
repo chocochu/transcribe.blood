@@ -5,6 +5,7 @@ pub linear enum Checkpoint {
     Qwen(qwen.Engine)
     Parakeet(parakeet.Engine)
     Whisper(whisper.Engine)
+    Tiny(tiny.Engine)
 }
 
 priv fn header(file: metal.Buf, len: u64) -> (Vec<u8>, str) needs { metal.Api } fails { transcribe.Error } {
@@ -29,12 +30,42 @@ priv fn header(file: metal.Buf, len: u64) -> (Vec<u8>, str) needs { metal.Api } 
     }
 }
 
-pub fn Checkpoint.open(path: str, no_mmap: bool = false) -> Checkpoint needs { metal.Api } fails { transcribe.Error } {
+priv fn contents(gpu: metal.Gpu, path: str) -> Vec<u8> needs { metal.Api } fails { transcribe.Error } {
+    let len: u64 = 0
+    let file = gpu.map_file(path, mut len)?
+    defer file.free()
+    let bytes = Vec.filled(len, 0u8)
+    file.read(0, mut bytes)?
+    bytes
+}
+
+/// A TinyASR pack listens for pauses with Silero, whose file must be in the same directory.
+priv const DETECTORS: [str; 2] = ["silero-vad.gguf", "silero-vad-v6.2-F32.gguf"]
+
+priv fn detector(gpu: metal.Gpu, pack: str) -> Vec<u8> needs { metal.Api } fails { transcribe.Error } {
+    for name in DETECTORS {
+        if (try contents(gpu, std.path.join(std.path.parent(pack) ?? ".", name))) is .Ok(bytes) { return bytes }
+    }
+    fail transcribe.Error { message: "TinyASR needs ${DETECTORS[0]} (Silero VAD) in the same folder as $pack" }
+}
+
+pub fn Checkpoint.open(path: str, no_mmap: bool = false) -> Checkpoint needs { metal.Api, std.tasks.Tasks } fails { transcribe.Error } {
     let gpu = metal.Gpu.open()?
     errdefer gpu.close()
     let len: u64 = 0
     let file = gpu.map_file(path, mut len, no_mmap)?
     errdefer file.free()
+    if len >= 4 {
+        let start: Vec<u8> = Vec.filled(4, 0)
+        file.read(0, mut start)?
+        if tiny.is_pack(start) {
+            let e = tiny.Engine.new(contents(gpu, path)?, detector(gpu, path)?)?
+            // The CPU does all the work from here.
+            file.free()
+            gpu.close()
+            return .Tiny(e)
+        }
+    }
     let (head, arch) = header(file, len)?
     match arch {
         "qwen3_asr" => .Qwen(qwen.Engine.init(gpu, file, weights.parse(head, len)?)?)
@@ -49,6 +80,7 @@ pub fn Checkpoint.close(move c: Checkpoint) needs { metal.Api } {
         .Qwen(e) => qwen.Engine.close(move e)
         .Parakeet(e) => parakeet.Engine.close(move e)
         .Whisper(e) => whisper.Engine.close(move e)
+        .Tiny(_) => ()
     }
 }
 
@@ -57,6 +89,7 @@ pub fn Checkpoint.capabilities(c: Checkpoint) -> transcribe.Capabilities {
         .Qwen(e) => e.capabilities()
         .Parakeet(e) => e.capabilities()
         .Whisper(e) => e.capabilities()
+        .Tiny(e) => e.capabilities()
     }
 }
 
@@ -79,4 +112,9 @@ pub fn Checkpoint.as_unified(c: Checkpoint) -> view parakeet.Engine fails { tran
 pub fn Checkpoint.as_whisper(c: Checkpoint) -> view whisper.Engine fails { transcribe.Error } {
     if c is .Whisper(e) { return e }
     fail transcribe.Error { message: "expected Whisper" }
+}
+
+pub fn Checkpoint.as_tiny(c: Checkpoint) -> view tiny.Engine fails { transcribe.Error } {
+    if c is .Tiny(e) { return e }
+    fail transcribe.Error { message: "expected TinyASR" }
 }

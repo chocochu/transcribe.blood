@@ -11,6 +11,8 @@ priv extern service Sink {
     fn parakeet(out: u64, streaming: bool, detect: bool, long_form: bool) = "tb_parakeet";
     fn vad_model(out: u64, handle: u64) = "tb_vad_model";
     fn whisper_model(out: u64, detect: bool, translate: bool, timestamps: bool) = "tb_whisper";
+    fn tiny(out: u64) = "tb_tiny";
+    fn word(out: u64, count: u64, start: i64, end: i64, segment: u32, text: [u8]) = "tb_word";
     fn segment(out: u64, count: u64, start: i64, end: i64, text: [u8]) = "tb_segment";
     fn chunk(out: u64, count: u64, start: i64, end: i64, temperature: f32, compression: f32,
              avg_logprob: f32, no_speech_prob: f32, no_speech: bool, fallbacks: i32) = "tb_chunk";
@@ -71,10 +73,22 @@ priv fn describe_whisper(out: u64, model: whisperenc.Model) needs { Sink } {
     Sink.whisper_model(out, model.hp.cap_lang_detect, model.hp.cap_translate, model.hp.cap_timestamps)
 }
 
+priv fn describe_tiny(out: u64, codes: [str]) needs { Sink } {
+    Sink.metadata(out, "general.architecture", "tinyasr")
+    Sink.metadata(out, "stt.variant", "tinyasr")
+    languages(out, codes)
+    Sink.tiny(out)
+}
+
 // Inspect a bounded mapping of the header. Metadata-only handles never create
 // a GPU, submit work, or read tensor payloads.
 priv fn inspect(out: u64, head: [u8], size: u64, metadata_only: bool, mut tokenizer: u64)
     -> i32 needs { Sink } fails { transcribe.Error } {
+    if tiny.is_pack(head) {
+        if head.len() != size { return BAD_GGUF }
+        if metadata_only { describe_tiny(out, tiny.inspect(head.to_vec())?) } else { Sink.tiny(out) }
+        return 0
+    }
     let info = gguf.inspect_strict(head, size)
     if !info.is_ok() { return BAD_GGUF }
     let span = info.arch ?? return BAD_GGUF
@@ -134,12 +148,13 @@ pub fn inspect_model(out: u64, head: [u8], size: u64, metadata_only: bool, mut t
 
 @export("tb_load")
 pub fn load(out: u64, path: [u8], no_mmap: bool, mut handle: u64) -> i32 {
-    provide { metal.Api, Sink } {
+    provide { metal.Api, std.tasks.PoolTasks, Sink } {
         let name = std.text.from_utf8_slice(path) ?? return BAD_ARG
         let checkpoint = try { engine.Checkpoint.open(name, no_mmap)? } catch { err => return report(err, BAD_GGUF) }
         if (try checkpoint.as_qwen()) is .Ok(e) { describe_qwen(out, e.model) }
         else if (try checkpoint.as_whisper()) is .Ok(e) { describe_whisper(out, e.model) }
         else if (try checkpoint.as_parakeet()) is .Ok(e) { describe_parakeet(out, e.model) }
+        else if (try checkpoint.as_tiny()) is .Ok(e) { describe_tiny(out, e.languages()) }
         match std.hot.try_box_new_shared(move checkpoint) {
             .Ok(id) => {
                 handle = id
@@ -250,8 +265,21 @@ priv fn whisper_result(out: u64, result: whisper.Output) needs { Sink } {
     }
 }
 
+priv fn milliseconds(s: f64) -> i64 { std.f64.round(s * 1000.0).to_i64() }
+
+priv fn tiny_result(out: u64, result: tiny.Output) needs { Sink } {
+    publish(out, result.transcript, result.transcript.text)
+    let count: u64 = 0
+    for p in result.pieces { count += p.len() }
+    for i in 0..result.pieces.len() {
+        let p = result.pieces[i]
+        Sink.segment(out, result.pieces.len(), milliseconds(p[0].start), milliseconds(p[p.len() - 1].end), tiny.joined(p))
+        for w in p { Sink.word(out, count, milliseconds(w.start), milliseconds(w.end), i.to_u32(), w.text) }
+    }
+}
+
 priv fn decode(model: engine.Checkpoint, out: u64, pcm: [f32], r: Request)
-    -> i32 needs { metal.Api, Sink } fails { transcribe.Error } {
+    -> i32 needs { metal.Api, std.tasks.Tasks, Sink } fails { transcribe.Error } {
     let stop = std.sync.Atomic.new<u32>(0)
     let trace = weights.Trace {}
     defer Sink.timings(out, trace.mel_ns, trace.encode_ns, trace.decode_ns)
@@ -265,6 +293,10 @@ priv fn decode(model: engine.Checkpoint, out: u64, pcm: [f32], r: Request)
         let result = whisper.Output {}
         defer whisper_result(out, result)
         e.run_into(pcm, r.language, stop, mut trace, mut result, r.options)?
+    } else if (try model.as_tiny()) is .Ok(e) {
+        let start = std.perf.now_ns()
+        tiny_result(out, e.run(pcm, r.language) { metal.Api.aborted() }?)
+        trace.decode_ns = std.perf.now_ns() - start
     } else {
         let e = model.as_parakeet()?
         let result = e.run(pcm, stop, mut trace, r.options.vocabulary)?
@@ -276,7 +308,7 @@ priv fn decode(model: engine.Checkpoint, out: u64, pcm: [f32], r: Request)
 
 @export("tb_decode")
 pub fn run(handle: u64, request: u64, out: u64, pcm: [f32]) -> i32 {
-    provide { metal.Api, Sink } {
+    provide { metal.Api, std.tasks.PoolTasks, Sink } {
         std.hot.with_box<engine.Checkpoint, i32>(handle) { model =>
             std.hot.with_box<Request, i32>(request) { r =>
                 try { decode(model, out, pcm, r)? } catch { err => report(err, BACKEND) }

@@ -1,0 +1,9 @@
+Package {
+    name: "tiny"
+    caps: [.Scheduler]
+    test_caps: [.Fs, .Env]
+    deps: [
+        Dep { name: "transcribe" }
+        Dep { name: "silero" }
+    ]
+}

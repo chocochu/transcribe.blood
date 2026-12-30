@@ -1,0 +1,853 @@
+//! y = x W^T + b, for the three ways the model files store W: floats, integers with one scale per
+//! group of weights, and bytes with one scale per output.
+namespace tiny.linear
+
+/// Outputs a panel holds side by side.
+const NR: u64 = 16
+/// Rows of activations turned into integers at a time.
+const BLOCK: u64 = 32
+
+/// Float weights in panels of 16 outputs, one input after the other.
+pub struct Packed {
+    pub n: u64
+    pub k: u64
+    data: Vec<f32>
+}
+
+/// `b` holds n rows of k weights: row j makes output j.
+pub fn Packed.from_rows(b: [f32], n: u64, k: u64) -> Packed { Packed.from_rows_at(b, k, 0, n, k) }
+
+/// The rows start every `step` values, from `from` on.
+pub fn Packed.from_rows_at(b: [f32], step: u64, from: u64, n: u64, k: u64) -> Packed {
+    let data = Vec.filled<f32>((n + NR - 1) / NR * k * NR, 0.0)
+    for j in 0..n {
+        let row = b[j * step + from..j * step + from + k]
+        let at = j / NR * k * NR + j % NR
+        for p in 0..k { data[at + p * NR] = row[p] }
+    }
+    Packed { n, k, data }
+}
+
+/// `b` holds k rows of n weights, one every `step` values from `from` on: column j makes output j.
+pub fn Packed.from_cols_at(b: [f32], step: u64, from: u64, k: u64, n: u64) -> Packed {
+    let data = Vec.filled<f32>((n + NR - 1) / NR * k * NR, 0.0)
+    for p in 0..k {
+        let row = b[p * step + from..p * step + from + n]
+        for j in 0..n { data[(j / NR * k + p) * NR + j % NR] = row[j] }
+    }
+    Packed { n, k, data }
+}
+
+@inline(always)
+fn at8(x: [f32], i: u64) -> simd<f32, 8> { std.simd.f32x8.load_slice(x, i) }
+
+@inline(always)
+fn all8(x: f32) -> simd<f32, 8> { std.simd.f32x8.splat(x) }
+
+/// Four rows of `a` times one panel; `o` gets 4 x 16 values. @inline(never)
+fn tile4(a: [f32], k: u64, panel: [f32], init: [f32], mut o: [f32]) {
+    let r0 = a[0..k]
+    let r1 = a[k..2 * k]
+    let r2 = a[2 * k..3 * k]
+    let r3 = a[3 * k..4 * k]
+    let w = panel[0..k * 16]
+    let a0 = at8(init, 0)
+    let a1 = at8(init, 8)
+    let b0 = a0
+    let b1 = a1
+    let c0 = a0
+    let c1 = a1
+    let d0 = a0
+    let d1 = a1
+    for p in 0..k {
+        let w0 = at8(w, p * 16)
+        let w1 = at8(w, p * 16 + 8)
+        let x0 = all8(r0[p])
+        a0 = tiny.num.mad8(a0, x0, w0)
+        a1 = tiny.num.mad8(a1, x0, w1)
+        let x1 = all8(r1[p])
+        b0 = tiny.num.mad8(b0, x1, w0)
+        b1 = tiny.num.mad8(b1, x1, w1)
+        let x2 = all8(r2[p])
+        c0 = tiny.num.mad8(c0, x2, w0)
+        c1 = tiny.num.mad8(c1, x2, w1)
+        let x3 = all8(r3[p])
+        d0 = tiny.num.mad8(d0, x3, w0)
+        d1 = tiny.num.mad8(d1, x3, w1)
+    }
+    a0.store_slice(mut o, 0)
+    a1.store_slice(mut o, 8)
+    b0.store_slice(mut o, 16)
+    b1.store_slice(mut o, 24)
+    c0.store_slice(mut o, 32)
+    c1.store_slice(mut o, 40)
+    d0.store_slice(mut o, 48)
+    d1.store_slice(mut o, 56)
+}
+
+@inline(never)
+fn tile1(a: [f32], k: u64, panel: [f32], init: [f32], mut o: [f32]) {
+    let r0 = a[0..k]
+    let w = panel[0..k * 16]
+    let a0 = at8(init, 0)
+    let a1 = at8(init, 8)
+    for p in 0..k {
+        let x0 = all8(r0[p])
+        a0 = tiny.num.mad8(a0, x0, at8(w, p * 16))
+        a1 = tiny.num.mad8(a1, x0, at8(w, p * 16 + 8))
+    }
+    a0.store_slice(mut o, 0)
+    a1.store_slice(mut o, 8)
+}
+
+/// The bias of a panel's 16 outputs (zeros where there is none).
+@inline(always)
+fn start(bias: [f32], j0: u64, cols: u64, mut init: [f32]) {
+    init.fill(0.0)
+    if bias.len() > 0 { for c in 0..cols { init[c] = bias[j0 + c] } }
+}
+
+/// Copies `rows` rows of a 16 wide tile to columns j0.. of `out` (rows of n).
+@inline(always)
+fn place(t: [f32], rows: u64, cols: u64, mut out: [f32], i: u64, j0: u64, n: u64) {
+    for r in 0..rows {
+        if cols == 16 {
+            at8(t, r * 16).store_slice(mut out, (i + r) * n + j0)
+            at8(t, r * 16 + 8).store_slice(mut out, (i + r) * n + j0 + 8)
+        } else {
+            for c in 0..cols { out[(i + r) * n + j0 + c] = t[r * 16 + c] }
+        }
+    }
+}
+
+/// Rows of `a` times one panel.
+fn panel_rows(a: [f32], m: u64, k: u64, panel: [f32], init: [f32], mut out: [f32], j0: u64, cols: u64, n: u64) {
+    let t: [f32; 64] = [0.0f32; 64]
+    let i: u64 = 0
+    while i + 4 <= m {
+        tile4(a[i * k..(i + 4) * k], k, panel, init, mut t)
+        place(t, 4, cols, mut out, i, j0, n)
+        i += 4
+    }
+    while i < m {
+        tile1(a[i * k..(i + 1) * k], k, panel, init, mut t)
+        place(t, 1, cols, mut out, i, j0, n)
+        i += 1
+    }
+}
+
+/// out (m x n) = a (m x k) times the weights, plus the bias (empty: none).
+pub fn Packed.run(b: Packed, a: [f32], m: u64, bias: [f32], mut out: [f32]) {
+    let n = b.n
+    let k = b.k
+    let init: [f32; 16] = [0.0f32; 16]
+    let i0: u64 = 0
+    while i0 < m {
+        let i1 = if i0 + 64 < m { i0 + 64 } else { m }
+        for jp in 0..(n + NR - 1) / NR {
+            let j0 = jp * NR
+            let cols = if n - j0 < NR { n - j0 } else { NR }
+            start(bias, j0, cols, mut init)
+            panel_rows(a[i0 * k..i1 * k], i1 - i0, k, b.data[jp * k * NR..(jp + 1) * k * NR], init, mut out[i0 * n..i1 * n], j0, cols, n)
+        }
+        i0 = i1
+    }
+}
+
+/// `run` into a new vector.
+pub fn Packed.times(b: Packed, a: [f32], m: u64, bias: [f32]) -> Vec<f32> {
+    let out = Vec.filled<f32>(m * b.n, 0.0)
+    b.run(a, m, bias, mut out)
+    out
+}
+
+/// Integer weights with one scale per `group` weights of a row, in panels of 16 outputs. A 64 byte
+/// step holds 16 outputs x 4 weights (bytes, plus 128), or 16 outputs x 8 weights (4 bits each,
+/// plus 8: the first four in the low halves, the others in the high ones).
+pub struct Quant {
+    pub n: u64
+    pub k: u64
+    group: u64
+    small: bool
+    w: Vec<u8>
+    s: Vec<f32>
+}
+
+/// Which weight of a group is byte `c` of its word `w`. Activations are packed eight floats at a
+/// time, so inside each whole run of 32 the bytes of a word are 8 apart.
+@inline(always)
+fn place_of(w: u64, c: u64, group: u64) -> u64 {
+    let b = w / 8 * 32
+    if b + 32 <= group { b + c * 8 + w % 8 } else { w * 4 + c }
+}
+
+/// `code(j, p)`: the weight of input p for output j, in -8..8 or -128..128; `scale(j, g)`: of its
+/// group g.
+pub fn Quant.new(n: u64, k: u64, group: u64, small: bool, code: (u64, u64) -> i32, scale: (u64, u64) -> f32) -> Quant {
+    let np = (n + NR - 1) / NR
+    let ng = k / group
+    let step: u64 = if small { 8 } else { 4 }
+    let w = Vec.filled<u8>(np * (k / step) * 64, if small { 0x88 } else { 0x80 })
+    let s = Vec.filled<f32>(np * ng * NR, 0.0)
+    for j in 0..n {
+        let jp = j / NR
+        let l = j % NR
+        for g in 0..ng {
+            s[(jp * ng + g) * NR + l] = scale(j, g)
+            for word in 0..group / 4 {
+                for c in 0..4 {
+                    let v = code(j, g * group + place_of(word, c, group))
+                    let ww = g * group / 4 + word
+                    if small {
+                        let at = (jp * (k / 8) + ww / 2) * 64 + l * 4 + c
+                        let old = w[at]
+                        let u = (v + 8).to_u8()
+                        w[at] = if ww % 2 == 0 { (old & 0xf0) | u } else { (old & 0x0f) | (u << 4) }
+                    } else {
+                        w[(jp * (k / 4) + ww) * 64 + l * 4 + c] = (v + 128).to_u8()
+                    }
+                }
+            }
+        }
+    }
+    Quant { n, k, group, small, w, s }
+}
+
+/// The same from the bytes of a file, row after row, when every group is whole runs of 32: there the
+/// four weights of a word are 4 bytes apart (4 bits) or 8 (bytes), and only change places.
+pub fn Quant.from_rows(n: u64, k: u64, group: u64, small: bool, rows: [u8], scale: [f32]) -> Quant {
+    let np = (n + NR - 1) / NR
+    let ng = k / group
+    // bytes of a row, and of a run
+    let long = if small { k / 2 } else { k }
+    let run = if small { 16u64 } else { 32 }
+    let w = Vec.filled<u8>(np * long * NR, if small { 0x88 } else { 0x80 })
+    let s = Vec.filled<f32>(np * ng * NR, 0.0)
+    for j in 0..n { for g in 0..ng { s[(j / NR * ng + g) * NR + j % NR] = scale[j * ng + g] } }
+    for j in 0..n {
+        let row = rows[j * long..(j + 1) * long]
+        let first = j / NR * long * NR + j % NR * 4
+        for at in 0..k / 32 {
+            let to = first + at * run * NR
+            if small { turn16(row, at * 16, mut w, to) } else { turn32(row, at * 32, mut w, to) }
+        }
+    }
+    Quant { n, k, group, small, w, s }
+}
+
+/// 16 bytes of `x`, those 4 apart side by side, to four steps of `w`.
+@inline(always)
+fn turn16(x: [u8], at: u64, mut w: [u8], to: u64) {
+    let by4 = std.simd.u8x16.from_array([0u8, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14, 3, 7, 11, 15])
+    let t: [u8; 16] = [0u8; 16]
+    std.simd.u8x16.swizzle(std.simd.u8x16.load(x, at), by4).store(mut t, 0)
+    for i in 0..4 { std.bytes.store_u32_le_slice(mut w, to + i * 64, std.bytes.load_u32_le(t, i * 4)) }
+}
+
+/// 32 bytes, those 8 apart side by side, plus 128, to eight steps.
+@inline(always)
+fn turn32(x: [u8], at: u64, mut w: [u8], to: u64) {
+    let by8 = std.simd.u8x16.from_array([0u8, 8, 1, 9, 2, 10, 3, 11, 4, 12, 5, 13, 6, 14, 7, 15])
+    let more = std.simd.u8x16.splat(128)
+    let a: [u8; 16] = [0u8; 16]
+    let b: [u8; 16] = [0u8; 16]
+    (std.simd.u8x16.swizzle(std.simd.u8x16.load(x, at), by8) ^ more).store(mut a, 0)
+    (std.simd.u8x16.swizzle(std.simd.u8x16.load(x, at + 16), by8) ^ more).store(mut b, 0)
+    for i in 0..8 { std.bytes.store_u32_le_slice(mut w, to + i * 64, std.bytes.load_u16_le(a, i * 2).to_u32() | (std.bytes.load_u16_le(b, i * 2).to_u32() << 16)) }
+}
+
+/// Rows of activations as bytes in -127..=127, four to a word, with each group's scale and sum.
+struct Act {
+    q: Vec<i32>
+    s: Vec<f32>
+    sum: Vec<i32>
+}
+
+/// Bytes from floats, by the largest value of each group: row j starts at x[j * step + from].
+fn Quant.from_floats(x: [f32], step: u64, from: u64, n: u64, k: u64, group: u64) -> Quant {
+    let ng = k / group
+    let np = (n + NR - 1) / NR
+    let w = Vec.filled<u8>(np * k * NR, 0x80)
+    let s = Vec.filled<f32>(np * ng * NR, 0.0)
+    let q = Vec.filled<i32>(group / 4, 0)
+    for j in 0..n {
+        for c in 0..ng {
+            let at = j * step + from + c * group
+            let (scale, _) = pack_group(x[at..at + group], mut q)
+            s[(j / NR * ng + c) * NR + j % NR] = scale
+            for i in 0..group / 4 {
+                let to = (j / NR * (k / 4) + c * (group / 4) + i) * 64 + j % NR * 4
+                for l in 0..4 { w[to + l] = (((q[i] >> (l * 8).to_i32()) & 255) ^ 128).to_u8() }
+            }
+        }
+    }
+    Quant { n, k, group, small: false, w, s }
+}
+
+/// From this many frames on, attention is computed with integers.
+const LONG: u64 = 128
+
+/// Queries (t x d) times keys, of which key j starts at keys[j * step + from]: t x t.
+pub fn scores(q: [f32], keys: [f32], step: u64, from: u64, t: u64, d: u64, mut out: [f32]) {
+    if t < LONG || d == 0 || d % 16 != 0 { return Packed.from_rows_at(keys, step, from, t, d).run(q, t, [], mut out) }
+    let group: u64 = if d % 64 == 0 { 64 } else if d % 32 == 0 { 32 } else { 16 }
+    Quant.from_floats(keys, step, from, t, d, group).run(q, t, [], mut out)
+}
+
+/// Attention (t x t) times values, of which row j starts at v[j * step + from]: t x d.
+pub fn mixed(att: [f32], v: [f32], step: u64, from: u64, t: u64, d: u64, mut out: [f32]) {
+    if t < LONG { return Packed.from_cols_at(v, step, from, t, d).run(att, t, [], mut out) }
+    let k = (t + 63) / 64 * 64
+    let turned = Vec.filled<f32>(d * k, 0.0)
+    for j in 0..t { for c in 0..d { turned[c * k + j] = v[j * step + from + c] } }
+    let q = Quant.from_floats(turned, k, 0, d, k, 64)
+    if k == t { return q.run(att, t, [], mut out) }
+    let padded = Vec.filled<f32>(t * k, 0.0)
+    for i in 0..t { tiny.num.put(mut padded[i * k..i * k + t], att[i * t..(i + 1) * t]) }
+    q.run(padded, t, [], mut out)
+}
+
+/// Eight floats times `inv`, rounded to the nearest integer, halves away from zero.
+@inline(always)
+@overflow(wrap)
+fn round8(x: simd<f32, 8>, inv: simd<f32, 8>) -> simd<i32, 8> {
+    let r = tiny.num.bits8(x * inv)
+    let y = tiny.num.floats8(r & std.simd.i32x8.splat(0x7fff_ffff)) + all8(0.5)
+    let n = (y + all8(tiny.num.MAGIC)) - all8(tiny.num.MAGIC)
+    let t = std.simd.f32x8.select(n > y, n - all8(1.0), n)
+    let i = tiny.num.bits8(t + all8(tiny.num.MAGIC)) - std.simd.i32x8.splat(0x4b40_0000)
+    let sign = r >> std.simd.i32x8.splat(31)
+    (i ^ sign) - sign
+}
+
+/// The activations of one group.
+@inline(always)
+@overflow(wrap)
+fn pack_group(x: [f32], mut q: [i32]) -> (f32, i32) {
+    let g = x.len()
+    let mx = all8(0.0)
+    let i: u64 = 0
+    while i + 8 <= g {
+        mx = tiny.num.max8(tiny.num.abs8(at8(x, i)), mx)
+        i += 8
+    }
+    let parts = mx.to_array()
+    let most: f32 = 0.0
+    for l in 0..8 { if parts[l] > most { most = parts[l] } }
+    let inv: f32 = if most > 0.0 { 127.0 / most } else { 0.0 }
+    let v = all8(inv)
+    let sum = std.simd.i32x8.splat(0)
+    let b: u64 = 0
+    while b + 32 <= g {
+        let c0 = round8(at8(x, b), v)
+        let c1 = round8(at8(x, b + 8), v)
+        let c2 = round8(at8(x, b + 16), v)
+        let c3 = round8(at8(x, b + 24), v)
+        sum = sum + c0 + c1 + c2 + c3
+        words(c0, c1, c2, c3).store_slice(mut q, b / 4)
+        b += 32
+    }
+    let all = sum.reduce_add()
+    while b + 8 <= g {
+        let c = round8(at8(x, b), v).to_array()
+        for h in 0..2 {
+            let j = h * 4
+            q[b / 4 + h] = (c[j] & 255) | ((c[j + 1] & 255) << 8) | ((c[j + 2] & 255) << 16) | (c[j + 3] << 24)
+            all += c[j] + c[j + 1] + c[j + 2] + c[j + 3]
+        }
+        b += 8
+    }
+    (most / 127.0, all)
+}
+
+/// The largest activation of 16 bits: 127 * 255 + 127, two digits of base 255.
+const WIDEST: f32 = 32512.0
+
+/// The high and the low digit of eight activations.
+@inline(always)
+fn digits(x: simd<f32, 8>, inv: simd<f32, 8>) -> (simd<i32, 8>, simd<i32, 8>) {
+    let v = x * inv
+    let hi = round8(v, all8(1.0 / 255.0))
+    let rest = tiny.num.mad8(v, all8(-255.0), hi.to_f32())
+    (hi, round8(tiny.num.max8(tiny.num.min8(rest, all8(127.0)), all8(-127.0)), all8(1.0)))
+}
+
+/// The bytes of 32 activations in the order of `place_of`.
+@inline(always)
+@overflow(wrap)
+fn words(c0: simd<i32, 8>, c1: simd<i32, 8>, c2: simd<i32, 8>, c3: simd<i32, 8>) -> simd<i32, 8> {
+    let low = std.simd.i32x8.splat(255)
+    (c0 & low) | ((c1 & low) << std.simd.i32x8.splat(8)) | ((c2 & low) << std.simd.i32x8.splat(16)) | (c3 << std.simd.i32x8.splat(24))
+}
+
+/// As `pack_group`, to 16 bits: x is about (255 hi + lo) times the result.
+@inline(always)
+@overflow(wrap)
+fn pack_wide(x: [f32], mut hi: [i32], mut lo: [i32]) -> f32 {
+    let g = x.len()
+    let most = tiny.num.widest(x)
+    let v = all8(if most > 0.0 { WIDEST / most } else { 0.0 })
+    let b: u64 = 0
+    while b + 32 <= g {
+        let (h0, l0) = digits(at8(x, b), v)
+        let (h1, l1) = digits(at8(x, b + 8), v)
+        let (h2, l2) = digits(at8(x, b + 16), v)
+        let (h3, l3) = digits(at8(x, b + 24), v)
+        words(h0, h1, h2, h3).store_slice(mut hi, b / 4)
+        words(l0, l1, l2, l3).store_slice(mut lo, b / 4)
+        b += 32
+    }
+    while b + 8 <= g {
+        let (h, l) = digits(at8(x, b), v)
+        let hs = h.to_array()
+        let ls = l.to_array()
+        for i in 0..2 {
+            let j = i * 4
+            hi[b / 4 + i] = (hs[j] & 255) | ((hs[j + 1] & 255) << 8) | ((hs[j + 2] & 255) << 16) | (hs[j + 3] << 24)
+            lo[b / 4 + i] = (ls[j] & 255) | ((ls[j + 1] & 255) << 8) | ((ls[j + 2] & 255) << 16) | (ls[j + 3] << 24)
+        }
+        b += 8
+    }
+    most / WIDEST
+}
+
+/// `fill` with 16 bits: row r becomes the rows 2r (high digits) and 2r + 1 (low). For byte weights
+/// only, which need no sums.
+fn Act.fill_wide(mut act: Act, a: [f32], m: u64, k: u64, g: u64) {
+    let ng = k / g
+    let hi = Vec.filled<i32>(g / 4, 0)
+    for r in 0..m {
+        for c in 0..ng {
+            let at = r * k + c * g
+            let to = (2 * r + 1) * k / 4 + c * g / 4
+            let s = pack_wide(a[at..at + g], mut hi, mut act.q[to..to + g / 4])
+            for i in 0..g / 4 { act.q[to - k / 4 + i] = hi[i] }
+            act.s[2 * r * ng + c] = 255.0 * s
+            act.s[(2 * r + 1) * ng + c] = s
+        }
+    }
+}
+
+@inline(never)
+fn Act.fill(mut act: Act, a: [f32], m: u64, k: u64, g: u64) {
+    let ng = k / g
+    for r in 0..m {
+        for c in 0..ng {
+            let at = r * k + c * g
+            let (s, sum) = pack_group(a[at..at + g], mut act.q[at / 4..(at + g) / 4])
+            act.s[r * ng + c] = s
+            act.sum[r * ng + c] = sum
+        }
+    }
+}
+
+/// The four bytes of word `i` of `u`, in each of 4 lanes: SDOT takes them straight from `u`.
+@inline(always)
+fn lane4(u: simd<i32, 4>, i: u64) -> simd<i8, 16> {
+    let tmp: [u8; 16] = [0u8; 16]
+    std.simd.i32x4.splat(std.simd.i32x4.lane(u, i)).store(mut tmp, 0)
+    std.simd.i8x16.load(tmp, 0)
+}
+
+/// Sixteen weights of 4 bits, or bytes back in their signed form, by one word of activations each.
+@inline(always)
+fn add_nibbles(sum: simd<i32, 4>, x: simd<i8, 16>, u: simd<i32, 4>, at: u64) -> simd<i32, 4> {
+    let mask = std.simd.i8x16.splat(15)
+    let lows = std.simd.i8x16.sdot(sum, x & mask, lane4(u, at))
+    std.simd.i8x16.sdot(lows, (x >> std.simd.i8x16.splat(4)) & mask, lane4(u, at + 1))
+}
+
+@inline(always)
+fn add_bytes(sum: simd<i32, 4>, x: simd<i8, 16>, u: simd<i32, 4>, at: u64) -> simd<i32, 4> {
+    std.simd.i8x16.sdot(sum, x ^ std.simd.i8x16.splat(-128), lane4(u, at))
+}
+
+@inline(always)
+fn both(a: simd<i32, 4>, b: simd<i32, 4>) -> simd<i32, 8> {
+    let tmp: [u8; 32] = [0u8; 32]
+    a.store(mut tmp, 0)
+    b.store(mut tmp, 16)
+    std.simd.i32x8.load(tmp, 0)
+}
+
+/// Four rows x the 16 outputs of a panel over one group: two results a row. Sums of 4 bit weights
+/// still hold the 8 added to each.
+@inline(always)
+@overflow(wrap)
+fn dots(w: [u8], q0: [i32], q1: [i32], q2: [i32], q3: [i32], small: bool) -> [simd<i32, 8>; 8] {
+    let n = q0.len() / 4
+    let v = w[0..n * if small { 128 } else { 256 }]
+    let r0 = q0[0..n * 4]
+    let r1 = q1[0..n * 4]
+    let r2 = q2[0..n * 4]
+    let r3 = q3[0..n * 4]
+    let zero = std.simd.i32x4.splat(0)
+    let a0 = zero
+    let a1 = zero
+    let a2 = zero
+    let a3 = zero
+    let b0 = zero
+    let b1 = zero
+    let b2 = zero
+    let b3 = zero
+    let c0 = zero
+    let c1 = zero
+    let c2 = zero
+    let c3 = zero
+    let d0 = zero
+    let d1 = zero
+    let d2 = zero
+    let d3 = zero
+    for i in 0..n {
+        let u0 = std.simd.i32x4.load_slice(r0, i * 4)
+        let u1 = std.simd.i32x4.load_slice(r1, i * 4)
+        let u2 = std.simd.i32x4.load_slice(r2, i * 4)
+        let u3 = std.simd.i32x4.load_slice(r3, i * 4)
+        if small {
+            for s in 0..2 {
+                let at = i * 128 + s * 64
+                let x = std.simd.i8x16.load(v, at)
+                a0 = add_nibbles(a0, x, u0, s * 2)
+                a1 = add_nibbles(a1, x, u1, s * 2)
+                a2 = add_nibbles(a2, x, u2, s * 2)
+                a3 = add_nibbles(a3, x, u3, s * 2)
+                let y = std.simd.i8x16.load(v, at + 16)
+                b0 = add_nibbles(b0, y, u0, s * 2)
+                b1 = add_nibbles(b1, y, u1, s * 2)
+                b2 = add_nibbles(b2, y, u2, s * 2)
+                b3 = add_nibbles(b3, y, u3, s * 2)
+                let z = std.simd.i8x16.load(v, at + 32)
+                c0 = add_nibbles(c0, z, u0, s * 2)
+                c1 = add_nibbles(c1, z, u1, s * 2)
+                c2 = add_nibbles(c2, z, u2, s * 2)
+                c3 = add_nibbles(c3, z, u3, s * 2)
+                let t = std.simd.i8x16.load(v, at + 48)
+                d0 = add_nibbles(d0, t, u0, s * 2)
+                d1 = add_nibbles(d1, t, u1, s * 2)
+                d2 = add_nibbles(d2, t, u2, s * 2)
+                d3 = add_nibbles(d3, t, u3, s * 2)
+            }
+        } else {
+            for s in 0..4 {
+                let at = i * 256 + s * 64
+                let x = std.simd.i8x16.load(v, at)
+                a0 = add_bytes(a0, x, u0, s)
+                a1 = add_bytes(a1, x, u1, s)
+                a2 = add_bytes(a2, x, u2, s)
+                a3 = add_bytes(a3, x, u3, s)
+                let y = std.simd.i8x16.load(v, at + 16)
+                b0 = add_bytes(b0, y, u0, s)
+                b1 = add_bytes(b1, y, u1, s)
+                b2 = add_bytes(b2, y, u2, s)
+                b3 = add_bytes(b3, y, u3, s)
+                let z = std.simd.i8x16.load(v, at + 32)
+                c0 = add_bytes(c0, z, u0, s)
+                c1 = add_bytes(c1, z, u1, s)
+                c2 = add_bytes(c2, z, u2, s)
+                c3 = add_bytes(c3, z, u3, s)
+                let t = std.simd.i8x16.load(v, at + 48)
+                d0 = add_bytes(d0, t, u0, s)
+                d1 = add_bytes(d1, t, u1, s)
+                d2 = add_bytes(d2, t, u2, s)
+                d3 = add_bytes(d3, t, u3, s)
+            }
+        }
+    }
+    [both(a0, b0), both(c0, d0), both(a1, b1), both(c1, d1), both(a2, b2), both(c2, d2), both(a3, b3), both(c3, d3)]
+}
+
+/// The same for one row and four panels, `step` bytes apart: two results a panel.
+@inline(always)
+@overflow(wrap)
+fn dots4(w: [u8], step: u64, q: [i32], small: bool) -> [simd<i32, 8>; 8] {
+    let n = q.len() / 4
+    let r0 = q[0..n * 4]
+    let w0 = w[0 * step..0 * step + n * if small { 128 } else { 256 }]
+    let w1 = w[1 * step..1 * step + n * if small { 128 } else { 256 }]
+    let w2 = w[2 * step..2 * step + n * if small { 128 } else { 256 }]
+    let w3 = w[3 * step..3 * step + n * if small { 128 } else { 256 }]
+    let zero = std.simd.i32x4.splat(0)
+    let a0 = zero
+    let a1 = zero
+    let a2 = zero
+    let a3 = zero
+    let b0 = zero
+    let b1 = zero
+    let b2 = zero
+    let b3 = zero
+    let c0 = zero
+    let c1 = zero
+    let c2 = zero
+    let c3 = zero
+    let d0 = zero
+    let d1 = zero
+    let d2 = zero
+    let d3 = zero
+    for i in 0..n {
+        let u0 = std.simd.i32x4.load_slice(r0, i * 4)
+        if small {
+            for s in 0..2 {
+                let at = i * 128 + s * 64
+                a0 = add_nibbles(a0, std.simd.i8x16.load(w0, at), u0, s * 2)
+                b0 = add_nibbles(b0, std.simd.i8x16.load(w0, at + 16), u0, s * 2)
+                c0 = add_nibbles(c0, std.simd.i8x16.load(w0, at + 32), u0, s * 2)
+                d0 = add_nibbles(d0, std.simd.i8x16.load(w0, at + 48), u0, s * 2)
+                a1 = add_nibbles(a1, std.simd.i8x16.load(w1, at), u0, s * 2)
+                b1 = add_nibbles(b1, std.simd.i8x16.load(w1, at + 16), u0, s * 2)
+                c1 = add_nibbles(c1, std.simd.i8x16.load(w1, at + 32), u0, s * 2)
+                d1 = add_nibbles(d1, std.simd.i8x16.load(w1, at + 48), u0, s * 2)
+                a2 = add_nibbles(a2, std.simd.i8x16.load(w2, at), u0, s * 2)
+                b2 = add_nibbles(b2, std.simd.i8x16.load(w2, at + 16), u0, s * 2)
+                c2 = add_nibbles(c2, std.simd.i8x16.load(w2, at + 32), u0, s * 2)
+                d2 = add_nibbles(d2, std.simd.i8x16.load(w2, at + 48), u0, s * 2)
+                a3 = add_nibbles(a3, std.simd.i8x16.load(w3, at), u0, s * 2)
+                b3 = add_nibbles(b3, std.simd.i8x16.load(w3, at + 16), u0, s * 2)
+                c3 = add_nibbles(c3, std.simd.i8x16.load(w3, at + 32), u0, s * 2)
+                d3 = add_nibbles(d3, std.simd.i8x16.load(w3, at + 48), u0, s * 2)
+            }
+        } else {
+            for s in 0..4 {
+                let at = i * 256 + s * 64
+                a0 = add_bytes(a0, std.simd.i8x16.load(w0, at), u0, s)
+                b0 = add_bytes(b0, std.simd.i8x16.load(w0, at + 16), u0, s)
+                c0 = add_bytes(c0, std.simd.i8x16.load(w0, at + 32), u0, s)
+                d0 = add_bytes(d0, std.simd.i8x16.load(w0, at + 48), u0, s)
+                a1 = add_bytes(a1, std.simd.i8x16.load(w1, at), u0, s)
+                b1 = add_bytes(b1, std.simd.i8x16.load(w1, at + 16), u0, s)
+                c1 = add_bytes(c1, std.simd.i8x16.load(w1, at + 32), u0, s)
+                d1 = add_bytes(d1, std.simd.i8x16.load(w1, at + 48), u0, s)
+                a2 = add_bytes(a2, std.simd.i8x16.load(w2, at), u0, s)
+                b2 = add_bytes(b2, std.simd.i8x16.load(w2, at + 16), u0, s)
+                c2 = add_bytes(c2, std.simd.i8x16.load(w2, at + 32), u0, s)
+                d2 = add_bytes(d2, std.simd.i8x16.load(w2, at + 48), u0, s)
+                a3 = add_bytes(a3, std.simd.i8x16.load(w3, at), u0, s)
+                b3 = add_bytes(b3, std.simd.i8x16.load(w3, at + 16), u0, s)
+                c3 = add_bytes(c3, std.simd.i8x16.load(w3, at + 32), u0, s)
+                d3 = add_bytes(d3, std.simd.i8x16.load(w3, at + 48), u0, s)
+            }
+        }
+    }
+    [both(a0, b0), both(c0, d0), both(a1, b1), both(c1, d1), both(a2, b2), both(c2, d2), both(a3, b3), both(c3, d3)]
+}
+
+/// f + (d - off) as floats * sa * sw, for 8 outputs.
+@inline(always)
+@overflow(wrap)
+fn step8(f: simd<f32, 8>, d: simd<i32, 8>, off: i32, sa: f32, sw: simd<f32, 8>) -> simd<f32, 8> {
+    let v = (d - std.simd.i32x8.splat(off)).to_f32()
+    tiny.num.mad8(f, v, all8(sa) * sw)
+}
+
+/// Four rows x one panel into `t` (4 x 16 values, no bias yet). `r`: the four rows' places in `act`.
+@inline(never)
+@overflow(wrap)
+fn Quant.tile(b: Quant, act: Act, r: [u64; 4], jp: u64, mut t: [f32]) {
+    let k = b.k
+    let g = b.group
+    let ng = k / g
+    let step: u64 = if b.small { 8 } else { 4 }
+    let offs: i32 = if b.small { 8 } else { 0 }
+    let gb = g / step * 64
+    let panel = b.w[jp * (k / step) * 64..(jp + 1) * (k / step) * 64]
+    let scales = b.s[jp * ng * NR..(jp + 1) * ng * NR]
+    let gw = g / 4
+    let all = act.q[0..]
+    let row = ng * gw
+    let s0 = act.s[r[0] * ng..(r[0] + 1) * ng]
+    let o0 = act.sum[r[0] * ng..(r[0] + 1) * ng]
+    let s1 = act.s[r[1] * ng..(r[1] + 1) * ng]
+    let o1 = act.sum[r[1] * ng..(r[1] + 1) * ng]
+    let s2 = act.s[r[2] * ng..(r[2] + 1) * ng]
+    let o2 = act.sum[r[2] * ng..(r[2] + 1) * ng]
+    let s3 = act.s[r[3] * ng..(r[3] + 1) * ng]
+    let o3 = act.sum[r[3] * ng..(r[3] + 1) * ng]
+    let f0 = all8(0.0)
+    let g0 = all8(0.0)
+    let f1 = all8(0.0)
+    let g1 = all8(0.0)
+    let f2 = all8(0.0)
+    let g2 = all8(0.0)
+    let f3 = all8(0.0)
+    let g3 = all8(0.0)
+    for c in 0..ng {
+        let w = panel[c * gb..(c + 1) * gb]
+        let at = c * gw
+        let q0 = all[r[0] * row + at..r[0] * row + at + gw]
+        let q1 = all[r[1] * row + at..r[1] * row + at + gw]
+        let q2 = all[r[2] * row + at..r[2] * row + at + gw]
+        let q3 = all[r[3] * row + at..r[3] * row + at + gw]
+        // the usual groups have their own copy, which the compiler unrolls
+        let d = if b.small && g == 64 { dots(panel[c * 512..c * 512 + 512], q0[0..16], q1[0..16], q2[0..16], q3[0..16], true) } else if b.small && g == 32 { dots(panel[c * 256..c * 256 + 256], q0[0..8], q1[0..8], q2[0..8], q3[0..8], true) } else if b.small { dots(w, q0, q1, q2, q3, true) } else { dots(w, q0, q1, q2, q3, false) }
+        let sw = at8(scales, c * NR)
+        let sx = at8(scales, c * NR + 8)
+        f0 = step8(f0, d[0], offs * o0[c], s0[c], sw)
+        g0 = step8(g0, d[1], offs * o0[c], s0[c], sx)
+        f1 = step8(f1, d[2], offs * o1[c], s1[c], sw)
+        g1 = step8(g1, d[3], offs * o1[c], s1[c], sx)
+        f2 = step8(f2, d[4], offs * o2[c], s2[c], sw)
+        g2 = step8(g2, d[5], offs * o2[c], s2[c], sx)
+        f3 = step8(f3, d[6], offs * o3[c], s3[c], sw)
+        g3 = step8(g3, d[7], offs * o3[c], s3[c], sx)
+    }
+    f0.store_slice(mut t, 0)
+    g0.store_slice(mut t, 8)
+    f1.store_slice(mut t, 16)
+    g1.store_slice(mut t, 24)
+    f2.store_slice(mut t, 32)
+    g2.store_slice(mut t, 40)
+    f3.store_slice(mut t, 48)
+    g3.store_slice(mut t, 56)
+}
+
+/// Row `r` of `act` x the four panels from `jp` on, into `t`.
+@inline(never)
+@overflow(wrap)
+fn Quant.across(b: Quant, act: Act, r: u64, jp: u64, mut t: [f32]) {
+    let pb = b.k / (if b.small { 8 } else { 4 }) * 64
+    let ps = b.k / b.group * NR
+    let panels = b.w[jp * pb..(jp + 4) * pb]
+    let scales = b.s[jp * ps..(jp + 4) * ps]
+    let gw = b.group / 4
+    let gb = gw / (if b.small { 2 } else { 1 }) * 64
+    let ng = b.k / b.group
+    t.fill(0.0)
+    for c in 0..ng {
+        let w = panels[c * gb..3 * pb + (c + 1) * gb]
+        let q = act.q[r * b.k / 4 + c * gw..r * b.k / 4 + (c + 1) * gw]
+        let d = if b.small { dots4(w, pb, q, true) } else { dots4(w, pb, q, false) }
+        let off = if b.small { 8 * act.sum[r * ng + c] } else { 0 }
+        for p in 0..4 { for h in 0..2 {
+            step8(at8(t, p * 16 + h * 8), d[p * 2 + h], off, act.s[r * ng + c], at8(scales, p * ps + c * NR + h * 8)).store_slice(mut t, p * 16 + h * 8)
+        } }
+    }
+}
+
+pub fn Quant.run(b: Quant, a: [f32], m: u64, bias: [f32], mut out: [f32]) { b.product(a, m, false, bias, mut out) }
+
+/// `run` with activations of 16 bits, at twice the work: exact to about 1e-4 of a row's largest term.
+pub fn Quant.run_wide(b: Quant, a: [f32], m: u64, bias: [f32], mut out: [f32]) {
+    let n = b.n
+    let two = Vec.filled<f32>(2 * m * n, 0.0)
+    b.product(a, 2 * m, true, [], mut two)
+    for r in 0..m {
+        tiny.num.put(mut out[r * n..(r + 1) * n], two[2 * r * n..(2 * r + 1) * n])
+        tiny.num.add(mut out[r * n..(r + 1) * n], two[(2 * r + 1) * n..(2 * r + 2) * n])
+        if bias.len() > 0 { tiny.num.add(mut out[r * n..(r + 1) * n], bias) }
+    }
+}
+
+/// `m` counts rows of integers: with `wide`, `a` has half as many.
+fn Quant.product(b: Quant, a: [f32], m: u64, wide: bool, bias: [f32], mut out: [f32]) {
+    let n = b.n
+    let k = b.k
+    let np = (n + NR - 1) / NR
+    let ng = k / b.group
+    let most = if m < BLOCK { m } else { BLOCK }
+    let act = Act { q: Vec.filled<i32>(most * k / 4, 0), s: Vec.filled<f32>(most * ng, 0.0), sum: Vec.filled<i32>(most * ng, 0) }
+    let t: [f32; 64] = [0.0f32; 64]
+    let init: [f32; 16] = [0.0f32; 16]
+    let i0: u64 = 0
+    while i0 < m {
+        let rows = if i0 + BLOCK < m { BLOCK } else { m - i0 }
+        if wide { act.fill_wide(a[i0 / 2 * k..(i0 + rows) / 2 * k], rows / 2, k, b.group) } else { act.fill(a[i0 * k..(i0 + rows) * k], rows, k, b.group) }
+        // one or two rows left over: each by itself, over four panels at a time
+        let alone: u64 = if np >= 4 && rows % 4 <= 2 { rows % 4 } else { 0 }
+        for jp in 0..np {
+            let j0 = jp * NR
+            let cols = if n - j0 < NR { n - j0 } else { NR }
+            start(bias, j0, cols, mut init)
+            let i: u64 = 0
+            while i < rows - alone {
+                let left = rows - i
+                // the last rows are done again rather than handled apart
+                let r: [u64; 4] = [i, if left > 1 { i + 1 } else { i }, if left > 2 { i + 2 } else { i }, if left > 3 { i + 3 } else { i }]
+                b.tile(act, r, jp, mut t)
+                let done = if left < 4 { left } else { 4 }
+                for q in 0..done { shifted(mut t[q * 16..q * 16 + 16], init) }
+                place(t, done, cols, mut out, i0 + i, j0, n)
+                i += 4
+            }
+        }
+        for i in rows - alone..rows {
+            let jp: u64 = 0
+            while jp < np {
+                let from = if jp + 4 <= np { jp } else { np - 4 }
+                b.across(act, i, from, mut t)
+                for q in 0..4 {
+                    let j0 = (from + q) * NR
+                    let cols = if n - j0 < NR { n - j0 } else { NR }
+                    start(bias, j0, cols, mut init)
+                    shifted(mut t[q * 16..q * 16 + 16], init)
+                    place(t[q * 16..q * 16 + 16], 1, cols, mut out, i0 + i, j0, n)
+                }
+                jp += 4
+            }
+        }
+        i0 += rows
+    }
+}
+
+/// t += init, for 16 outputs.
+@inline(always)
+fn shifted(mut t: [f32], init: [f32]) {
+    (at8(t, 0) + at8(init, 0)).store_slice(mut t, 0)
+    (at8(t, 8) + at8(init, 8)).store_slice(mut t, 8)
+}
+
+pub enum Weight {
+    F32(Packed)
+    Int(Quant)
+    /// Bytes with one scale per output, for layers that need activations of 16 bits.
+    Byte(Quant)
+}
+
+pub struct Linear {
+    pub w: Weight
+    /// Empty: no bias.
+    pub b: Vec<f32>
+}
+
+pub fn Linear.n(l: Linear) -> u64 {
+    match l.w {
+        .F32(p) => p.n
+        .Int(q) => q.n
+        .Byte(q) => q.n
+    }
+}
+
+pub fn Linear.k(l: Linear) -> u64 {
+    match l.w {
+        .F32(p) => p.k
+        .Int(q) => q.k
+        .Byte(q) => q.k
+    }
+}
+
+/// `x`: m rows of k values; `out`: m rows of n.
+pub fn Linear.run(l: Linear, x: [f32], m: u64, mut out: [f32]) {
+    match l.w {
+        .F32(p) => p.run(x, m, l.b, mut out)
+        .Int(q) => q.run(x, m, l.b, mut out)
+        .Byte(q) => q.run_wide(x, m, l.b, mut out)
+    }
+}
+
+/// `run` into a new vector, on this thread.
+pub fn Linear.here(l: Linear, x: [f32], m: u64) -> Vec<f32> {
+    let out = Vec.filled<f32>(m * l.n(), 0.0)
+    l.run(x, m, mut out)
+    out
+}
+
+/// `run` into a new vector, over the threads.
+pub fn Linear.apply(l: Linear, x: [f32], m: u64) -> Vec<f32> needs { std.tasks.Tasks } {
+    let n = l.n()
+    let k = l.k()
+    let out = Vec.filled<f32>(m * n, 0.0)
+    let b = tiny.par.block(m, m * n * k)
+    std.tasks.par_for_chunks_mut(mut out, b * n, { i: u64, mut o: [f32] => {
+        let r = o.len() / n
+        l.run(x[i * b * k..(i * b + r) * k], r, mut o)
+    } })
+    out
+}

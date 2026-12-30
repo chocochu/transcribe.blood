@@ -18,9 +18,11 @@ priv struct Checkpoint {
     size: u64
     url: str
     sha256: str
+    /// Another file of the catalog that has to be in the same directory.
+    needs: str = ""
 }
 
-// Only these pinned GGUFs may be fetched. The library still takes a local path.
+// Only these pinned files may be fetched. The library still takes a local path.
 priv fn catalog() -> Vec<Checkpoint> {
     [
         Checkpoint {
@@ -51,6 +53,37 @@ priv fn catalog() -> Vec<Checkpoint> {
             url: "https://huggingface.co/koelony/Qwen3-ASR-1.7B-Cantonese-HK-GGUF/resolve/13ada9659b14a04e85dd1ac5ec9759f151464019/transcribe-cpp/Qwen3-ASR-1.7B-Cantonese-HK-transcribe-cpp-Q8_0.gguf"
             sha256: "d5f32755d39a97df4300cd469b9b301c097dd018f550f83ab552d4715a38735c"
         }
+        Checkpoint {
+            name: "tinyasr-yue"
+            title: "TinyASR Cantonese (CPU only)"
+            size: 39_728_127
+            url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/yue.tzf.gz"
+            sha256: "8e7cce5aed5c546930259bb7f0eb5073b72194c2a403775b5b30e00c32fec29e"
+            needs: "silero-vad"
+        }
+        Checkpoint {
+            name: "tinyasr-en-ru-uk"
+            title: "TinyASR English, Russian, Ukrainian (CPU only)"
+            size: 33_400_935
+            url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/en-ru-uk.tzf.gz"
+            sha256: "5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53"
+            needs: "silero-vad"
+        }
+        Checkpoint {
+            name: "tinyasr-en-es-it-pt"
+            title: "TinyASR English, Spanish, Italian, Portuguese (CPU only)"
+            size: 32_201_841
+            url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/en-es-it-pt.tzf.gz"
+            sha256: "7f2dcfcf16abd076769291aff538afa48ae08697c1ec69b90c7b9896f28b2e20"
+            needs: "silero-vad"
+        }
+        Checkpoint {
+            name: "silero-vad"
+            title: "Silero voice detector (needed by TinyASR)"
+            size: 1_241_056
+            url: "https://huggingface.co/handy-computer/silero-vad-v6.2-gguf/resolve/a9b2d61c20ae4ddf3644edb34969e8185a485448/silero-vad-v6.2-F32.gguf"
+            sha256: "0d871a800c420fdd5d1b17a3aea4296d1c39608f0ff4a9295eb76457eb1c88e6"
+        }
     ]
 }
 
@@ -69,7 +102,7 @@ priv fn Checkpoint.size_label(item: Checkpoint) -> str {
 priv fn model_dir() -> str needs { std.sys.Env, std.sys.Fs } fails { transcribe.Error, std.sys.IoError } {
     let home = std.sys.home_dir() ?? ""
     if !std.path.is_abs(home) {
-        fail transcribe.Error { message: "set HOME to an absolute directory or use -m with a GGUF path" }
+        fail transcribe.Error { message: "set HOME to an absolute directory or use -m with a model file" }
     }
     let app = std.path.join(home, "Library/Application Support/transcribe.blood")
     let dir = std.path.join(app, "models")
@@ -82,7 +115,8 @@ priv fn model_dir() -> str needs { std.sys.Env, std.sys.Fs } fails { transcribe.
 }
 
 priv fn Checkpoint.path(item: Checkpoint, dir: str) -> str {
-    std.path.join(dir, "${item.name}.gguf")
+    let ext = if item.url.ends_with(".tzf.gz") { "tzf.gz" } else { "gguf" }
+    std.path.join(dir, "${item.name}.$ext")
 }
 
 // A cache hit costs only metadata and a small receipt. Recheck the digest if
@@ -187,6 +221,12 @@ priv fn pull(item: Checkpoint, dir: str) -> str needs { std.sys.Fs, std.sys.Proc
     path
 }
 
+priv fn pull_all(item: Checkpoint, dir: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Signals }
+    fails { transcribe.Error, std.sys.IoError } {
+    if !item.needs.is_empty() { let _ = pull(checkpoint(item.needs)?, dir)? }
+    pull(item, dir)?
+}
+
 priv fn Checkpoint.remove(item: Checkpoint, dir: str) needs { std.sys.Fs, std.sys.Stdio }
     fails { transcribe.Error, std.sys.IoError } {
     let path = item.path(dir)
@@ -224,7 +264,7 @@ priv fn manage(action: Models) needs { std.sys.Fs, std.sys.Env, std.sys.Process,
             std.sys.Stdio.write_out("$table\nModels: $dir\n")?
         }
         .Pull(name) => {
-            let path = pull(checkpoint(name)?, dir)?
+            let path = pull_all(checkpoint(name)?, dir)?
             std.sys.Stdio.write_out("$path\n")?
         }
         .Remove(name) => checkpoint(name)?.remove(dir)?
@@ -234,5 +274,15 @@ priv fn manage(action: Models) needs { std.sys.Fs, std.sys.Env, std.sys.Process,
 priv fn model_path(model: str) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, std.sys.Signals }
     fails { transcribe.Error, std.sys.IoError } {
     if model.contains("/") || model.contains(".") || std.sys.Fs.exists(model)? { return model.clone() }
-    pull(checkpoint(model)?, model_dir()?)?
+    pull_all(checkpoint(model)?, model_dir()?)?
+}
+
+test "a model's companion is in the catalog and lands beside it" {
+    for item in catalog() {
+        if item.needs.is_empty() { continue }
+        assert item.path("/m").ends_with(".tzf.gz")
+        // the engine looks for this name next to the pack
+        let companion = checkpoint(item.needs)?
+        assert companion.path("/m") == "/m/silero-vad.gguf"
+    }
 }

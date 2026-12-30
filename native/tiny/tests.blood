@@ -1,0 +1,66 @@
+namespace tiny
+
+test "damaged packs are refused" {
+    assert is_pack(b"TZF7....") && is_pack([0x1f, 0x8b, 8, 0]) && !is_pack(b"GGUF") && !is_pack(b"TZ")
+    let none: [u8; 0] = []
+    let damaged: Vec<Vec<u8>> = [none.to_vec(), b"TZF7".to_vec(), b"TZF9\0\0\0\0".to_vec(), [0x1f, 0x8b, 8, 0], b"TZF7\xff\xff\xff\xff".to_vec()]
+    for pack in damaged { assert (try inspect(pack.clone())).is_err() }
+}
+
+fn w(text: str, join: bool) -> Word { Word { text: text.clone(), start: 0.0, end: 0.0, join } }
+
+test "words are joined the way their language writes them" {
+    assert joined([w("Good", false), w("day.", false)]) == "Good day."
+    assert joined([w("你", false), w("好", true), w("。", true)]) == "你好。"
+}
+
+fn weight(j: u64, p: u64) -> i32 { ((j * 7 + p * 5) % 15).to_i64().to_i32() - 7 }
+
+/// Every kind of packed weights against the plain sum, for each count of rows and outputs that takes
+/// its own path: whole tiles, rows left over and panels left over.
+test "packed products agree with the plain sum" {
+    let k: u64 = 64
+    for n in [3u64, 16, 65, 80] {
+        for m in [1u64, 2, 4, 7, 11] {
+            // a largest value of 127 in every group makes the rounding of activations exact
+            let x = [if i % 32 == 0 { 127.0f32 } else { ((i * 37) % 200).to_f32() - 100.0 } for i in 0..m * k]
+            let bias = [j.to_f32() for j in 0..n]
+            let plain = Vec.with_capacity<f32>(m * n)
+            for r in 0..m { for j in 0..n {
+                let sum = bias[j]
+                for p in 0..k { sum += x[r * k + p] * weight(j, p).to_f32() * 0.5 }
+                plain.push(sum)
+            } }
+            let rows = [weight(i / k, i % k).to_f32() * 0.5 for i in 0..n * k]
+            let kinds: Vec<tiny.linear.Weight> = [
+                .F32(tiny.linear.Packed.from_rows(rows, n, k))
+                .Int(tiny.linear.Quant.new(n, k, 32, true, { j: u64, p: u64 => weight(j, p) }, { _: u64, _: u64 => 0.5f32 }))
+                .Int(tiny.linear.Quant.new(n, k, 32, false, { j: u64, p: u64 => weight(j, p) }, { _: u64, _: u64 => 0.5f32 }))
+                .Byte(tiny.linear.Quant.new(n, k, k, false, { j: u64, p: u64 => weight(j, p) }, { _: u64, _: u64 => 0.5f32 }))
+            ]
+            for w in kinds {
+                let l = tiny.linear.Linear { w: w.clone(), b: bias.clone() }
+                let got = l.here(x, m)
+                for i in 0..m * n { assert (got[i] - plain[i]).abs() < 0.05 }
+            }
+        }
+    }
+}
+
+/// Long recordings: rounding may move a value by a small part of the largest, whatever the length.
+test "integer attention stays close to the exact one" {
+    let d: u64 = 32
+    for t in [128u64, 150] {
+        let q = [(i.to_f32() * 0.37).sin() for i in 0..t * d]
+        let v = [(i.to_f32() * 0.11).cos() for i in 0..t * d]
+        let got = Vec.filled<f32>(t * t, 0.0)
+        tiny.linear.scores(q, v, d, 0, t, d, mut got)
+        let exact = tiny.linear.Packed.from_rows(v, t, d).times(q, t, [])
+        for i in 0..t * t { assert (got[i] - exact[i]).abs() < 0.2 }
+        for i in 0..t { tiny.num.softmax(mut exact[i * t..(i + 1) * t]) }
+        let out = Vec.filled<f32>(t * d, 0.0)
+        tiny.linear.mixed(exact, v, d, 0, t, d, mut out)
+        let want = tiny.linear.Packed.from_cols_at(v, d, 0, t, d).times(exact, t, [])
+        for i in 0..t * d { assert (out[i] - want[i]).abs() < 0.03 }
+    }
+}

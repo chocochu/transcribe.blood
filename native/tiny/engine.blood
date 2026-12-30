@@ -1,0 +1,92 @@
+namespace tiny
+
+/// A TinyASR pack and the voice detector it needs. Everything runs on the CPU.
+pub struct Engine {
+    priv recognizer: Recognizer
+}
+
+pub struct Output {
+    pub transcript: transcribe.Transcript
+    /// Sentence by sentence.
+    pub pieces: Vec<Vec<Word>>
+}
+
+/// Is this the start of a pack, or of a gzipped one?
+pub fn is_pack(head: [u8]) -> bool {
+    head.len() >= 4 && ((head[0] == 'T' && head[1] == 'Z' && head[2] == 'F') || (head[0] == 0x1f && head[1] == 0x8b))
+}
+
+priv fn unpacked(move file: Vec<u8>) -> Vec<u8> fails { transcribe.Error } {
+    if file.len() < 2 || file[0] != 0x1f { return file }
+    std.compress.gzip.decompress(file, 256 << 20) catch { _ => fail transcribe.Error { message: "model file: damaged gzip" } }
+}
+
+/// Four threads: more add handover time to steps this short.
+priv const THREADS: u64 = 4
+
+pub fn Engine.new(move pack: Vec<u8>, vad: [u8]) -> Engine needs { std.tasks.Tasks } fails { transcribe.Error } {
+    let file = unpacked(move pack)?
+    provide { tiny.par.Few(THREADS) } { Engine { recognizer: Recognizer.load(move file, vad)? } }
+}
+
+/// The languages of a pack, without its weights.
+pub fn inspect(move pack: Vec<u8>) -> Vec<str> fails { transcribe.Error } {
+    let file = unpacked(move pack)?
+    let w = tiny.tensors.Tensors.parse(move file) catch { e => fail transcribe.Error { message: e.why } }
+    let langs = try { tiny.langs.load(w, w.setting("n_langs", 1, 256)?)? } catch { e => fail transcribe.Error { message: e.why } }
+    codes(langs)
+}
+
+priv fn codes(langs: [tiny.langs.Lang]) -> Vec<str> { [l.code.clone() for l in langs] }
+
+pub fn Engine.languages(e: Engine) -> Vec<str> { codes(e.recognizer.model.langs) }
+
+pub fn Engine.capabilities(e: Engine) -> transcribe.Capabilities {
+    transcribe.Capabilities {
+        variant: "tinyasr"
+        preview: .Periodic
+        exact_preview: true
+        languages: e.languages()
+        detect_language: false
+        max_samples: std.i32.MAX.to_u64()
+    }
+}
+
+/// `language` may be empty when the pack has only one. Cancelling takes effect between sentences.
+pub fn Engine.run(e: Engine, pcm: [f32], language: str, abort: () -> bool) -> Output needs { std.tasks.Tasks } fails { transcribe.Error } {
+    let r = e.recognizer
+    let known = std.text.join(e.languages(), ", ")
+    let lang: u64 = 0
+    if language.is_empty() {
+        if r.model.langs.len() > 1 {
+            fail transcribe.Error { kind: .UnsupportedLanguage, message: "this model needs a language: $known" }
+        }
+    } else {
+        lang = r.language(language) ?? fail transcribe.Error {
+            kind: .UnsupportedLanguage, message: "unsupported language '$language' for TinyASR ($known)"
+        }
+    }
+    let pieces: Vec<Vec<Word>> = []
+    let text = ""
+    provide { tiny.par.Few(THREADS) } {
+        let s = r.recording(pcm, lang, abort)?
+        loop {
+            if abort() { fail transcribe.Error { kind: .Cancelled, message: "cancelled" } }
+            let ws = r.next(mut s) ?? break
+            if !text.is_empty() { text.push(" ") }
+            text.push(joined(ws))
+            pieces.push(ws)
+            continue
+        }
+    }
+    Output { transcript: transcribe.Transcript { text, language: r.model.langs[lang].code.clone() }, pieces }
+}
+
+pub fn joined(ws: [Word]) -> str {
+    let out = ""
+    for w in ws {
+        if !w.join && !out.is_empty() { out.push(" ") }
+        out.push(w.text)
+    }
+    out
+}

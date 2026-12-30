@@ -17,7 +17,7 @@ Keep pull requests small and focused on one change.
    ```sh
    blood pkg fetch
    blood --frozen build asr.main --release -o ./transcribe
-   blood --frozen test src cmd native/weights native/silero
+   blood --frozen test src cmd native/weights native/silero native/tiny
    ```
 
 2. Verify correctness before optimizing. Any model, kernel, or decoding change must preserve output parity against `transcribe.cpp` v0.6.0 (or document and justify any intentional difference). See [docs/PLAN.md](docs/PLAN.md) and [bench/results/README.md](bench/results/README.md).

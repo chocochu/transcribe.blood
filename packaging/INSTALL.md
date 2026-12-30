@@ -43,6 +43,8 @@ Choose one command for your recording. On first use, the CLI downloads the selec
 | English | `transcribe -m parakeet recording.wav` | 731 MB |
 | Multilingual, automatic language detection | `transcribe -m qwen recording.wav` | 2.19 GB |
 | Cantonese and English, Koelony HK v2.1 | `transcribe -m qwen-hk -l yue recording.wav` | 2.19 GB |
+| Cantonese, smallest download | `transcribe -m tinyasr-yue recording.wav` | 41 MB |
+| English, smallest download | `transcribe -m tinyasr-en-ru-uk -l en recording.wav` | 35 MB |
 
 Add `--live` to replay the file at speaking speed. Replaceable previews go to stderr and the final transcript goes to stdout. Silence can produce text.
 

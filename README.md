@@ -34,10 +34,10 @@ Live dictation and file transcription · transcribe.cpp v0.6.0 C API · Offline 
 
 | | `transcribe.blood` |
 | --- | --- |
-| **Models** | Unmodified `transcribe.cpp` GGUFs — **Qwen3-ASR**, **Parakeet**, **Whisper**, and CPU **Silero VAD** (no `ggml`, no `transcribe.cpp`, no Python) |
+| **Models** | Unmodified `transcribe.cpp` GGUFs — **Qwen3-ASR**, **Parakeet**, **Whisper**, and CPU **Silero VAD** — plus **TinyASR** packs on the CPU (no `ggml`, no `transcribe.cpp`, no Python) |
 | **C ABI** | Drop-in `transcribe.cpp` v0.6.0 (`171` exported symbols) for C, Python, Swift, TypeScript, and Rust apps |
 | **Parity** | Identical transcripts across [41,260 recordings in eight datasets](bench/results/README.md#public-accuracy) and all paired live trials |
-| **Offline seal** | Engine & `libtranscribe.dylib` declare `caps: []` (zero `.Net`, zero `.Process`); **0 network symbols** verified by [check_seal.sh](packaging/check_seal.sh) |
+| **Offline seal** | Engine & `libtranscribe.dylib` declare only `.Scheduler`, for CPU threads (zero `.Net`, zero `.Process`); **0 network symbols** verified by [check_seal.sh](packaging/check_seal.sh) |
 | **vs. [`whisper.blood`](https://github.com/Heman10x-NGU/whisper.blood)** | `whisper.blood` is an English-only offline Whisper CLI (`base.en`/`small.en`); `transcribe.blood` is a multi-architecture engine + `transcribe.cpp` v0.6 C library built for sub-100 ms live dictation |
 
 ## Transcribe a WAV
@@ -56,7 +56,7 @@ Transcribe an English recording with Parakeet.
 transcribe -m parakeet recording.wav
 ```
 
-The first run downloads the selected model from Hugging Face and verifies its SHA-256 checksum. Later runs work offline. Your audio stays on your Mac.
+The first run downloads the selected model from Hugging Face and verifies its SHA-256 checksum. TinyASR also downloads Silero VAD (1 MB) to find pauses. Later runs work offline. Your audio stays on your Mac.
 
 | Choose a model | Command | Download |
 | --- | --- | ---: |
@@ -64,6 +64,9 @@ The first run downloads the selected model from Hugging Face and verifies its SH
 | 25 European languages · [Parakeet Ultra][ultra] | `transcribe -m parakeet-ultra recording.wav` | 740 MB |
 | Multilingual · [Qwen3-ASR 1.7B][qwen] | `transcribe -m qwen recording.wav` | 2.19 GB |
 | Cantonese and English · [Koelony HK v2.1][qwen-hk] | `transcribe -m qwen-hk -l yue recording.wav` | 2.19 GB |
+| Smallest, on the CPU · [TinyASR][tiny] Cantonese | `transcribe -m tinyasr-yue recording.wav` | 41 MB |
+| Smallest, on the CPU · [TinyASR][tiny] English, Russian, Ukrainian | `transcribe -m tinyasr-en-ru-uk -l en recording.wav` | 35 MB |
+| Smallest, on the CPU · [TinyASR][tiny] English, Spanish, Italian, Portuguese | `transcribe -m tinyasr-en-es-it-pt -l en recording.wav` | 33 MB |
 
 Add `--live` to replay the WAV at speaking speed. Previews go to `stderr`, final text to `stdout`. The CLI never opens the microphone. If [silence produces text](bench/results/accuracy.md#silence-and-short-replies), try `--live --vad vad.gguf` with [Silero VAD](native/silero/README.md).
 
@@ -77,7 +80,7 @@ Add `--live` to replay the WAV at speaking speed. Previews go to `stderr`, final
 - `transcribe models pull qwen` downloads Qwen ahead of time and prints its path.
 - `transcribe models remove qwen` frees the space used by that cached model.
 
-To skip downloads entirely, pass a [compatible GGUF](#supported-models) directly, e.g. `transcribe -m ./model.gguf recording.wav`. An existing local file takes precedence over a model name.
+To skip downloads entirely, pass a [compatible model file](#supported-models) directly, e.g. `transcribe -m ./model.gguf recording.wav`. A TinyASR pack needs `silero-vad.gguf` in the same folder. An existing local file takes precedence over a model name.
 
 ### Build from source
 
@@ -148,13 +151,14 @@ transcribe.cpp bundles ggml for additional model families and hardware backends.
 
 ## Supported models
 
-Unmodified `transcribe.cpp` GGUF files (`Q8_0`, `F16`, or `F32`; Silero VAD uses `F32`).
+Unmodified `transcribe.cpp` GGUF files (`Q8_0`, `F16`, or `F32`; Silero VAD uses `F32`) and TinyASR packs (`.tzf`, `.tzf.gz`).
 
 | Family | Verified & benchmarked (`Q8_0`) | Additional supported variants *(unverified)* | Capabilities | Docs |
 | --- | --- | --- | --- | --- |
 | **Qwen3-ASR** | [`qwen3-asr-1.7b`][qwen] (base & [Koelony HK][qwen-hk]), `qwen3-asr-0.6b` | Compatible fine-tunes (`Q8_0`/`F16`/`F32`) | live dictation (400 ms), auto lang ID, offline | [bench/m2](bench/m2/README.md) · [bench/m4](bench/m4/README.md) |
 | **Parakeet** | [`unified-en-0.6b`][unified], [`tdt-0.6b-v3`][tdt], [`tdt-0.6b-ultra`][ultra] | `tdt-0.6b-v2`, `tdt-1.1b`, `rnnt-0.6b`, `rnnt-1.1b` (`Q8_0`/`F16`/`F32`) | buffered streaming (`unified`), token timestamps (C API), long files split at pauses (`ultra`), offline | [bench/m3](bench/m3/README.md) · [bench/tdt](bench/tdt/README.md) |
 | **Whisper** | [`whisper-base`][whisper] | `whisper-tiny`, `small`, `medium`, `large`, `large-v2`, `large-v3`, `large-v3-turbo`, `.en` (`Q8_0`/`F16`/`F32`) | segment timestamps (C API), auto lang ID, multi-window offline | [bench/whisper](bench/whisper/README.md) |
+| **TinyASR** | [`yue`][tiny], [`en-ru-uk`][tiny], [`en-es-it-pt`][tiny] *(CPU)* | The other packs of the same collection | word timestamps (C API), files split at pauses, language must be chosen when a pack has several | [native/tiny](native/tiny/README.md) |
 | **Silero VAD** | [`silero-vad-v6.2`][silero] *(`F32`, CPU)* | — | streaming & batch VAD, `--live --vad`, C API | [native/silero](native/silero/README.md) |
 
 [qwen]: https://huggingface.co/handy-computer/Qwen3-ASR-1.7B-gguf/blob/0e0a596e3959c3f3f2ab7d443a5b6f0f4a4bba6f/Qwen3-ASR-1.7B-Q8_0.gguf
@@ -163,9 +167,10 @@ Unmodified `transcribe.cpp` GGUF files (`Q8_0`, `F16`, or `F32`; Silero VAD uses
 [tdt]: https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v3-gguf/blob/d8d8c32cb2017c57e5307767343e97870f8a7f53/parakeet-tdt-0.6b-v3-Q8_0.gguf
 [ultra]: https://huggingface.co/handy-computer/parakeet-ultra-gguf/blob/a1539be1b849ea7463b88343e5277b373d0c4ea9/parakeet-ultra-Q8_0.gguf
 [whisper]: https://huggingface.co/handy-computer/whisper-base-gguf/blob/42fcd2077de47c36d779309e0e91b76ec620f56d/whisper-base-Q8_0.gguf
+[tiny]: https://huggingface.co/TelegramMessenger/TinyASR/tree/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models
 [silero]: https://huggingface.co/handy-computer/silero-vad-v6.2-gguf/blob/a9b2d61c20ae4ddf3644edb34969e8185a485448/silero-vad-v6.2-F32.gguf
 
-Parity and benchmark claims apply to the **Verified & benchmarked** checkpoints; additional variants share the same kernels and load-time invariant checks ([checkpoint.blood](native/engine/checkpoint.blood)). **Not yet supported:** Parakeet CTC heads, 4/5/6-bit quants, other `transcribe.cpp` families (Moonshine, Canary, Cohere, SenseVoice, Voxtral, Granite, GigaAM), diarization, standalone lang-ID, and turn detection.
+Parity and benchmark claims apply to the **Verified & benchmarked** checkpoints of the GGUF families, TinyASR [differs slightly](native/tiny/README.md); additional variants share the same kernels and load-time invariant checks ([checkpoint.blood](native/engine/checkpoint.blood)). **Not yet supported:** Parakeet CTC heads, 4/5/6-bit quants, other `transcribe.cpp` families (Moonshine, Canary, Cohere, SenseVoice, Voxtral, Granite, GigaAM), diarization, standalone lang-ID, and turn detection.
 
 ## Use an existing transcribe.cpp client
 
@@ -187,15 +192,15 @@ TRANSCRIBE_LIBRARY="$lib" python3 app.py
 | --- | --- |
 | **Compiled apps** | Create `ln -s libtranscribe.dylib lib/libtranscribe.0.6.dylib` and match `@rpath/libtranscribe.0.6.dylib` ([switch & rollback guide](packaging/INSTALL.md#switch-an-existing-v060-app-and-roll-back)); static clients need rebuilding |
 | **Bindings tested** | [C & Python](bench/swap/README.md), [Swift, TypeScript & Rust](bench/bindings/README.md) |
-| **Backend & threading** | Metal required; batches run serially; Parakeet predictor uses 1 CPU thread; Qwen rejects `TRANSCRIBE_KV_TYPE_F32` |
-| **Streaming & timestamps** | Buffered C API streaming on Unified only; Parakeet token times & Whisper segment times in C API (use `TRANSCRIBE_TIMESTAMPS_NONE` for CLI parity) |
+| **Backend & threading** | Metal required, though TinyASR runs on up to 4 CPU threads; batches run serially; Parakeet predictor uses 1 CPU thread; Qwen rejects `TRANSCRIBE_KV_TYPE_F32` |
+| **Streaming & timestamps** | Buffered C API streaming on Unified only; Parakeet token times, TinyASR word times & Whisper segment times in C API (use `TRANSCRIBE_TIMESTAMPS_NONE` for CLI parity) |
 
 ## Embed in Blood
 
-Add [`src`](src) and [`native`](native) to your [workspace](workspace.blood), depend on `transcribe`, `metal`, and `engine` (`allow_ffi: true` on the latter two; see [bench/native/package.blood](bench/native/package.blood)). Supply **16 kHz mono `f32`** samples:
+Add [`src`](src) and [`native`](native) to your [workspace](workspace.blood), depend on `transcribe`, `metal`, and `engine` (`allow_ffi: true` on the latter two and `caps: [.Scheduler]` on `engine`; see [bench/native/package.blood](bench/native/package.blood)). Supply **16 kHz mono `f32`** samples:
 
 ```blood
-provide { std.sys.Host, std.sys.Threads.Live, metal.Api, engine.Live } {
+provide { std.sys.Host, std.sys.Threads.Live, metal.Api, std.tasks.PoolTasks, engine.Live } {
     let model = transcribe.Model.open(path)?
     defer transcribe.Model.close(move model)
     let session = model.session()?
@@ -221,7 +226,7 @@ The engine and C library use local files. Only the CLI downloads models, on firs
 
 | Layer | Blood caps | Compiled symbols (`nm -u`) | Linked libraries (`otool -L`) |
 | --- | --- | --- | --- |
-| Engine & C library (`src/`, `native/`, `abi/`, `libtranscribe.dylib`) | `caps: []` (no `.Net`, no `.Process`) | **0** network symbols | Apple system frameworks only |
+| Engine & C library (`src/`, `native/`, `abi/`, `libtranscribe.dylib`) | `.Scheduler` for CPU threads (no `.Net`, no `.Process`) | **0** network symbols | Apple system frameworks only |
 | CLI (`cmd/`, `./transcribe`) | No `.Net`, uses `.Process` for model downloads and verification | **0** network symbols | Apple system frameworks only |
 
 Verify both compiled Mach-O binaries (covering the Objective-C Metal bridge and C ABI wrapper outside Blood’s capability checker):
@@ -245,4 +250,4 @@ Run `python3 -B bench/results/summary.py` to recompute published tables from sav
 
 ## License
 
-[MIT License](LICENSE). See [THIRD_PARTY.md](THIRD_PARTY.md) and [site/README.md](site/README.md#credits) for third-party notices. Models and datasets retain their own terms.
+[MIT License](LICENSE). `native/tiny` is adapted from Apache-2.0 code. See [THIRD_PARTY.md](THIRD_PARTY.md) and [site/README.md](site/README.md#credits) for third-party notices. Models and datasets retain their own terms.

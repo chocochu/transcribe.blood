@@ -15,7 +15,7 @@ priv fn release(move value: Resident) needs { metal.Api } {
 }
 
 priv fn run(mut r: Resident, d: transcribe.Decoder, pcm: [f32], language: str, first: bool, is_final: bool)
-    -> transcribe.Transcript needs { metal.Api } fails { transcribe.Error } {
+    -> transcribe.Transcript needs { metal.Api, std.tasks.Tasks } fails { transcribe.Error } {
     r.stream = .None
     let trace = weights.Trace {}
     match r.model {
@@ -25,6 +25,7 @@ priv fn run(mut r: Resident, d: transcribe.Decoder, pcm: [f32], language: str, f
         }
         .Parakeet(e) => e.run(pcm, d.stop, mut trace)?.transcript
         .Whisper(e) => e.run(pcm, language, d.stop, mut trace)?.transcript
+        .Tiny(e) => e.run(pcm, language) { d.stop.load(.Acquire) != 0 }?.transcript
     }
 }
 
@@ -47,7 +48,7 @@ priv fn feed(mut r: Resident, d: transcribe.Decoder, pcm: [f32], first: bool, fl
     fail transcribe.Error { message: "this model has no native stream" }
 }
 
-pub layer Live: transcribe.Backend needs { metal.Api } {
+pub layer Live: transcribe.Backend needs { metal.Api, std.tasks.Tasks } {
     fn load(path: str) -> transcribe.Loaded fails { transcribe.Error } {
         let model = Checkpoint.open(path)?
         let caps = model.capabilities()

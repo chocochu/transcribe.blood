@@ -91,6 +91,16 @@ void tb_parakeet(uint64_t address, bool streaming, bool detect, bool long_form) 
     m->caps.supports_language_detect = detect;
 }
 
+void tb_tiny(uint64_t address) {
+    Model *m = (Model *)address;
+    m->family = TINYASR;
+    m->caps.max_timestamp_kind = TRANSCRIBE_TIMESTAMPS_WORD;
+    m->long_form = true;
+}
+
+// Silero and TinyASR never use the GPU.
+static bool on_cpu(const Model *m) { return m->family == SILERO || m->family == TINYASR; }
+
 void tb_vad_model(uint64_t address, uint64_t handle) {
     Model *m = (Model *)address;
     m->family = SILERO;
@@ -135,12 +145,12 @@ uint32_t transcribe_model_roles(const Model *m) {
 
 const char *transcribe_model_backend(const Model *m) {
     if (!m || !m->handle) return "";
-    return m->family == SILERO ? "CPU" : "MTL0";
+    return on_cpu(m) ? "CPU" : "MTL0";
 }
 
 transcribe_device_t transcribe_model_device(const Model *m) {
     if (!m || !m->handle) return NULL;
-    return m->family == SILERO ? cpu_device() : transcribe_device_get(0);
+    return on_cpu(m) ? cpu_device() : transcribe_device_get(0);
 }
 
 Status transcribe_model_get_capabilities(const Model *m, struct transcribe_capabilities *out) {
@@ -165,8 +175,9 @@ bool transcribe_model_supports(const Model *m, transcribe_feature feature) {
     if (m->family == SILERO) return feature == TRANSCRIBE_FEATURE_CANCELLATION;
     switch (feature) {
         case TRANSCRIBE_FEATURE_CANCELLATION:
-        case TRANSCRIBE_FEATURE_VOCABULARY:
             return true;
+        case TRANSCRIBE_FEATURE_VOCABULARY:
+            return m->family != TINYASR;
         case TRANSCRIBE_FEATURE_CONTEXT_PROMPT:
             return m->family == QWEN || m->family == WHISPER;
         case TRANSCRIBE_FEATURE_INITIAL_PROMPT:
@@ -218,17 +229,17 @@ static Status inspect(Model *m, const char *path, bool metadata_only) {
 static Status load(Model *m, const char *path, const struct transcribe_model_load_params *p) {
     Status status = inspect(m, path, p->metadata_only);
     if (status != TRANSCRIBE_OK) return status;
-    if (m->family == SILERO) {
-        if (p->metadata_only) return TRANSCRIBE_OK;
+    if (on_cpu(m) && !p->metadata_only) {
         bool cpu = p->backend == TRANSCRIBE_BACKEND_AUTO || p->backend == TRANSCRIBE_BACKEND_CPU
             || p->backend == TRANSCRIBE_BACKEND_CPU_ACCEL;
         transcribe_device_t device = cpu_device();
         if (p->device && (!cpu || p->device != device)) return TRANSCRIBE_ERR_INVALID_ARG;
-        return cpu ? TRANSCRIBE_OK : TRANSCRIBE_ERR_BACKEND;
+        if (!cpu) return TRANSCRIBE_ERR_BACKEND;
     }
+    if (m->family == SILERO) return TRANSCRIBE_OK;
     if (!p->metadata_only) {
-        bool metal = p->backend == TRANSCRIBE_BACKEND_AUTO || p->backend == TRANSCRIBE_BACKEND_METAL;
-        if (p->device && (!metal || p->device == cpu_device() || p->device != transcribe_device_get(0)))
+        bool metal = on_cpu(m) || p->backend == TRANSCRIBE_BACKEND_AUTO || p->backend == TRANSCRIBE_BACKEND_METAL;
+        if (!on_cpu(m) && p->device && (!metal || p->device == cpu_device() || p->device != transcribe_device_get(0)))
             return TRANSCRIBE_ERR_INVALID_ARG;
         if (!metal || !transcribe_backend_available(TRANSCRIBE_BACKEND_METAL)) return TRANSCRIBE_ERR_BACKEND;
         const char *env = getenv("TRANSCRIBE_NO_MMAP");

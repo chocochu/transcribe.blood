@@ -1,12 +1,13 @@
 Package {
     name: "transcribe_ffi"
-    caps: []
+    caps: [.Scheduler]
     deps: [
         Dep { name: "transcribe" }
-        Dep { name: "engine", allow_ffi: true }
+        Dep { name: "engine", allow_ffi: true, caps: [.Scheduler] }
         Dep { name: "metal", allow_ffi: true }
         Dep { name: "weights" }
         Dep { name: "silero" }
+        Dep { name: "tiny", caps: [.Scheduler] }
         Dep { name: "gguf", source: .Blood }
         Dep { name: "rnnt", allow_ffi: true }
         Dep { name: "parakeet", allow_ffi: true }

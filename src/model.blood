@@ -118,7 +118,9 @@ priv fn resolve(c: Capabilities, language: str) -> str fails { Error } {
     } else if c.languages.contains(language) {
         return language.clone()
     }
-    fail Error { message: "unsupported language '$language' for ${c.variant}" }
+    let known = std.text.join(c.languages, ", ")
+    if language == "auto" { fail Error { message: "${c.variant} cannot detect the language, choose one of: $known" } }
+    fail Error { message: "unsupported language '$language' for ${c.variant} ($known)" }
 }
 
 /// A single worker owns the model's mutable decoder state. Supplying a

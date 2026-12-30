@@ -79,7 +79,7 @@ priv fn sample(engine: qwen.Engine, layers: [weights.Tensor], id: str, pcm: [f32
 }
 
 pub fn main() fails { transcribe.Error, std.sys.IoError, audio.Error } {
-    provide { std.sys.Host, metal.Api } {
+    provide { std.sys.Host, metal.Api, std.tasks.PoolTasks } {
         let args = std.os.args()
         if args.len() != 2 { fail transcribe.Error { message: "expected MODEL and REPLAY_AUDIO_DIR" } }
         let checkpoint = engine.Checkpoint.open(args[0])?

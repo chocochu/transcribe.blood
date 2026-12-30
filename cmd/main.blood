@@ -4,7 +4,7 @@ namespace dictate
 @derive(cli.Command)
 @cli.Command(after_help: "Models download on first use. Run 'transcribe models list' for sizes and local status.")
 pub struct Transcribe {
-    @cli.Command(short: "m", help: "GGUF path or model name (parakeet, parakeet-ultra, qwen, qwen-hk)")
+    @cli.Command(short: "m", help: "model file or name from 'transcribe models list'")
     model: str
     @cli.Command(short: "l", default: "auto", help: "Language code, e.g. yue, en or auto")
     language: str

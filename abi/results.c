@@ -39,6 +39,19 @@ void tb_segment(uint64_t address, uint64_t count, int64_t t0, int64_t t1, const 
     if (!segment->text) r->status = TRANSCRIBE_ERR_OOM;
 }
 
+void tb_word(uint64_t address, uint64_t count, int64_t t0, int64_t t1, uint32_t segment, const uint8_t *text, size_t n) {
+    Result *r = (Result *)address;
+    r->words = rows(r, r->words, r->n_words, count, sizeof *r->words);
+    if (r->status) return;
+    int i = r->n_words++;
+    r->words[i] = (struct transcribe_word){
+        .t0_ms = t0, .t1_ms = t1, .seg_index = (int)segment, .text = copy_text(text, n),
+    };
+    if (!r->words[i].text) r->status = TRANSCRIBE_ERR_OOM;
+    struct transcribe_segment *seg = &r->segments[segment];
+    if (!seg->n_words++) seg->first_word = i;
+}
+
 void tb_chunk(uint64_t address, uint64_t count, int64_t t0, int64_t t1, float temperature, float compression,
               float avg_logprob, float no_speech_prob, bool no_speech, int32_t fallbacks) {
     Result *r = (Result *)address;
@@ -76,15 +89,21 @@ static void free_tokens(Result *r) {
     r->n_tokens = 0;
 }
 
+static void free_words(Result *r) {
+    for (int i = 0; i < r->n_words; ++i) free((void *)r->words[i].text);
+    free(r->words);
+    r->words = NULL;
+    r->n_words = 0;
+}
+
 void free_result(Result *r) {
     free_tokens(r);
-    for (int i = 0; i < r->n_words; ++i) free((void *)r->words[i].text);
+    free_words(r);
     for (int i = 0; i < r->n_segments; ++i) {
         if (r->segments[i].text != r->text) free((void *)r->segments[i].text);
     }
     free(r->chunks.rows);
     free(r->segments);
-    free(r->words);
     free(r->text);
     free(r->raw);
     free(r->language);
@@ -144,6 +163,17 @@ Status finish_result(Result *r, const Model *model, transcribe_timestamp_kind re
     if (!r->text) return TRANSCRIBE_ERR_BACKEND;
     if (model->family == WHISPER) {
         r->kind = requested == TRANSCRIBE_TIMESTAMPS_AUTO ? model->caps.max_timestamp_kind : requested;
+        return TRANSCRIBE_OK;
+    }
+    if (model->family == TINYASR) {
+        r->kind = requested == TRANSCRIBE_TIMESTAMPS_AUTO ? model->caps.max_timestamp_kind : requested;
+        if (r->kind < TRANSCRIBE_TIMESTAMPS_WORD) {
+            free_words(r);
+            for (int i = 0; i < r->n_segments; ++i) {
+                r->segments[i].first_word = r->segments[i].n_words = 0;
+                if (r->kind == TRANSCRIBE_TIMESTAMPS_NONE) r->segments[i].t0_ms = r->segments[i].t1_ms = 0;
+            }
+        }
         return TRANSCRIBE_OK;
     }
     if (model->family == PARAKEET && !r->n_tokens) {

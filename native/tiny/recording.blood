@@ -1,0 +1,236 @@
+//! A finished recording, sentence by sentence. Each piece runs from the end of the one before to a
+//! pause after which the speaker has finished, or to three seconds of silence, and is at most
+//! twenty seconds long. A piece cut at twenty seconds keeps its whole sentences; the rest is heard
+//! again with the next one.
+namespace tiny
+
+const RATE: u64 = 16000
+/// Samples in a frame of 40 ms: what the times of tokens count in.
+const FRAME: u64 = 640
+/// Frames in a second.
+const SECOND: u64 = 25
+const LONGEST: u64 = 20 * SECOND
+/// Frames of silence that end a sentence whatever was said.
+const SILENCE: u64 = 75
+/// Frames of silence after which to ask whether the speaker has finished.
+const PAUSE: u64 = 6
+/// Texts the search keeps at once, as the authors set it.
+const BEAM: u64 = 4
+
+pub struct Word {
+    pub text: str
+    /// Seconds.
+    pub start: f64
+    pub end: f64
+    /// No space before it.
+    pub join: bool
+}
+
+pub struct Recognizer {
+    pub model: tiny.model.Model
+    vad: silero.Model
+}
+
+/// `pack`: a TinyASR model; `vad`: Silero's, which finds the pauses.
+pub fn Recognizer.load(move pack: Vec<u8>, vad: [u8]) -> Recognizer needs { std.tasks.Tasks } fails { transcribe.Error } {
+    let model = tiny.model.Model.load(pack) catch { e => fail transcribe.Error { message: e.why } }
+    Recognizer { model, vad: silero.Model.parse(vad)? }
+}
+
+/// The place of language `code` in the pack.
+pub fn Recognizer.language(r: Recognizer, code: str) -> Option<u64> {
+    for i in 0..r.model.langs.len() { if std.text.eq_ignore_ascii_case(r.model.langs[i].code, code) { return .Some(i) } }
+    .None
+}
+
+pub struct Recording {
+    lang: u64
+    /// Whole frames, silence at the end.
+    pcm: Vec<f32>
+    voiced: Vec<bool>
+    /// The frame where the next piece starts, and how many before it are heard again.
+    open: u64 = 0
+    before: u64 = 0
+    ended: bool = true
+    last_end: f64 = 0.0
+}
+
+pub fn Recognizer.recording(r: Recognizer, pcm: [f32], lang: u64, abort: () -> bool) -> Recording fails { transcribe.Error } {
+    let x = pcm.to_vec()
+    let n = (x.len() + FRAME - 1) / FRAME
+    for _ in x.len()..n * FRAME { x.push(0.0) }
+    let s = silero.Stream.new()
+    let probs = s.process(r.vad, x, .Feed, abort)?.probs
+    let voiced = Vec.with_capacity<bool>(n)
+    let on = false
+    let next: u64 = 0
+    for f in 0..n {
+        while next < probs.len() && (next + 1) * silero.FRAME <= (f + 1) * FRAME {
+            on = probs[next] > r.model.vad_on || (on && probs[next] > r.model.vad_off)
+            next += 1
+        }
+        voiced.push(on)
+    }
+    Recording { lang, pcm: x, voiced }
+}
+
+/// Seconds of the recording that are done.
+pub fn Recording.position(s: Recording) -> f64 { (s.open * FRAME).to_f64() / RATE.to_f64() }
+
+/// Frames `a..b` as the model hears them: silence before the first speech cut to a second, longer
+/// pauses to 0.8 s on each side. Returns the sound and which frames were kept.
+fn Recording.heard(s: Recording, a: u64, b: u64) -> (Vec<f32>, Vec<u64>) {
+    let kept = Vec.new<u64>()
+    let spoken = false
+    let i = a
+    while i < b {
+        if s.voiced[i] {
+            kept.push(i)
+            spoken = true
+            i += 1
+            continue
+        }
+        let j = i
+        while j < b && !s.voiced[j] { j += 1 }
+        for k in i..j {
+            let ok = if spoken { j - i <= 40 || k - i < 20 || j - k <= 20 } else { j - k <= SECOND }
+            if ok || (j == b && k - i < 20) { kept.push(k) }
+        }
+        i = j
+    }
+    let x = Vec.with_capacity<f32>(kept.len() * FRAME + 20 * FRAME)
+    for k in kept { tiny.num.append(mut x, s.pcm[k * FRAME..(k + 1) * FRAME]) }
+    (x, kept)
+}
+
+/// Where the next piece ends, and why.
+struct Piece {
+    end: u64
+    /// The sentence is over.
+    done: bool
+    /// Frames of silence at the end.
+    quiet: u64
+    /// When the end was found by listening to all of it: the encoder's rows, how many, the frames
+    /// heard, and where they stop.
+    rows: Vec<f32> = Vec.new()
+    n: u64 = 0
+    kept: Vec<u64> = Vec.new()
+    heard: u64 = 0
+}
+
+fn Recognizer.piece(r: Recognizer, s: Recording, first: u64) -> Piece needs { std.tasks.Tasks } {
+    let n = s.voiced.len()
+    let most = std.num.min(first + LONGEST, n)
+    let b = first
+    let quiet: u64 = 0
+    while b < most && quiet < SILENCE {
+        quiet = if s.voiced[b] { 0 } else { quiet + 1 }
+        b += 1
+        if quiet != PAUSE || !r.model.has_head() { continue }
+        let still = std.num.min(b + PAUSE, n)
+        let again = false
+        for i in b..still { if s.voiced[i] { again = true } }
+        if again { continue }
+        if s.before > 0 {
+            let from = std.num.max(s.open, if b > 750 { b - 750 } else { 0 })
+            if (r.model.finished(s.pcm[from * FRAME..b * FRAME], s.lang) ?? 0.0) > 0.5 {
+                return Piece { end: still, done: true, quiet }
+            }
+            continue
+        }
+        let (x, kept) = s.heard(s.open, b)
+        let .Some((rows, m)) = r.model.encode(x, s.lang) else { continue }
+        if (r.model.finished_after(rows, m, r.model.written(rows, m, s.lang, 1)) ?? 0.0) > 0.5 {
+            return Piece { end: still, done: true, quiet, rows, n: m, kept, heard: b }
+        }
+    }
+    Piece { end: b, done: quiet >= SILENCE, quiet }
+}
+
+/// The next sentence or sentences; None at the end.
+pub fn Recognizer.next(r: Recognizer, mut s: Recording) -> Option<Vec<Word>> needs { std.tasks.Tasks } {
+    let n = s.voiced.len()
+    let l = r.model.langs[s.lang]
+    loop {
+        let first = s.open
+        while first < n && !s.voiced[first] { first += 1 }
+        if first >= n { return .None }
+        let p = r.piece(s, first)
+        let b = p.end
+        let a = if s.open > s.before { s.open - s.before } else { 0 }
+        let kept = p.kept.clone()
+        let toks = if p.n > 0 { r.model.written(p.rows, p.n, s.lang, BEAM) } else {
+            let (x, k) = s.heard(a, b)
+            for _ in 0..20 * FRAME { x.push(0.0) }
+            kept = k
+            r.model.full(x, s.lang, BEAM)
+        }
+        if kept.len() == 0 { toks.clear() }
+        for i in 0..toks.len() { toks[i].frame = kept[std.num.min(toks[i].frame, kept.len() - 1)] }
+        // words of the part heard before are out already
+        let from = s.position() - 0.02
+        let ws = Vec.new<tiny.text.Word>()
+        for w in tiny.text.words(r.model.pieces, toks, 0.0) { if w.t >= from { ws.push(w.clone()) } }
+        let last = ws.len() - (if ws.len() > 0 { 1u64 } else { 0 })
+        if p.n > 0 && ws.len() > 0 { tiny.text.heard_until(mut ws[last], (p.heard * FRAME).to_f64() / RATE.to_f64()) }
+        let keep = ws.len()
+        let next = b
+        let before: u64 = 0
+        if !p.done && b >= first + LONGEST && b < n && ws.len() >= 2 {
+            let j = last_end_of(ws, l) ?? longest_pause(ws)
+            before = if tiny.text.is_end(ws[j].w, l) { SECOND } else { 4 * SECOND }
+            keep = j + 1
+            next = ((ws[j].te + ws[j + 1].t) / 2.0 / 0.04 + 0.5).to_u64()
+        } else if ws.len() > 0 && p.done {
+            if !tiny.text.is_end(ws[last].w, l) { ws[last].w = "${tiny.text.trim_trail(ws[last].w, l)}${l.full_stop}" }
+        } else if ws.len() > 0 && b >= n && tiny.text.open_end(ws[last].w, l) {
+            // the sound ends inside the sentence: had the speaker finished?
+            let turn = s.pcm[std.num.max(s.open, if b > 750 { b - 750 } else { 0 }) * FRAME..b * FRAME].to_vec()
+            for _ in 0..(PAUSE - std.num.min(p.quiet, PAUSE)) * FRAME { turn.push(0.0) }
+            if r.model.finished(turn, s.lang) is .Some(y) { ws[last].w = tiny.text.close(ws[last].w, y > 0.5, l) }
+        }
+        s.open = std.num.max(next, s.open + 1)
+        s.before = before
+        ws.truncate(keep)
+        if keep == 0 { continue }
+        let ended = tiny.text.is_end(ws[keep - 1].w, l)
+        if s.ended { ws[0].w = tiny.text.cap(ws[0].w) }
+        s.ended = ended
+        return .Some(s.timed(tiny.text.units(tiny.text.balance_quotes(ws), l.units), l))
+    }
+}
+
+fn Recording.timed(mut s: Recording, ws: [tiny.text.Word], l: tiny.langs.Lang) -> Vec<Word> {
+    let at = tiny.text.spans(ws, s.last_end, { f: i64 => if f < 0 || f.to_u64() >= s.voiced.len() { .None } else { .Some(s.voiced[f.to_u64()]) } })
+    let out = Vec.with_capacity<Word>(ws.len())
+    for i in 0..ws.len() {
+        let (start, end) = at[i]
+        out.push(Word { text: tiny.text.show_quotes(ws[i].w, l), start, end, join: ws[i].join })
+        s.last_end = end
+    }
+    out
+}
+
+/// The last word but one or more that ends a sentence.
+fn last_end_of(ws: [tiny.text.Word], l: tiny.langs.Lang) -> Option<u64> {
+    let j = ws.len() - 1
+    while j > 0 {
+        j -= 1
+        if tiny.text.is_end(ws[j].w, l) { return .Some(j) }
+    }
+    .None
+}
+
+/// The word before the longest pause.
+fn longest_pause(ws: [tiny.text.Word]) -> u64 {
+    let best = ws.len() - 2
+    let most: f64 = 0.0
+    for j in 0..ws.len() - 1 {
+        let d = ws[j + 1].t - ws[j].te
+        if d > most {
+            most = d
+            best = j
+        }
+    }
+    best
+}
