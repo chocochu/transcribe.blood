@@ -1,6 +1,7 @@
 namespace nativebench.warm
 
-// Time whole Qwen transcriptions in one process, after a warm-up run.
+// Time whole Qwen transcriptions in one process, after a warm-up run. Then
+// dictate the recording with an update every second.
 @derive(std.Json)
 priv struct Result {
     text: str
@@ -11,6 +12,8 @@ priv struct Result {
     decode_ms: Vec<f64>
     gpu_prefill_ms: f64
     gpu_step_ms: f64
+    /// One entry per second of audio. The last is the final text.
+    live_ms: Vec<f64>
 }
 
 priv fn since(start: u64) -> f64 { (std.perf.now_ns() - start).to_f64() / 1000000.0 }
@@ -37,7 +40,7 @@ pub fn main() fails { transcribe.Error, std.sys.IoError, audio.Error } {
         let steps: u64 = 0
         for step in profile.steps[1..] { steps += step.gpu_ns }
         let r = Result {
-            text: first.transcript.text, tokens: first.generated.len(), load_ms, ms: [], encode_ms: [], decode_ms: []
+            text: first.transcript.text, tokens: first.generated.len(), load_ms, ms: [], encode_ms: [], decode_ms: [], live_ms: []
             gpu_prefill_ms: profile.steps[0].gpu_ns.to_f64() / 1000000.0
             gpu_step_ms: steps.to_f64() / 1000000.0 / std.num.max(profile.steps.len() - 1, 1).to_f64()
         }
@@ -49,6 +52,21 @@ pub fn main() fails { transcribe.Error, std.sys.IoError, audio.Error } {
             r.encode_ms.push((trace.mel_ns + trace.encode_ns).to_f64() / 1000000.0)
             r.decode_ms.push(trace.decode_ns.to_f64() / 1000000.0)
             if out.transcript.text != r.text { fail transcribe.Error { message: "the transcript changed between runs" } }
+        }
+        for _ in 0..2 {
+            r.live_ms.clear()
+            let preview = qwen.Preview.new()
+            let end: u64 = 0
+            while end < wav.samples.len() {
+                end = std.num.min(end + transcribe.SAMPLE_RATE, wav.samples.len())
+                let trace = weights.Trace {}
+                let begin = std.perf.now_ns()
+                let out = e.run(wav.samples[0..end], "", stop, mut trace, mut preview, end == wav.samples.len())?
+                r.live_ms.push(since(begin))
+                if end == wav.samples.len() && out.transcript.text != r.text {
+                    fail transcribe.Error { message: "dictation changed the final transcript" }
+                }
+            }
         }
         std.sys.Stdio.write_out("${std.json.encode(r)}\n")?
     }

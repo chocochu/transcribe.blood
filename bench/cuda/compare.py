@@ -1,6 +1,7 @@
 """Time one recording in transcribe.cpp's CUDA build and transcribe.blood.
 
 Both run 20 times in one process after a warm-up, without model loading.
+Dictation then replays the recording with an update for every second of it.
 """
 
 import argparse
@@ -43,7 +44,13 @@ def stock(model, pcm):
             start = time.perf_counter()
             text = session.run(pcm).text
             times.append((time.perf_counter() - start) * 1000)
-    return {"text": text.strip(), "load_ms": load * 1000, "median_ms": statistics.median(times), "ms": times}
+        live = []
+        for end in [*range(16000, len(pcm), 16000), len(pcm)]:
+            start = time.perf_counter()
+            session.run(pcm[:end])
+            live.append((time.perf_counter() - start) * 1000)
+    return {"text": text.strip(), "load_ms": load * 1000, "median_ms": statistics.median(times), "ms": times,
+            "live_ms": live}
 
 
 def native(model, wav):
@@ -76,6 +83,8 @@ def main():
     print(f"{gpu} · {result['seconds']:.1f} s of audio")
     print(f"transcribe.cpp    {s['median_ms']:.1f} ms  {s['text']}")
     print(f"transcribe.blood  {n['median_ms']:.1f} ms  {n['text']}")
+    for name, r in (("transcribe.cpp  ", s), ("transcribe.blood", n)):
+        print(f"{name}  dictation: {statistics.median(r['live_ms']):.0f} ms per update, final text after {r['live_ms'][-1]:.0f} ms")
     if n["text"] != s["text"]:
         raise SystemExit("The transcripts differ")
     print("The transcripts match")
