@@ -67,6 +67,23 @@ transcribe_device_t cpu_device(void) {
     return &cpu;
 }
 
+const char *device_backend_name(transcribe_device_t d) {
+    if (d == &cpu) return "CPU";
+    if (d == &device && d == transcribe_device_get(0)) return "MTL0";
+    return "";
+}
+
+Status select_gpu_device(transcribe_backend_request backend, transcribe_device_t requested,
+                         transcribe_device_t *out) {
+    bool metal = backend == TRANSCRIBE_BACKEND_AUTO || backend == TRANSCRIBE_BACKEND_METAL;
+    if (requested && (!metal || requested == cpu_device() || requested != transcribe_device_get(0)))
+        return TRANSCRIBE_ERR_INVALID_ARG;
+    if (!metal || !transcribe_backend_available(TRANSCRIBE_BACKEND_METAL))
+        return TRANSCRIBE_ERR_BACKEND;
+    *out = transcribe_device_get(0);
+    return TRANSCRIBE_OK;
+}
+
 static void discover(void) {
     if (!(register_backends() & TRANSCRIBE_BACKEND_MASK_METAL)) return;
     @autoreleasepool {

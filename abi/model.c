@@ -153,12 +153,12 @@ uint32_t transcribe_model_roles(const Model *m) {
 
 const char *transcribe_model_backend(const Model *m) {
     if (!m || !m->handle) return "";
-    return on_cpu(m) ? "CPU" : "MTL0";
+    return device_backend_name(m->device);
 }
 
 transcribe_device_t transcribe_model_device(const Model *m) {
     if (!m || !m->handle) return NULL;
-    return on_cpu(m) ? cpu_device() : transcribe_device_get(0);
+    return m->device;
 }
 
 Status transcribe_model_get_capabilities(const Model *m, struct transcribe_capabilities *out) {
@@ -237,19 +237,21 @@ static Status inspect(Model *m, const char *path, bool metadata_only) {
 static Status load(Model *m, const char *path, const struct transcribe_model_load_params *p) {
     Status status = inspect(m, path, p->metadata_only);
     if (status != TRANSCRIBE_OK) return status;
-    if (on_cpu(m) && !p->metadata_only) {
-        bool cpu = p->backend == TRANSCRIBE_BACKEND_AUTO || p->backend == TRANSCRIBE_BACKEND_CPU
-            || p->backend == TRANSCRIBE_BACKEND_CPU_ACCEL;
-        transcribe_device_t device = cpu_device();
-        if (p->device && (!cpu || p->device != device)) return TRANSCRIBE_ERR_INVALID_ARG;
-        if (!cpu) return TRANSCRIBE_ERR_BACKEND;
+    if (!p->metadata_only) {
+        if (on_cpu(m)) {
+            bool cpu = p->backend == TRANSCRIBE_BACKEND_AUTO || p->backend == TRANSCRIBE_BACKEND_CPU
+                || p->backend == TRANSCRIBE_BACKEND_CPU_ACCEL;
+            transcribe_device_t device = cpu_device();
+            if (p->device && (!cpu || p->device != device)) return TRANSCRIBE_ERR_INVALID_ARG;
+            if (!cpu) return TRANSCRIBE_ERR_BACKEND;
+            m->device = device;
+        } else {
+            status = select_gpu_device(p->backend, p->device, &m->device);
+            if (status != TRANSCRIBE_OK) return status;
+        }
     }
     if (m->family == SILERO) return TRANSCRIBE_OK;
     if (!p->metadata_only) {
-        bool metal = on_cpu(m) || p->backend == TRANSCRIBE_BACKEND_AUTO || p->backend == TRANSCRIBE_BACKEND_METAL;
-        if (!on_cpu(m) && p->device && (!metal || p->device == cpu_device() || p->device != transcribe_device_get(0)))
-            return TRANSCRIBE_ERR_INVALID_ARG;
-        if (!metal || !transcribe_backend_available(TRANSCRIBE_BACKEND_METAL)) return TRANSCRIBE_ERR_BACKEND;
         const char *env = getenv("TRANSCRIBE_NO_MMAP");
         bool no_mmap = p->no_mmap || (env && *env && *env != '0');
         uint64_t handle = 0;

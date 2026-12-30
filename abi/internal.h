@@ -50,10 +50,13 @@ struct Metadata {
 enum Family { PARAKEET, QWEN, WHISPER, SILERO, TINYASR, COHERE };
 
 transcribe_device_t cpu_device(void);
+const char *device_backend_name(transcribe_device_t d);
+Status select_gpu_device(transcribe_backend_request backend, transcribe_device_t requested, transcribe_device_t *out);
 
 struct transcribe_model {
     pthread_mutex_t lease;
     enum Family family;
+    transcribe_device_t device;
     uint64_t tokenizer;  // Only metadata-only loads need a separate BPE handle.
     uint64_t handle;  // Zero for a metadata-only load.
     struct transcribe_capabilities caps;

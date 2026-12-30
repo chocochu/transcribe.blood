@@ -55,7 +55,7 @@ priv fn feed(mut r: Resident, d: transcribe.Decoder, pcm: [f32], first: bool, fl
     fail transcribe.Error { message: "this model has no native stream" }
 }
 
-pub layer Live: transcribe.Backend needs { metal.Api, std.tasks.Tasks } {
+pub layer Live: transcribe.Backend needs { std.sys.Fs, metal.Api, std.tasks.Tasks } {
     fn load(path: str) -> transcribe.Loaded fails { transcribe.Error } {
         let model = Checkpoint.open(path)?
         let caps = model.capabilities()

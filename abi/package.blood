@@ -1,6 +1,6 @@
 Package {
     name: "transcribe_ffi"
-    caps: [.Scheduler]
+    caps: [.Fs, .Scheduler]
     deps: [
         Dep { name: "transcribe" }
         Dep { name: "engine", allow_ffi: true, caps: [.Scheduler] }

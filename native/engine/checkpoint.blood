@@ -31,42 +31,53 @@ priv fn header(file: metal.Buf, len: u64) -> (Vec<u8>, str) needs { metal.Api } 
     }
 }
 
-priv fn contents(gpu: metal.Gpu, path: str) -> Vec<u8> needs { metal.Api } fails { transcribe.Error } {
-    let len: u64 = 0
-    let file = gpu.map_file(path, mut len)?
-    defer file.free()
-    let bytes = Vec.filled(len, 0u8)
-    file.read(0, mut bytes)?
-    bytes
+priv fn read_file(path: str) -> Vec<u8> needs { std.sys.Fs } fails { transcribe.Error } {
+    let bytes = std.sys.Fs.read_regular_bounded(path, 256 << 20) catch {
+        e => fail transcribe.Error { message: "$path: ${e.kind.message()}" }
+    }
+    if bytes.is_empty() { fail transcribe.Error { message: "expected a nonempty regular file" } }
+    std.bytes.Bytes.into_vec(move bytes)
+}
+
+priv fn peek_pack(path: str) -> bool needs { std.sys.Fs } fails { transcribe.Error } {
+    let file = std.sys.Fs.open(path, .ReadNonBlock) catch {
+        e => fail transcribe.Error { message: "$path: ${e.kind.message()}" }
+    }
+    defer std.sys.Fs.close_quiet(move file)
+    let stat = std.sys.Fs.stat_fd(file) catch {
+        e => fail transcribe.Error { message: "$path: ${e.kind.message()}" }
+    }
+    if !(stat.kind is .File) || stat.len == 0 {
+        fail transcribe.Error { message: "expected a nonempty regular file" }
+    }
+    if stat.len < 4 { return false }
+    let start = std.bytes.Bytes.with_capacity(4)
+    let _ = std.sys.Fs.read_at(file, 0, 4, mut start) catch {
+        e => fail transcribe.Error { message: "$path: ${e.kind.message()}" }
+    }
+    tiny.is_pack(start.view_of())
 }
 
 /// A TinyASR pack listens for pauses with Silero, whose file must be in the same directory.
 priv const DETECTORS: [str; 2] = ["silero-vad.gguf", "silero-vad-v6.2-F32.gguf"]
 
-priv fn detector(gpu: metal.Gpu, pack: str) -> Vec<u8> needs { metal.Api } fails { transcribe.Error } {
+priv fn detector(pack: str) -> Vec<u8> needs { std.sys.Fs } fails { transcribe.Error } {
     for name in DETECTORS {
-        if (try contents(gpu, std.path.join(std.path.parent(pack) ?? ".", name))) is .Ok(bytes) { return bytes }
+        if (try read_file(std.path.join(std.path.parent(pack) ?? ".", name))) is .Ok(bytes) { return bytes }
     }
     fail transcribe.Error { message: "TinyASR needs ${DETECTORS[0]} (Silero VAD) in the same folder as $pack" }
 }
 
-pub fn Checkpoint.open(path: str, no_mmap: bool = false) -> Checkpoint needs { metal.Api, std.tasks.Tasks } fails { transcribe.Error } {
+pub fn Checkpoint.open(path: str, no_mmap: bool = false) -> Checkpoint needs { std.sys.Fs, metal.Api, std.tasks.Tasks } fails { transcribe.Error } {
+    if peek_pack(path)? {
+        // CPU-only models open without touching any GPU backend.
+        return .Tiny(tiny.Engine.new(read_file(path)?, detector(path)?)?)
+    }
     let gpu = metal.Gpu.open()?
     errdefer gpu.close()
     let len: u64 = 0
     let file = gpu.map_file(path, mut len, no_mmap)?
     errdefer file.free()
-    if len >= 4 {
-        let start: Vec<u8> = Vec.filled(4, 0)
-        file.read(0, mut start)?
-        if tiny.is_pack(start) {
-            let e = tiny.Engine.new(contents(gpu, path)?, detector(gpu, path)?)?
-            // The CPU does all the work from here.
-            file.free()
-            gpu.close()
-            return .Tiny(e)
-        }
-    }
     let (head, arch) = header(file, len)?
     match arch {
         "qwen3_asr" => .Qwen(qwen.Engine.init(gpu, file, weights.parse(head, len)?)?)
