@@ -22,28 +22,36 @@ pub struct GpuDeviceInfo {
     pub unified_memory: bool
 }
 
-priv fn backend_bit(token: str) -> u32 {
-    match std.text.ascii_lower_str(token) {
-        "cpu" => MASK_CPU
-        "metal" => MASK_METAL
-        "vulkan" => MASK_VULKAN
-        "cuda" => MASK_CUDA
-        "rocm" => MASK_ROCM
-        "other" => MASK_OTHER
-        "all" => MASK_ALL
-        _ => 0
+priv fn eq_ascii_ci(tok: [u8], lower: str) -> bool {
+    if tok.len() != lower.len() { return false }
+    for i in 0..tok.len() {
+        let b = tok[i]
+        let folded = if b >= 'A' && b <= 'Z' { b + 32 } else { b }
+        if folded != lower.byte(i) { return false }
     }
+    true
 }
 
-priv fn parse_backends_env(raw: str) -> u32 {
+priv fn backend_bit(token: [u8]) -> u32 {
+    if eq_ascii_ci(token, "cpu") { return MASK_CPU }
+    if eq_ascii_ci(token, "metal") { return MASK_METAL }
+    if eq_ascii_ci(token, "vulkan") { return MASK_VULKAN }
+    if eq_ascii_ci(token, "cuda") { return MASK_CUDA }
+    if eq_ascii_ci(token, "rocm") { return MASK_ROCM }
+    if eq_ascii_ci(token, "other") { return MASK_OTHER }
+    if eq_ascii_ci(token, "all") { return MASK_ALL }
+    0
+}
+
+priv fn parse_backends_env(raw: [u8]) -> u32 {
     if raw.is_empty() { return MASK_ALL }
     let requested: u32 = 0
     let i: u64 = 0
     let n = raw.len()
     while i < n {
-        while i < n && (raw.byte(i) == ',' || raw.byte(i) == ' ' || raw.byte(i) == '\t') { i += 1 }
+        while i < n && (raw[i] == ',' || raw[i] == ' ' || raw[i] == '\t') { i += 1 }
         let start = i
-        while i < n && raw.byte(i) != ',' && raw.byte(i) != ' ' && raw.byte(i) != '\t' { i += 1 }
+        while i < n && raw[i] != ',' && raw[i] != ' ' && raw[i] != '\t' { i += 1 }
         if i > start { requested |= backend_bit(raw[start..i]) }
     }
     requested
@@ -58,11 +66,17 @@ priv fn copy_slice(src: str, mut dst: [u8]) -> u64 {
 @export("tb_backends_env_mask")
 pub fn backends_env_mask() -> u32 {
     provide { std.sys.SystemEnv } {
-        if std.sys.Env.var("TRANSCRIBE_BACKENDS") is .Some(raw) {
-            return parse_backends_env(raw)
+        // Read raw bytes so malformed non-UTF-8 entries still narrow instead of widening to ALL.
+        if std.sys.Env.var_bytes("TRANSCRIBE_BACKENDS") is .Some(raw) {
+            return parse_backends_env(raw.view_of())
         }
         MASK_ALL
     }
+}
+
+@export("tb_supported_gpu_backends")
+pub fn supported_gpu_backends() -> u32 {
+    if std.os.target() is .MacOs { MASK_METAL } else { 0 }
 }
 
 @export("tb_is_dir")

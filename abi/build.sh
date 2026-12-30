@@ -29,6 +29,14 @@ if [[ ${TRANSCRIBE_ABI_TESTS:-0} == 1 ]]; then
     "$tmp/test-stream"
     "${CC:-clang}" "${flags[@]}" abi/tests/leases.c abi/model.c "$tmp/runtime.a" -o "$tmp/test-leases"
     "$tmp/test-leases"
+    "${CC:-clang}" "${flags[@]}" abi/tests/devices.c abi/device.c abi/types.c "$tmp/runtime.a" \
+        -framework Metal -framework Foundation -o "$tmp/test-devices"
+    env -u TRANSCRIBE_BACKENDS "$tmp/test-devices" lazy
+    TRANSCRIBE_BACKENDS=$'\xff,cpu' "$tmp/test-devices" malformed-env
+    TRANSCRIBE_BACKENDS=$'cpu,\xff' "$tmp/test-devices" malformed-env
+    TRANSCRIBE_BACKENDS=$'\xff' "$tmp/test-devices" malformed-env
+    TRANSCRIBE_BACKENDS=$'\xff,metal' "$tmp/test-devices" malformed-metal
+    TRANSCRIBE_BACKENDS='' "$tmp/test-devices" empty-env
 fi
 
 "${CC:-clang}" "${flags[@]}" -dynamiclib abi/*.c "$tmp/runtime.a" \

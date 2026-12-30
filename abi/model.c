@@ -12,7 +12,7 @@ bool acquire_model(const Model *m) {
     if (lease_depth) {
         if (!tb_mutex_trylock(lock)) return false;
     } else {
-        tb_mutex_lock(lock);
+        if (!tb_mutex_lock(lock)) return false;
     }
     if (blood_thread_enter()) {
         tb_mutex_unlock(lock);
@@ -266,7 +266,10 @@ Status transcribe_model_load_file(const char *path, const struct transcribe_mode
     if ((unsigned)p.backend > TRANSCRIBE_BACKEND_ROCM) return TRANSCRIBE_ERR_INVALID_ARG;
     Model *m = calloc(1, sizeof *m);
     if (!m) return TRANSCRIBE_ERR_OOM;
-    tb_mutex_init(&m->lease);
+    if (!tb_mutex_init(&m->lease)) {
+        free(m);
+        return TRANSCRIBE_ERR_BACKEND;
+    }
     if (blood_thread_enter()) {
         tb_mutex_destroy(&m->lease);
         free(m);

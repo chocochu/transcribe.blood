@@ -11,9 +11,9 @@
 typedef SRWLOCK tb_mutex_t;
 #define TB_MUTEX_INIT SRWLOCK_INIT
 
-static inline void tb_mutex_init(tb_mutex_t *m) { InitializeSRWLock(m); }
+static inline bool tb_mutex_init(tb_mutex_t *m) { InitializeSRWLock(m); return true; }
 static inline void tb_mutex_destroy(tb_mutex_t *m) { (void)m; }
-static inline void tb_mutex_lock(tb_mutex_t *m) { AcquireSRWLockExclusive(m); }
+static inline bool tb_mutex_lock(tb_mutex_t *m) { AcquireSRWLockExclusive(m); return true; }
 static inline bool tb_mutex_trylock(tb_mutex_t *m) { return TryAcquireSRWLockExclusive(m) != 0; }
 static inline void tb_mutex_unlock(tb_mutex_t *m) { ReleaseSRWLockExclusive(m); }
 
@@ -36,9 +36,9 @@ static inline void tb_call_once(tb_once_t *o, void (*fn)(void)) {
 typedef pthread_mutex_t tb_mutex_t;
 #define TB_MUTEX_INIT PTHREAD_MUTEX_INITIALIZER
 
-static inline void tb_mutex_init(tb_mutex_t *m) { pthread_mutex_init(m, NULL); }
+static inline bool tb_mutex_init(tb_mutex_t *m) { return pthread_mutex_init(m, NULL) == 0; }
 static inline void tb_mutex_destroy(tb_mutex_t *m) { pthread_mutex_destroy(m); }
-static inline void tb_mutex_lock(tb_mutex_t *m) { pthread_mutex_lock(m); }
+static inline bool tb_mutex_lock(tb_mutex_t *m) { return pthread_mutex_lock(m) == 0; }
 static inline bool tb_mutex_trylock(tb_mutex_t *m) { return pthread_mutex_trylock(m) == 0; }
 static inline void tb_mutex_unlock(tb_mutex_t *m) { pthread_mutex_unlock(m); }
 
