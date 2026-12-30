@@ -1,0 +1,112 @@
+namespace conformer
+
+priv fn unified_config() -> weights.ParakeetConfig {
+    weights.ParakeetConfig {
+        enc_n_layers: 24, enc_d_model: 1024, enc_n_heads: 8, enc_d_ff: 4096
+        enc_conv_kernel: 9, enc_subsampling_factor: 8, enc_subsampling_channels: 256
+        enc_pos_emb_max_len: 5000, enc_xscaling: true
+        pred_hidden: 640, pred_n_layers: 2, pred_vocab: 1025, joint_hidden: 640, blank_id: 1024
+        fe_num_mels: 128, fe_sample_rate: 16000, fe_n_fft: 512, fe_win_length: 400
+        fe_hop_length: 160, fe_pre_emphasis: 0.97
+    }
+}
+
+test "offline drops the padding frame after mel tracing but buffered keeps the overhang" {
+    let hp = unified_config()
+    let offline = weights.Window {}
+    for n in [0u64, 159, 160, 319] {
+        let err = try layout(hp, n, offline)
+        assert err is .Err(e) && e.message.contains("320 samples (20 ms)")
+    }
+    let smallest = layout(hp, 320, offline)?
+    assert smallest.stride == 3 && smallest.frames == 2 && smallest.rows == 1
+    let partial = layout(hp, 5121, offline)?
+    assert partial.stride == 33 && partial.frames == 32 && partial.rows == 4 && partial.valid == 4
+    assert max_samples(hp) == 6_400_000
+    assert layout(hp, max_samples(hp), offline)?.rows == 5000
+    assert (try layout(hp, max_samples(hp) + 1, offline)) is .Err
+    // Local attention uses the offline mel layout and clamps only the
+    // position span. The first omitted key is 257 frames away.
+    let local = weights.Window { radius: 256 }
+    for rows in [1u32, 256, 257, 258, 641, 5000] {
+        let samples = rows.to_u64() * 1280
+        let t = layout(hp, samples, local)?
+        assert t.rows == rows && t.valid == rows && t.radius == std.num.min(rows - 1, 256)
+        assert layout(hp, samples, offline)?.radius == rows - 1
+    }
+    let window = weights.Window.buffered()
+    window.valid = 4
+    let first = layout(hp, 5120, window)?
+    assert first.stride == 33 && first.frames == 33 && first.rows == 5 && first.valid == 4
+    window.valid = 76
+    let flush = layout(hp, 97_280, window)?
+    assert flush.rows == 77 && flush.valid == 76
+}
+
+test "the paired FFT preserves the full real spectrum including DC and Nyquist" {
+    // Two adjacent impulses with amplitudes 1 and b have power
+    // 1 + b² + 2 b cos(w), independently of the front padding.
+    let x: [f64; 1024] = [0.0; 1024]
+    x[77] = 1.0
+    x[78] = 2.0
+    x[989] = 1.0
+    x[990] = -3.0
+    let sin = [std.f64.sin(std.f64.TAU * k.to_f64() / 512.0) for k in 0..256]
+    let cos = [std.f64.cos(std.f64.TAU * k.to_f64() / 512.0) for k in 0..256]
+    let power = [std.simd.f64x2.splat(0.0); 257]
+    power512(x, 512, [1.0; 512], cos, sin, mut power)
+    for i in 0..257 {
+        let c = std.f64.cos(std.f64.TAU * i.to_f64() / 512.0)
+        assert (power[i].lane(0) - (5.0 + 4.0 * c)).abs() < 1.0e-10
+        assert (power[i].lane(1) - (10.0 - 6.0 * c)).abs() < 1.0e-10
+    }
+}
+
+test "normalization uses sample variance across valid frames and leaves the tail zero" {
+    provide { metal.Api } {
+        let hp = unified_config()
+        let stop: Atomic<u32> = Atomic.new(0)
+        let pcm: [f32; 511] = [0.0; 511]
+        let tiny = layout(hp, 320, weights.Window {})?
+        let silence = log_mel(pcm[..320], hp, tiny, stop)?
+        assert silence.len() == 3 * 128
+        for x in silence { assert x == 0.0 }
+        // The impulse is seen only by the third valid window. Even the
+        // lowest band has a distinct nonzero response after pre-emphasis.
+        pcm[400] = 1.0
+        let t = layout(hp, pcm.len(), weights.Window {})?
+        let mel = log_mel(pcm, hp, t, stop)?
+        assert mel.len() == 4 * 128
+        for i in 0..128 {
+            let a = mel[4 * i]
+            let b = mel[4 * i + 1]
+            let c = mel[4 * i + 2]
+            assert a == b && a < 0.0 && c > 0.0
+            assert (a + b + c).abs() < 0.000001
+            assert (a * a + b * b + c * c - 2.0).abs() < 0.0001
+            assert mel[4 * i + 3] == 0.0
+        }
+        stop.store(1, .Release)
+        let err = try log_mel(pcm, hp, t, stop)
+        assert err is .Err(e) && e.message == "cancelled"
+    }
+}
+
+test "relative positions interleave sine and cosine in descending offset order" {
+    provide { metal.Api } {
+        let stop: Atomic<u32> = Atomic.new(0)
+        let table = positions(3, 4, stop)?
+        assert table.len() == 20
+        for i in 0..5 {
+            let offset = 2.0 - i.to_f64()
+            for k in 0..2 {
+                let a = if k == 0 { offset } else { offset * 0.01 }
+                assert (table[4 * i + 2 * k].to_f64() - std.f64.sin(a)).abs() < 0.000001
+                assert (table[4 * i + 2 * k + 1].to_f64() - std.f64.cos(a)).abs() < 0.000001
+            }
+        }
+        assert table[8].to_bits() == 0
+        stop.store(1, .Release)
+        assert (try positions(3, 4, stop)) is .Err(e) && e.message == "cancelled"
+    }
+}

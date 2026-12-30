@@ -1,0 +1,68 @@
+/// Two native runs on the same English MP3 decoded by afconvert (16 kHz mono).
+/// Timed by bench/m1/main.blood on a 48 GB M4 Pro, language auto, VAD off.
+/// Each model transcribed the file once offline before the paced live replay.
+namespace replay
+
+/// Text on screen from `at`, based on the first `heard` milliseconds of audio.
+pub struct Guess {
+    pub at: u32
+    pub heard: u32
+    pub text: str
+}
+
+pub struct Take {
+    pub tab: str
+    pub done: u32
+    pub text: str
+    pub guesses: Vec<Guess>
+}
+
+/// LibriSpeech test-clean 8463-294828-0034. The last sample is the simulated key release.
+/// Loudness and approximate word boundaries are only used for drawing.
+priv const RELEASE: u32 = 3312
+priv const LEVELS: str = "566665543268997368888863658997555698654874786457888897788655788875366765667876665332111111111111"
+priv const ONSET: u32 = 390
+priv const ENDS: [u32; 8] = [590, 880, 1270, 1780, 2080, 2240, 2560, 3130]
+
+priv fn guess(at: u32, heard: u32, text: str) -> Guess { Guess { at, heard, text: text.clone() } }
+
+pub fn Take.get(index: u32) -> Take {
+    if index == 1u32 { qwen() } else { unified() }
+}
+
+pub fn unified() -> Take {
+    Take {
+        tab: "Parakeet Unified"
+        done: 3368
+        text: "We'll be quite comfortable here, I told Conseil."
+        guesses: [
+            guess(1324, 1280, "will")
+            guess(1481, 1440, "will be")
+            guess(1643, 1600, "will be quite")
+            guess(1803, 1760, "will be quite comfort")
+            guess(1964, 1920, "will be quite comfortable")
+            guess(2440, 2400, "will be quite comfortable here")
+            guess(2602, 2560, "will be quite comfortable here,")
+            guess(2761, 2720, "will be quite comfortable here, I")
+            guess(2922, 2880, "will be quite comfortable here, I told")
+            guess(3244, 3200, "will be quite comfortable here, I told Con")
+        ]
+    }
+}
+
+pub fn qwen() -> Take {
+    Take {
+        tab: "Qwen3-ASR"
+        done: 3372
+        text: "We'll be quite comfortable here,\" I told Conseil."
+        guesses: [
+            guess(880, 800, "Will be.")
+            guess(1264, 1200, "Will be quite.")
+            guess(1663, 1600, "Will be quite comfortable.")
+            guess(2165, 2000, "We'll be quite comfortable here.")
+            guess(2484, 2400, "We'll be quite comfortable here. I.")
+            guess(2884, 2800, "We'll be quite comfortable here. I told Conse")
+            guess(3304, 3200, "We'll be quite comfortable here,\" I told Conseil.")
+        ]
+    }
+}

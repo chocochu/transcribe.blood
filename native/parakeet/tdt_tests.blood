@@ -1,0 +1,47 @@
+namespace parakeet
+
+priv fn open_fixture(path: str) -> Engine needs { metal.Api } fails { transcribe.Error } {
+    let gpu = metal.Gpu.open()?
+    errdefer gpu.close()
+    let len: u64 = 0
+    let file = gpu.map_file(path, mut len)?
+    errdefer file.free()
+    // The pinned v3 Q8_0 directory occupies 226,932 bytes.
+    let head = Vec.filled<u8>(256 * 1024, 0)
+    file.read(0, mut head)?
+    Engine.init(gpu, file, weights.parse_parakeet(head, len)?)?
+}
+
+// Optional real-model test. bench/tdt/fixtures.py --pcm-dir prepares the PCM.
+test "TDT v3 offline alignment survives an interrupted request" {
+    provide { std.sys.SystemFs, metal.Api } {
+        let path = ".m4/launch/models/tdt.gguf"
+        let input = ".m4/launch/tdtref/pcm/turn-complete-en.f32"
+        if std.sys.Fs.exists(path)? && std.sys.Fs.exists(input)? {
+            let e = open_fixture(path)?
+            defer Engine.close(move e)
+            let caps = e.capabilities()
+            assert caps.languages.len() == 25 && caps.detect_language && caps.preview == .Disabled
+            let bytes = std.sys.Fs.read(input)?
+            let pcm = [std.f32.from_bits(std.bytes.load_u32_le(bytes, 4 * i)) for i in 0..bytes.len() / 4]
+            let stop = Atomic.new(1u32)
+            let trace = weights.Trace {}
+            let cancelled = try e.run(pcm, stop, mut trace)
+            assert cancelled is .Err(err) && err.kind == .Cancelled
+            assert (try e.run(pcm[..160], stop, mut trace)) is .Err(err) && err.kind == .Cancelled
+            stop.store(0, .Release)
+            assert (try e.run(pcm[..159], stop, mut trace)).is_err()
+            for n in [160u64, 319] {
+                let tiny = e.run(pcm[..n], stop, mut trace)?
+                assert tiny.ids.is_empty() && tiny.emissions.is_empty() && tiny.transcript.text.is_empty()
+            }
+            let out = e.run(pcm, stop, mut trace)?
+            assert out.transcript.text == "How do I change my plan?" && out.transcript.language == ""
+            assert out.ids == [425, 596, 458, 380, 627, 5501, 1103, 2536, 7956]
+            assert [t.id for t in out.emissions] == out.ids
+            assert [t.frame for t in out.emissions] == [8, 12, 15, 18, 21, 23, 26, 30, 38]
+            assert [t.duration for t in out.emissions] == [4, 3, 3, 3, 2, 3, 4, 4, 4]
+            for t in out.emissions { assert t.p >= 0.0 && t.p <= 1.0 }
+        }
+    }
+}

@@ -1,0 +1,77 @@
+namespace parakeet
+
+/// A mapped Unified or TDT checkpoint. Predictor weights are unpacked once on the CPU.
+pub linear struct Engine {
+    pub gpu: metal.Gpu
+    pub file: metal.Buf
+    pub model: weights.Parakeet
+    pub net: rnnt.Network
+}
+
+pub fn Engine.init(gpu: metal.Gpu, file: metal.Buf, move model: weights.Parakeet)
+    -> Engine needs { metal.Api } fails { transcribe.Error } {
+    let net = rnnt.load(file, model)?
+    Engine { gpu, file, model: move model, net: move net }
+}
+
+pub fn Engine.close(move e: Engine) needs { metal.Api } {
+    let Engine { gpu, file, model: _model, net: _net } = move e
+    file.free()
+    gpu.close()
+}
+
+pub fn Engine.capabilities(e: Engine) -> transcribe.Capabilities {
+    transcribe.Capabilities {
+        variant: e.model.variant.clone()
+        preview: if e.model.supports_streaming() { .Buffered } else { .Disabled }
+        languages: e.model.languages.clone()
+        detect_language: e.model.detect_language
+        max_samples: conformer.max_samples(e.model.hp)
+    }
+}
+
+pub struct Output {
+    pub ids: Vec<u32>
+    pub emissions: Vec<rnnt.Emission>
+    pub transcript: transcribe.Transcript
+    pub skipped_vocabulary: Vec<str> = []
+}
+
+/// A fresh predictor for each recording. A Live final never inherits preview state.
+pub fn Engine.run(e: Engine, pcm: [f32], stop: std.sync.Atomic<u32>, mut trace: weights.Trace,
+                  vocabulary: [str] = []) -> Output needs { metal.Api } fails { transcribe.Error } {
+    let hints = rnnt.vocabulary(e.model, vocabulary)?
+    let hop = e.model.hp.fe_hop_length.to_u64()
+    let tdt = e.model.is_tdt()
+    // v0.6.0 accepts one complete TDT mel hop and emits no symbols.
+    // Avoid computing sample variance with only one observation.
+    if tdt && pcm.len() < 2 * hop {
+        transcribe.check_cancelled(stop)?
+        if pcm.len() < hop {
+            fail transcribe.Error { kind: .InvalidInput, message: "Parakeet TDT requires at least $hop samples" }
+        }
+        return Output {
+            ids: [], emissions: [], transcript: transcribe.Transcript { text: "", language: "" }
+            skipped_vocabulary: hints.skipped
+        }
+    }
+    let window = weights.Window { radius: e.model.att_radius }
+    let frames = conformer.encode(e.gpu, e.file, e.model, pcm, window, stop, mut trace)?
+    let state = rnnt.new_state(e.net)
+    rnnt.decode(e.net, mut state, frames, stop, mut trace, hints)?
+    let text = rnnt.text(e.model, state.ids)?
+    Output {
+        ids: state.ids, emissions: state.emissions, transcript: transcribe.Transcript { text, language: "" }
+        skipped_vocabulary: hints.skipped
+    }
+}
+
+pub fn Engine.start(e: Engine, window: weights.Window = weights.Window.buffered()) -> Stream {
+    Stream.new(e.net, window)
+}
+
+pub fn Engine.feed(e: Engine, mut stream: Stream, pcm: [f32], flush: bool, stop: std.sync.Atomic<u32>, mut trace: weights.Trace)
+    -> transcribe.Transcript needs { metal.Api } fails { transcribe.Error } {
+    let text = stream.feed(e.gpu, e.file, e.model, e.net, pcm, flush, stop, mut trace)?
+    transcribe.Transcript { text, language: "" }
+}

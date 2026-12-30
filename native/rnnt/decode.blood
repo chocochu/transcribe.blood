@@ -1,0 +1,196 @@
+namespace rnnt
+
+/// Encoder-frame alignment before display filtering. Each frame is 80 ms.
+@derive(Copy, Eq)
+pub struct Emission {
+    pub id: u32
+    pub frame: u32
+    pub duration: u32
+    pub p: f32
+}
+
+/// One independent token history and predictor per offline decode or stream.
+pub struct State {
+    pub ids: Vec<u32> = []
+    pub emissions: Vec<Emission> = []
+    pub frame: u32 = 0
+    pub last: i32 = -1
+    pub buffers: Buffers = Buffers {}
+}
+
+// Only a non-blank emission commits a predictor step. Consecutive blanks
+// share the same candidate and joint projection, even across chunk calls.
+priv struct Buffers {
+    priv committed: Vec<f32> = []
+    priv candidate: Vec<f32> = []
+    priv ready: bool = false
+    priv gates: Vec<f32> = []
+    priv pred: Vec<f32> = []
+    priv enc: Vec<f32> = []
+    priv joint: Vec<f32> = []
+    priv logits: Vec<f32> = []
+}
+
+priv fn allocate(net: Network) -> Buffers {
+    let cells = 2 * net.hidden * net.layers.len()
+    let joint = net.enc.bias.len()
+    Buffers {
+        committed: Vec.filled(cells, 0.0)
+        candidate: Vec.filled(cells, 0.0)
+        gates: Vec.filled(4 * net.hidden, 0.0)
+        pred: Vec.filled(joint, 0.0)
+        enc: Vec.filled(4 * joint, 0.0)
+        joint: Vec.filled(joint, 0.0)
+        logits: Vec.filled(net.out.bias.len(), 0.0)
+    }
+}
+
+/// Allocate the initial zero carry and all fixed-size working buffers.
+pub fn new_state(net: Network) -> State { State { buffers: allocate(net) } }
+
+/// Snapshot of the committed [layer, h then c, hidden] state.
+pub fn carry(s: State) -> Vec<f32> { s.buffers.committed.clone() }
+
+priv fn predict(net: Network, last: i32, mut s: Buffers) needs { metal.Api } {
+    let h = net.hidden
+    for l in 0..net.layers.len() {
+        let off = 2 * l * h
+        let x = if l > 0 {
+            s.candidate[off - 2 * h..off - h]
+        } else if last < 0 {
+            // At start of sequence the committed state is still all zeros.
+            s.committed[..h]
+        } else {
+            let row = last.to_u64() * h
+            net.embed[row..row + h]
+        }
+        gates(net.layers[l], x, s.committed[off..off + h], mut s.gates)
+        step(s.gates, s.committed[off + h..off + 2 * h], mut s.candidate[off..off + 2 * h])
+    }
+    let top = s.candidate.len() - 2 * h
+    project(net.pred, s.candidate[top..top + h], mut s.pred)
+    s.ready = true
+}
+
+priv fn joint(net: Network, mut s: Buffers, start: u64) {
+    let enc = s.enc[start..start + s.joint.len()]
+    for i in 0..s.joint.len() {
+        s.joint[i] = std.f32.max(enc[i] + s.pred[i], 0.0)
+    }
+    project(net.out, s.joint, mut s.logits)
+}
+
+priv fn argmax(logits: [f32]) -> u32 {
+    let best: u64 = 0
+    for i in 1..logits.len() {
+        if logits[i] > logits[best] { best = i }
+    }
+    best.to_u32()
+}
+
+// Stock confidence is one minus normalized entropy, including the blank
+// but excluding durations. Reuse the spent token logits as softmax scratch.
+priv fn confidence(mut logits: [f32], id: u32) -> f32 needs { metal.Api } {
+    let peak = logits[id]
+    let sum: f64 = 0.0
+    for i in 0..logits.len() {
+        let x = metal.Api.expf(logits[i] - peak)
+        logits[i] = x
+        sum += x.to_f64()
+    }
+    let scale = (1.0 / sum).to_f32()
+    let entropy: f64 = 0.0
+    for x in logits {
+        let p = (x * scale).to_f64()
+        entropy -= p * std.f64.ln(p + 1.0e-10)
+    }
+    (1.0 - entropy / std.f64.ln(logits.len().to_f64())).to_f32()
+}
+
+// The diagnostic joint tensor contains log probabilities. Greedy selection
+// uses the original logits, so tracing never changes a token decision.
+priv fn trace_first(net: Network, s: Buffers, mut trace: weights.Trace) {
+    let h = net.hidden
+    trace.add("dec.embed.0", s.committed.slice(0, h))
+    for l in 0..net.layers.len() {
+        let off = 2 * l * h
+        trace.add("dec.lstm.$l.h.0", s.candidate.slice(off, off + h))
+        trace.add("dec.lstm.$l.c.0", s.candidate.slice(off + h, off + 2 * h))
+    }
+    let peak = s.logits[argmax(s.logits)]
+    let sum: f64 = 0.0
+    for x in s.logits { sum += std.f64.exp((x - peak).to_f64()) }
+    let shift = std.f64.ln(sum).to_f32() + peak
+    trace.add("dec.joint.0", [x - shift for x in s.logits])
+}
+
+/// Consume row-major [frames, encoder width] values. Unified advances one
+/// frame at blank or the symbol cap. Offline TDT also advances by the
+/// independently predicted duration, including on blank.
+pub fn decode(
+    net: Network, mut s: State, frames: [f32], stop: Atomic<u32>, mut trace: weights.Trace,
+    hints: Vocabulary = Vocabulary {},
+) needs { metal.Api } fails { transcribe.Error } {
+    transcribe.check_cancelled(stop)?
+    let begin = std.perf.now_ns()
+    let count = frames.len() / net.width
+    if frames.len() % net.width != 0 || count > std.u32.MAX - s.frame {
+        fail transcribe.Error { message: "invalid RNN-T encoder frame span" }
+    }
+    let classes = net.out.bias.len() - net.durations.len()
+    if s.buffers.committed.is_empty() { s.buffers = allocate(net) }
+    if s.buffers.committed.len() != 2 * net.hidden * net.layers.len() ||
+        s.buffers.gates.len() != 4 * net.hidden || s.buffers.enc.len() != 4 * net.enc.bias.len() ||
+        s.buffers.logits.len() != net.out.bias.len() || s.last < -1 ||
+        (s.last >= 0 && s.last.to_u64() >= classes) {
+        fail transcribe.Error { message: "invalid RNN-T predictor state" }
+    }
+    let next = if hints.phrases.is_empty() { [] } else { Vec.filled<u64>(classes - 1, 0) }
+    let batch = count >= 4 && net.width % 4 == 0 && net.enc.bias.len() % 4 == 0
+    // TDT can jump over frames. Only group consecutive Unified projections.
+    let grouped = if batch && net.durations.is_empty() { count - count % 4 } else { 0 }
+    let first = trace.enabled && s.frame == 0 && s.ids.is_empty()
+    let t: u64 = 0
+    while t < count {
+        let off = t * net.width
+        // The original call length selects the reduction even for a short tail.
+        let start = if t < grouped { t % 4 * net.enc.bias.len() } else { 0 }
+        if t >= grouped {
+            project(net.enc, frames[off..off + net.width], mut s.buffers.enc, batch)
+        } else if start == 0 {
+            project_four(net.enc, frames[off..off + 4 * net.width], mut s.buffers.enc)
+        }
+        let skip: u32 = 0
+        for _ in 0..weights.PARAKEET_MAX_SYMBOLS {
+            transcribe.check_cancelled(stop)?
+            if !s.buffers.ready { predict(net, s.last, mut s.buffers) }
+            joint(net, mut s.buffers, start)
+            if first {
+                trace_first(net, s.buffers, mut trace)
+                first = false
+            }
+            let best = argmax(s.buffers.logits[..classes])
+            if !net.durations.is_empty() {
+                skip = net.durations[argmax(s.buffers.logits[classes..])]
+            }
+            // A zero-duration blank would repeat exactly until the cap.
+            if best == net.blank { break }
+            // Never bias a blank decision or the original confidence.
+            let id = if hints.phrases.is_empty() { best } else {
+                boosted(s.buffers.logits[..classes - 1], best, s.ids, hints.phrases, mut next)
+            }
+            let duration: u32 = if net.durations.is_empty() { 1 } else { skip }
+            let p = confidence(mut s.buffers.logits[..classes], best)
+            s.emissions.push(Emission { id, frame: s.frame, duration, p })
+            s.ids.push(id)
+            s.last = id.to_i32()
+            std.mem.swap(mut s.buffers.committed, mut s.buffers.candidate)
+            s.buffers.ready = false
+            if skip != 0 { break }
+        }
+        let advance = std.num.min(count - t, std.num.max(1, skip).to_u64())
+        t += advance
+        s.frame += advance.to_u32()
+    }
+    trace.decode_ns += std.perf.now_ns() - begin
+}

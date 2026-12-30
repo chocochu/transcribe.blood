@@ -1,0 +1,26 @@
+namespace weights
+
+priv fn special(model: Model, id: u32, piece: str) fails { transcribe.Error } {
+    if id >= model.tokens.len() || model.tokens[id] != piece || model.token_types[id] != 3 {
+        fail transcribe.Error { message: "expected control token $piece at ID $id" }
+    }
+}
+
+priv fn unique(key: str, values: [str]) -> Set<str> fails { transcribe.Error } {
+    let seen: Set<str> = Set.with_capacity(values.len())
+    for value in values {
+        if !seen.insert(value.clone()) { fail transcribe.Error { message: "duplicate entry in $key" } }
+    }
+    seen
+}
+
+priv fn validate_vocab(model: Model) fails { transcribe.Error } {
+    let hp = model.hp
+    special(model, hp.audio_start_token_id, "<|audio_start|>")?
+    special(model, hp.audio_end_token_id, "<|audio_end|>")?
+    special(model, hp.audio_token_id, "<|audio_pad|>")?
+    special(model, hp.eos_token_id, "<|im_end|>")?
+    special(model, hp.pad_token_id, "<|endoftext|>")?
+
+    let _ = unique("general.languages", model.languages)?
+}

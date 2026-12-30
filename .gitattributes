@@ -1,0 +1,2 @@
+# A silent transcript leaves the final TSV field empty.
+*.tsv text eol=lf whitespace=-blank-at-eol

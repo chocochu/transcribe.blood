@@ -1,0 +1,9 @@
+Package {
+    name: "weights"
+    caps: []
+    test_caps: [.Fs]
+    deps: [
+        Dep { name: "transcribe" }
+        Dep { name: "gguf", source: .Blood }
+    ]
+}

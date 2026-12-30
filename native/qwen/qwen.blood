@@ -1,0 +1,106 @@
+namespace qwen
+
+/// One mapped checkpoint. The public session API serializes calls to the
+/// backend. The lower-level entry points also accept frozen encoder features.
+pub linear struct Engine {
+    pub gpu: metal.Gpu
+    pub file: metal.Buf
+    pub model: weights.Model
+    priv chat: Template
+}
+
+pub fn Engine.init(gpu: metal.Gpu, file: metal.Buf, move model: weights.Model) -> Engine fails { transcribe.Error } {
+    let chat = template(model)?
+    Engine { gpu, file, model: move model, chat: move chat }
+}
+
+pub fn Engine.capabilities(e: Engine) -> transcribe.Capabilities {
+    transcribe.Capabilities {
+        variant: e.model.variant.clone()
+        preview: .Periodic
+        exact_preview: true
+        languages: e.model.languages.clone()
+        detect_language: e.model.detect_language
+        max_samples: max_samples(e.model.hp)
+    }
+}
+
+pub fn Engine.close(move e: Engine) needs { metal.Api } {
+    let Engine { gpu, file, model: _model, chat: _chat } = move e
+    file.free()
+    gpu.close()
+}
+
+pub struct Output {
+    pub prompt: Vec<u32>
+    pub generated: Vec<u32>
+    pub raw: str
+    pub transcript: transcribe.Transcript
+    pub partial: Option<transcribe.ErrorKind>
+}
+
+/// The audio prefix, causal text header and proposed transcript are
+/// independent. Cancellation can leave a useful acoustic prefix.
+pub struct Preview {
+    priv audio: Option<encoder.Prefix> = .None
+    priv header: Option<decoder.Header> = .None
+    priv draft: Vec<u32> = []
+}
+
+pub fn Preview.new() -> Preview { Preview {} }
+
+pub fn Engine.tokenize(e: Engine, text: str) -> Vec<u32> fails { transcribe.Error } {
+    e.model.bpe.tokenize(text)?
+}
+
+priv fn generate(e: Engine, audio: [f32], language: str, stop: std.sync.Atomic<u32>, mut trace: weights.Trace,
+                 mut previous: Preview, is_final: bool, n_ctx: u32 = 0, context: str = "", vocabulary: [str] = [])
+    -> Output needs { metal.Api } fails { transcribe.Error } {
+    let hp = e.model.hp
+    let rows = audio.len() / hp.enc_output_dim.to_u64()
+    let start = std.perf.now_ns()
+    let (prompt, limit) = build_prompt(e.chat, e.model, rows, language, n_ctx, context, vocabulary)?
+    let (generated, partial) = decoder.decode(e.gpu, e.file, e.model, prompt, audio, limit, stop, mut trace,
+                                               mut previous.header, previous.draft, is_final)?
+    let raw = detokenize(e.model.tokens, generated, hp.eos_token_id, partial.is_some())?
+    let transcript = parse_text(raw, language.is_empty(), e.model.languages)
+    trace.decode_ns += std.perf.now_ns() - start
+    Output { prompt, generated, raw, transcript, partial }
+}
+
+/// Offline clients can inspect the partial text on repetition or truncation.
+pub fn Engine.recognize(e: Engine, pcm: [f32], language: str, stop: std.sync.Atomic<u32>, mut trace: weights.Trace,
+                        n_ctx: u32 = 0, prompt: str = "", vocabulary: [str] = [])
+    -> Output needs { metal.Api } fails { transcribe.Error } {
+    let previous = Preview.new()
+    let audio = encoder.encode(e.gpu, e.file, e.model, pcm, stop, mut trace, mut previous.audio)?
+    generate(e, audio, language, stop, mut trace, mut previous, true, n_ctx, prompt, vocabulary)?
+}
+
+pub fn Engine.decode(e: Engine, audio: [f32], language: str, stop: std.sync.Atomic<u32>, mut trace: weights.Trace,
+                     draft: [u32] = [])
+    -> Output needs { metal.Api } fails { transcribe.Error } {
+    let previous = Preview { draft: draft.to_vec() }
+    complete(generate(e, audio, language, stop, mut trace, mut previous, true)?)?
+}
+
+priv fn complete(move out: Output) -> Output fails { transcribe.Error } {
+    if out.partial is .Some(kind) {
+        let message = if kind == .OutputRepetition { "output repetition" } else { "output truncated before EOS" }
+        fail transcribe.Error { message, kind }
+    }
+    out
+}
+
+pub fn Engine.run(e: Engine, pcm: [f32], language: str, stop: std.sync.Atomic<u32>, mut trace: weights.Trace,
+                  mut previous: Preview, is_final: bool = true)
+    -> Output needs { metal.Api } fails { transcribe.Error } {
+    defer { if is_final { previous = Preview {} } }
+    let audio = encoder.encode(e.gpu, e.file, e.model, pcm, stop, mut trace, mut previous.audio, is_final)?
+    let out = complete(generate(e, audio, language, stop, mut trace, mut previous, is_final)?)?
+    if !is_final {
+        previous.draft.clear()
+        previous.draft.append_copy(out.generated)
+    }
+    out
+}

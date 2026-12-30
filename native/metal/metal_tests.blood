@@ -1,0 +1,276 @@
+namespace metal
+
+// Exactly representable values expose layout, stride, sign and edge-tile errors
+// without making the test depend on a particular floating point reduction tree.
+priv fn check_product(g: Gpu, kind: u32, k: u64, n: u64, m: u64) needs { Api } fails { transcribe.Error } {
+    let packed: Vec<u8> = []
+    let weights: Vec<f32> = []
+    for i in 0..n * k {
+        let scale: f32 = if i / 32 % 2 == 0 { 0.5 } else { 0.25 }
+        let q = (i * 23 + i / 32 * 7) % 29
+        let value = (q.to_f32() - 14.0) * scale
+        weights.push(value)
+        if kind == 8 {
+            if i % 32 == 0 { packed.push_u16_le(scale.to_f16().to_bits()) }
+            packed.push(((q + 256 - 14) % 256).to_u8())
+        } else if kind == 1 {
+            packed.push_u16_le(value.to_f16().to_bits())
+        } else {
+            packed.push_u32_le(value.to_bits())
+        }
+    }
+    let input: Vec<f32> = [((13 * i + i / k) % 11).to_f32() - 5.0 for i in 0..m * k]
+    let w = g.buffer(4 + packed.len())?
+    defer w.free()
+    let x = g.buffer(4 + 4 * input.len())?
+    defer x.free()
+    let y = g.buffer(8 + 4 * n * m)?
+    defer y.free()
+    w.write(4, packed)?
+    x.write_f32(4, input)?
+    y.write_f32(0, [99.0])?
+    y.write_f32(4 + 4 * n * m, [98.0])?
+    let e = g.begin()?
+    defer e.discard()
+    e.matmul(w.view(4), kind, x.view(4), y.view(4), k.to_u32(), n.to_u32(), m.to_u32())?
+    let span = e.submit()?
+    assert span.end_ns >= span.start_ns
+    let out = Vec.filled<f32>(2 + n * m, 0.0)
+    y.read_f32(0, mut out)?
+    assert out[0] == 99.0
+    assert out[1 + n * m] == 98.0
+    for i in 0..m {
+        for j in 0..n {
+            let expected: f32 = 0.0
+            for t in 0..k { expected += input[i * k + t] * weights[j * k + t] }
+            assert out[1 + i * n + j] == expected
+        }
+    }
+}
+
+test "Q8_0, F16 and F32 products cover odd columns, short rows and tile tails" {
+    provide { Api } {
+        let g = Gpu.open()?
+        defer g.close()
+        let kinds: [u32; 3] = [8, 1, 0]
+        for kind in kinds {
+            check_product(g, kind, 96, 5, 1)?
+            check_product(g, kind, 256, 11, 2)?
+            check_product(g, kind, 64, 9, 13)?
+            check_product(g, kind, 64, 65, 33)?
+            if kind == 8 {
+                // Exercise full and partial tiles, including multi-block K reductions.
+                check_product(g, kind, 512, 65, 7)?
+                check_product(g, kind, 1024, 65, 15)?
+                check_product(g, kind, 96, 64, 32)?
+                check_product(g, kind, 64, 65, 70)?
+                check_product(g, kind, 64, 65, 79)?
+            } else {
+                check_product(g, kind, 35, 7, 3)?
+                check_product(g, kind, 35, 7, 17)?
+            }
+        }
+    }
+}
+
+test "a later dispatch reads an earlier result before one blocking submit" {
+    provide { Api } {
+        let g = Gpu.open()?
+        defer g.close()
+        let w = g.buffer(16)?
+        defer w.free()
+        let x = g.buffer(8)?
+        defer x.free()
+        let e = g.begin()?
+        defer e.discard()
+        w.write_f32(0, [1.0, 2.0, 3.0, 4.0])?
+        x.write_f32(0, [1.0, -1.0])?
+        {
+            let y = g.buffer(8)?
+            defer y.free()
+            e.matmul(w.view(), 0, x.view(), y.view(), 2, 2, 1)?
+            e.dispatch("mv_f32", [w.view(), y.view(), x.view()], [2, 2, 1], [1, 1, 1], [128, 1, 1])?
+        }
+        let _ = e.submit()?
+        let out: [f32; 2] = [0.0; 2]
+        x.read_f32(0, mut out)?
+        assert out[0] == -3.0
+        assert out[1] == -7.0
+        assert (try e.submit()).is_err()
+    }
+}
+
+test "pipelined batches retain dependencies and drain before a CPU read" {
+    provide { Api } {
+        let g = Gpu.open()?
+        defer g.close()
+        let values = g.scratch(20)?
+        defer values.free()
+        values.write_f32(0, [2.0, 3.0, 0.0, 0.0, 0.0])?
+        let p = Pipeline.new()
+        defer Pipeline.close(move p)
+        for i in 0..3 {
+            let e = g.begin()?
+            defer e.discard()
+            e.matmul(values.view(), 0, values.view(4 * (i + 1)), values.view(4 * (i + 2)), 1, 1, 1)?
+            let ns = p.submit(e, i == 2)?
+            if i == 0 { assert ns == 0 }
+            assert (try p.submit(e, true)).is_err()
+        }
+        let out: [f32; 3] = [0.0; 3]
+        values.read_f32(8, mut out)?
+        assert out == [6.0, 12.0, 24.0]
+    }
+}
+
+test "an abandoned pipeline drains the committed batch and discards its successor" {
+    provide { Api } {
+        let g = Gpu.open()?
+        defer g.close()
+        let values = g.scratch(16)?
+        defer values.free()
+        values.write_f32(0, [2.0, 3.0, 0.0, 0.0])?
+        {
+            let p = Pipeline.new()
+            defer Pipeline.close(move p)
+            let e = g.begin()?
+            defer e.discard()
+            e.matmul(values.view(), 0, values.view(4), values.view(8), 1, 1, 1)?
+            let _ = p.submit(e, false)?
+            let next = g.begin()?
+            defer next.discard()
+            next.matmul(values.view(), 0, values.view(8), values.view(12), 1, 1, 1)?
+        }
+        let out: [f32; 2] = [0.0; 2]
+        values.read_f32(8, mut out)?
+        assert out == [6.0, 0.0]
+    }
+}
+
+test "reject invalid ranges, shapes and dispatches before submitting" {
+    provide { Api } {
+        let g = Gpu.open()?
+        defer g.close()
+        assert (try g.buffer(0)).is_err()
+        assert (try g.buffer(std.u64.MAX)).is_err()
+        let b = g.buffer(32)?
+        defer b.free()
+        let data: [u8; 1] = [0]
+        assert (try b.read(32, mut data)).is_err()
+        assert (try b.write(std.u64.MAX, data)).is_err()
+        assert (try b.write_f32(29, [1.0])).is_err()
+        let e = g.begin()?
+        defer e.discard()
+        let w = b.view()
+        let x = b.view(16)
+        let y = b.view(24)
+        assert (try e.matmul(w, 99, x, y, 2, 2, 1)).is_err()
+        assert (try e.matmul(w, 8, x, y, 2, 2, 1)).is_err()
+        assert (try e.matmul(w, 0, x, y, 2, 2, 0)).is_err()
+        assert (try e.matmul(w, 0, x, x, 2, 2, 1)).is_err()
+        assert (try e.matmul(w, 0, b.view(17), y, 1, 1, 1)).is_err()
+        assert (try e.matmul(w, 0, x, b.view(28), 2, 2, 1)).is_err()
+        assert (try e.matmul(w, 0, x, y, std.u32.MAX, std.u32.MAX, std.u32.MAX)).is_err()
+        assert (try e.dispatch("missing_kernel", [], [], [1, 1, 1], [32, 1, 1])).is_err()
+        assert (try e.dispatch("mv_f32", [w, x, y], [2, 2, 1], [1, 1, 1], [0, 1, 1])).is_err()
+        assert (try e.dispatch("mv_f32", [w, x, y], [2, 2], [1, 1, 1], [128, 1, 1])).is_err()
+        assert (try e.dispatch("mv_f32", [w, x, y], [], [1, 1, 1], [128, 1, 1])).is_err()
+        // Adjacent views of one buffer are legal. Abandon this batch without executing it.
+        e.matmul(w, 0, x, y, 2, 2, 1)?
+    }
+}
+
+test "mapped and copied weights are read-only and end at the real file length" {
+    provide { Api, std.sys.Host } {
+        let g = Gpu.open()?
+        defer g.close()
+        let len: u64 = 0
+        assert (try g.map_file(".", mut len)).is_err()
+        // The test executable is available regardless of the working directory.
+        let exe = std.os.argv0_bytes() ?? fail transcribe.Error { message: "missing test executable path" }
+        let path = exe.to_str()?
+        let original = std.sys.Fs.read(path)?
+        for copy in [false, true] {
+            let file = g.map_file(path, mut len, copy)?
+            defer file.free()
+            assert len == original.len()
+            let data = Vec.filled<u8>(len, 0)
+            file.read(0, mut data)?
+            assert data == original
+            assert (try file.read(1, mut data)).is_err()
+            assert (try file.write(0, [1])).is_err()
+            let b = g.buffer(8)?
+            defer b.free()
+            let e = g.begin()?
+            defer e.discard()
+            assert (try e.matmul(b.view(), 0, b.view(4), file.view(), 1, 1, 1)).is_err()
+        }
+    }
+}
+
+test "Q8_0 prompt products round both operands at the reference's 17-row boundary" {
+    provide { Api } {
+        let g = Gpu.open()?
+        defer g.close()
+        let scale = 0.001f32.to_f16()
+        let v: f32 = 1.0003
+        let block: Vec<u8> = []
+        block.push_u16_le(scale.to_bits())
+        block.push(119)
+        for _ in 1..32 { block.push(0) }
+        let w = g.buffer(68)?
+        defer w.free()
+        w.write(0, block)?
+        w.write(34, block)?
+        let data = Vec.filled<f32>(64 * 17, 0.0)
+        data[0] = v
+        let x = g.buffer(data.len() * 4)?
+        defer x.free()
+        x.write_f32(0, data)?
+        let y = g.buffer(33 * 4)?
+        defer y.free()
+        let e = g.begin()?
+        defer e.discard()
+        e.matmul(w.view(), 8, x.view(), y.view(), 64, 1, 16)?
+        e.matmul(w.view(), 8, x.view(), y.view(16 * 4), 64, 1, 17)?
+        let _ = e.submit()?
+        let result: [f32; 33] = [0.0; 33]
+        y.read_f32(0, mut result)?
+        let weight = scale.to_f32() * 119.0
+        assert result[0] == weight * v
+        assert result[16] == weight.to_f16().to_f32() * v.to_f16().to_f32()
+        assert result[0] != result[16]
+    }
+}
+
+test "scratch leases are disjoint and shrink their visible range on reuse" {
+    provide { Api } {
+        let g = Gpu.open()?
+        defer g.close()
+        assert (try g.scratch(0)).is_err()
+        assert (try g.scratch(std.u64.MAX)).is_err()
+        {
+            let large = g.scratch(256)?
+            defer large.free()
+            large.write_f32(252, [10.0])?
+        }
+        let x = g.scratch(8)?
+        defer x.free()
+        x.write_f32(0, [1.0, 2.0])?
+        assert (try x.write_f32(8, [0.0])).is_err()
+        let y = g.scratch(8)?
+        defer y.free()
+        y.write_f32(0, [3.0, 4.0])?
+        let values: [f32; 2] = [0.0; 2]
+        x.read_f32(0, mut values)?
+        assert values[0] == 1.0 && values[1] == 2.0
+        let e = g.begin()?
+        defer e.discard()
+        // The underlying allocation may be larger but does not extend x.
+        assert (try e.matmul(x.view(8), 0, y.view(), y.view(4), 1, 1, 1)).is_err()
+        e.matmul(x.view(), 0, y.view(), y.view(4), 1, 1, 1)?
+        let _ = e.submit()?
+        y.read_f32(0, mut values)?
+        assert values[0] == 3.0 && values[1] == 3.0
+    }
+}

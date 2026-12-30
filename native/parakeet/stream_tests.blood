@@ -1,0 +1,95 @@
+namespace parakeet
+
+test "stock and custom windows carry exactly the undecoded right context" {
+    for win in [weights.Window { left: 70, chunk: 13, right: 13 },
+                weights.Window { left: 70, chunk: 2, right: 5 },
+                weights.Window { left: 0, chunk: 1, right: 0 }] {
+        let input = Vec.filled<f32>(win.chunk.to_u64() * 100 + win.right.to_u64(), 0.25)
+        let audio = AudioWindow { window: win }
+        let at: u64 = 0
+        for i in 0u64..100 {
+            let .Some(chunk) = next_chunk(mut audio, input, mut at, false, 1) else {
+                fail transcribe.Error { message: "missing stream step" }
+            }
+            assert !chunk.last && chunk.skip == std.num.min(i * win.chunk.to_u64(), win.left.to_u64())
+            assert audio.pending == win.right.to_u64()
+            assert at == (i + 1) * win.chunk.to_u64() + win.right.to_u64()
+            assert chunk.mask.valid.to_u64() == chunk.skip + win.chunk.to_u64() + win.right.to_u64()
+        }
+        let tail = next_chunk(mut audio, input, mut at, true, 1)
+        if win.right == 0 { assert tail is .None }
+        else {
+            // At an exact boundary the final chunk inherits the whole
+            // window before the right-hand padding is appended.
+            assert tail is .Some(c) && c.last && c.mask.valid == win.left + win.chunk + 2 * win.right
+        }
+        assert next_chunk(mut audio, input, mut at, true, 1) is .None
+    }
+}
+
+test "a single sample is flushed once with 160 ms of silence" {
+    let audio = AudioWindow {}
+    let at: u64 = 0
+    assert next_chunk(mut audio, [], mut at, true, 1280) is .None
+    let .Some(tail) = next_chunk(mut audio, [0.5], mut at, true, 1280) else {
+        fail transcribe.Error { message: "missing final chunk" }
+    }
+    assert tail.last && tail.skip == 0 && tail.mask.valid == 2
+    assert audio.pcm.len() == 2561 && audio.pcm[0] == 0.5
+    for x in audio.pcm[1..] { assert x == 0.0 }
+    assert next_chunk(mut audio, [0.5], mut at, true, 1280) is .None
+}
+
+test "fragmented feeds wait for right context and an empty flush keeps the final lookahead" {
+    let audio = AudioWindow {}
+    let pcm = Vec.filled<f32>(5119, 0.25)
+    let at: u64 = 0
+    assert next_chunk(mut audio, pcm, mut at, false, 1280) is .None
+    assert at == 5119
+    at = 0
+    let .Some(first) = next_chunk(mut audio, [0.5], mut at, false, 1280) else {
+        fail transcribe.Error { message: "missing preview" }
+    }
+    assert !first.last && first.skip == 0 && first.mask.valid == 4
+    assert first.mask.left == 70 && first.mask.chunk == 2 && first.mask.right == 2
+    let (start, end) = decode_span(first, 5 * 1024, 1024)?
+    assert start == 0 && end == 2 * 1024
+    assert (try decode_span(first, 3 * 1024, 1024)) is .Err
+    assert (try decode_span(first, 5 * 1024 - 1, 1024)) is .Err
+    at = 0
+    let .Some(tail) = next_chunk(mut audio, [], mut at, true, 1280) else {
+        fail transcribe.Error { message: "missing retained lookahead" }
+    }
+    assert tail.last && tail.skip == 2 && tail.mask.valid == 6
+    assert audio.pcm.len() == 7680 && audio.pcm[5119] == 0.5 && audio.pcm[5120] == 0.0
+    let (from, to) = decode_span(tail, 7 * 1024, 1024)?
+    assert from == 2 * 1024 && to == 7 * 1024
+}
+
+test "a large final feed slides the window and rounds partial history after trimming" {
+    // Scale down to four samples per encoder frame to check every PCM value.
+    for extra in [0u64, 1, 3, 4, 5, 7] {
+        let pcm = [(i + 1).to_f32() for i in 0..800 + extra]
+        let audio = AudioWindow { pcm: Vec.with_capacity(320) }
+        let capacity = audio.pcm.cap()
+        let at: u64 = 0
+        let count: u64 = 0
+        while next_chunk(mut audio, pcm, mut at, true, 4) is .Some(c) {
+            let real = std.num.min(at, 296)
+            let window = audio.pcm[c.pcm_start..]
+            assert audio.pcm.cap() == capacity
+            assert window.len() == real + (if c.last { 8 } else { 0 })
+            for i in 0..real { assert window[i] == pcm[at - real + i] }
+            if c.last {
+                assert count == 99 && at == pcm.len() && c.mask.valid == 76
+                assert c.skip == (288 - extra) / 4
+                for x in window[real..] { assert x == 0.0 }
+            } else {
+                assert at == (count + 2) * 8 && c.skip == std.num.min(count * 2, 70)
+                assert c.mask.valid == real / 4
+            }
+            count += 1
+        }
+        assert count == 100
+    }
+}

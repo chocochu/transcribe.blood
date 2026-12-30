@@ -1,0 +1,122 @@
+namespace whisper
+
+test "Whisper timestamp windows enforce pairing, monotonic time and total timestamp probability" {
+    // Two text tokens, EOS, the no-timestamps token, then five timestamp bins.
+    let scores = Vec.filled<f32>(9, 0.0)
+    timestamps(mut scores, [], 4, 2, std.f32.MAX)
+    for i in 0..9u64 { assert scores[i].is_finite() == (i >= 4) }
+
+    scores = Vec.filled<f32>(9, 0.0)
+    timestamps(mut scores, [], 4, 2, 0.05)
+    for i in 0..9u64 { assert scores[i].is_finite() == (i >= 4 && i <= 6) }
+
+    scores = Vec.filled<f32>(9, 0.0)
+    timestamps(mut scores, [5], 4, 2, 1.0)
+    for i in 0..9u64 { assert scores[i].is_finite() == (i < 3) }
+
+    scores = Vec.filled<f32>(9, 0.0)
+    scores[0] = 0.5
+    timestamps(mut scores, [5, 1], 4, 2, 1.0)
+    // No single timestamp beats the text token, but their total mass does.
+    for i in 0..9u64 { assert scores[i].is_finite() == (i > 5) }
+
+    scores = Vec.filled<f32>(9, 0.0)
+    scores[2] = 2.0
+    timestamps(mut scores, [5, 1, 6], 4, 2, 1.0)
+    for i in 0..9u64 { assert scores[i].is_finite() == (i == 2 || i >= 6) }
+
+    scores = Vec.filled<f32>(9, 0.0)
+    timestamps(mut scores, [5, 1, 6, 6], 4, 2, 1.0)
+    for i in 0..9u64 { assert scores[i].is_finite() == (i < 3) }
+}
+
+test "Whisper reopens at the last complete segment and bounds carried history" {
+    let opts = Options { timestamps: true, condition_on_prev_tokens: true }
+    let c = Context { cap: 5, prompt: [], first: [], prefix: [], carry: true }
+    let out: Vec<Segment> = []
+    let tokens = ["Ġone", "Ġtwo", "Ġthree"]
+    let ids: Vec<u32> = [10, 0, 110, 110, 1, 260, 260, 2]
+    assert retrieve(ids, tokens, 10, 3, 3000, 3000, opts, mut c, mut out) == 500
+    assert out == [Segment { text: "one", t0_ms: 30000, t1_ms: 32000 },
+                   Segment { text: "two", t0_ms: 32000, t1_ms: 35000 }]
+    assert c.history == [0, 110, 110, 1, 260]
+    assert raw_text(tokens, ids, 10) == "<|0.00|> one<|2.00|><|2.00|> two<|5.00|><|5.00|> three"
+
+    out.clear()
+    assert retrieve([10, 0, 40, 40, 1, 65], tokens, 10, 3, 3500, 290, opts, mut c, mut out) == 290
+    assert out == [Segment { text: "one", t0_ms: 35000, t1_ms: 35600 },
+                   Segment { text: "two", t0_ms: 35600, t1_ms: 36100 }]
+    assert c.history == [0, 40, 40, 1, 65]
+    // A pair at zero must not cause the next seek to repeat this window.
+    assert retrieve([10, 0, 10, 10], tokens, 10, 3, 3790, 80, opts, mut c, mut out) == 80
+    out.clear()
+    assert retrieve([10, 2], tokens, 10, 3, 3870, 81, opts, mut c, mut out) == 81
+    assert out == [Segment { text: "three", t0_ms: 38700, t1_ms: 39500 }]
+}
+
+test "Whisper uses a reproducible MT19937 stream and ignores masked tokens" {
+    let s = sampler(5489)
+    assert draw(mut s) == 3499211612
+    assert draw(mut s) == 581869302
+    assert draw(mut s) == 3890346734
+    let logits: Vec<f32> = [std.f32.NEG_INFINITY, 1.0, 1.0, std.f32.NEG_INFINITY]
+    assert argmax(logits) == 1
+    assert probability(logits, 2) == 0.5
+    assert sample(mut s, logits, 1, 0.0) == 1
+    assert draw(mut s) == 3586334585
+    // Temperature retries can cross the 624-word MT19937 state boundary.
+    for _ in 4..623 { let _ = draw(mut s) }
+    assert draw(mut s) == 4020325887
+    assert draw(mut s) == 4178893912
+    assert draw(mut s) == 610818241
+    for _ in 0..8 {
+        let id = sample(mut s, logits, 1, 0.2)
+        assert id == 1 || id == 2
+    }
+}
+
+test "Whisper fallback scores include EOS and use miniz block choices" {
+    // v0.6.0 mz_compress sizes for stored, fixed and dynamic blocks.
+    assert compression_ratio([]) == 0.0
+    assert compression_ratio([50364, 291, 50464, 50257]) == 8.0 / 19.0
+    assert compression_ratio(Vec.filled<u32>(23, 291)) == 46.0 / 13.0
+    assert compression_ratio(Vec.filled<u32>(24, 291)) == 48.0 / 23.0
+    assert compression_ratio(Vec.filled<u32>(256, 291)) == 512.0 / 25.0
+    let ids: Vec<u32> = [400, 370, 452, 7177, 6280, 11, 1029, 406, 437, 428, 1941, 393, 360,
+                        337, 291, 11, 1029, 437, 291, 393, 360, 337, 428, 1941, 13, 50257]
+    assert compression_ratio(ids) == 52.0 / 63.0
+}
+
+priv fn interrupted(mut out: Output) fails { transcribe.Error } {
+    let tokens = ["Ġprefix", "Ġone", "Ġtwo"]
+    defer finish(tokens, 3, 10, [0], false, mut out)
+    out.generated.push(1)
+    out.generated.push(2)
+    fail transcribe.Error { message: "cancelled" }
+}
+
+test "Whisper keeps accepted text and prefix visible on cancellation" {
+    let out = Output {}
+    assert (try interrupted(mut out)).is_err()
+    assert out.transcript.text == "one two"
+    assert out.raw == " prefix one two"
+    assert out.segments == [Segment { text: "one two" }]
+    let timed = Output { generated: [10, 0, 110], segments: [Segment { text: "one", t1_ms: 2000 }] }
+    finish(["Ġone"], 1, 10, [], true, mut timed)
+    assert timed.transcript.text == "one"
+    assert timed.raw == "<|0.00|> one<|2.00|>"
+    assert timed.segments == [Segment { text: "one", t1_ms: 2000 }]
+}
+
+test "Whisper gates silence only on low confidence, before retrying" {
+    let o = Options {}
+    assert decide(o, 0.0, 2.4, -1.0, 0.9) is .Accept
+    assert decide(o, 0.0, 2.4, -1.1, 0.9) is .Silence
+    assert decide(o, 0.0, 2.5, -0.5, 0.9) is .Retry(_)
+    assert decide(o, 0.0, 0.3, -1.1, 0.6) is .Retry(_)
+    assert decide(o, 1.0, 2.5, -1.1, 0.6) is .Accept
+    o.temperature_inc = 0.0
+    assert decide(o, 0.0, 2.5, -1.1, 0.6) is .Accept
+    o.logprob_thold = std.f32.NEG_INFINITY
+    assert decide(o, 0.0, 0.3, -2.0, 1.0) is .Accept
+}

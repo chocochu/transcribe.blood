@@ -1,0 +1,94 @@
+namespace whisper
+
+priv fn invalid(reason: str) -> transcribe.Error { transcribe.Error { kind: .InvalidInput, message: "invalid Whisper $reason" } }
+
+// The generic fields use C isspace, including vertical tab and form feed.
+// The family initial prompt uses the transcript's narrower trim instead.
+priv fn strip_input(text: str) -> str { text.trim_bytes({ b => b == 32 || (b >= 9 && b <= 13) }) }
+
+priv fn prompt_text(m: whisperenc.Model, stripped: str) -> Vec<u32> fails { transcribe.Error } {
+    if stripped.is_empty() { return [] }
+    m.bpe.plain(m.token_types, m.hp.eos_token_id, " $stripped")?
+}
+
+priv fn generic(o: Options) -> bool { !o.vocabulary.is_empty() || !o.prompt.is_empty() }
+
+priv fn prefix_ids(m: whisperenc.Model, o: Options) -> Vec<u32> fails { transcribe.Error } {
+    if !o.prefix.is_empty() && o.timestamps { fail invalid("prefix with segment timestamps") }
+    if generic(o) && (!o.initial_prompt.is_empty() || !o.prompt_tokens.is_empty()) {
+        fail invalid("combination of generic and family prompts")
+    }
+    let ids = prompt_text(m, strip_input(o.prefix))?
+    if ids.len() > m.hp.dec_max_target_positions / 2 - 1 { fail invalid("prefix length") }
+    ids
+}
+
+/// The ABI checks these conflicts before clearing the previous result.
+pub fn Engine.validate(e: Engine, options: Options) fails { transcribe.Error } {
+    let _ = prefix_ids(e.model, options)?
+}
+
+priv fn fitted(m: whisperenc.Model, o: Options, cap: u64) -> Vec<u32> fails { transcribe.Error } {
+    if !generic(o) {
+        let ids = if o.prompt_tokens.is_empty() { prompt_text(m, trim(o.initial_prompt))? } else { o.prompt_tokens.clone() }
+        if !ids.is_empty() && ids[0] == m.hp.prev_sot_token_id { fail invalid("duplicated start-of-prev") }
+        for id in ids { if id >= m.hp.dec_vocab_size { fail invalid("prompt token $id") } }
+        return ids.slice(ids.len() - std.num.min(cap, ids.len()), ids.len())
+    }
+    m.bpe.fit(m.token_types, m.hp.eos_token_id, o.vocabulary, strip_input(o.prompt), cap)?
+}
+
+priv struct Context {
+    cap: u64
+    prompt: Vec<u32>
+    first: Vec<u32>
+    prefix: Vec<u32>
+    history: Vec<u32> = []
+    carry: bool
+}
+
+priv fn context(m: whisperenc.Model, o: Options) -> Context fails { transcribe.Error } {
+    let prefix = prefix_ids(m, o)?
+    if o.prompt_all_segments && !o.condition_on_prev_tokens { fail invalid("unconditional all-segments prompt") }
+    let cap = if o.max_prev_context_tokens > 0 {
+        o.max_prev_context_tokens.to_u64()
+    } else {
+        (m.hp.dec_max_target_positions / 2 - 1).to_u64()
+    }
+    let first = fitted(m, o, cap - std.num.min(cap, prefix.len()))?
+    let prompt: Vec<u32> = if !o.prompt_all_segments { [] }
+                           else if prefix.is_empty() { first.clone() } else { fitted(m, o, cap)? }
+    let c = Context { cap, first: [], prompt, prefix, carry: o.condition_on_prev_tokens }
+    if c.carry && !o.prompt_all_segments {
+        remember(mut c, first, m.hp.no_timestamps_token_id + 1)
+    } else {
+        c.first = move first
+    }
+    c
+}
+
+priv fn prompt(hp: whisperenc.Config, c: Context, o: Options, first: bool, language: u32)
+    -> (Vec<u32>, u32) fails { transcribe.Error } {
+    let ids: Vec<u32> = []
+    let prior: [u32] = if first { c.first.view_of() } else { c.prompt.view_of() }
+    if c.carry && !c.history.is_empty() {
+        ids.push(hp.prev_sot_token_id)
+        if o.prompt_all_segments { for id in prior { ids.push(id) } }
+        ids.append_copy(c.history)
+    } else if !prior.is_empty() && (first || o.prompt_all_segments) {
+        ids.push(hp.prev_sot_token_id)
+        for id in prior { ids.push(id) }
+    }
+    let sot = ids.len().to_u32()
+    ids.push(hp.decoder_start_token_id)
+    if hp.cap_lang_detect {
+        ids.push(language)
+        ids.push(if o.translate { hp.translate_token_id } else { hp.transcribe_token_id })
+    } else if o.translate {
+        fail invalid("translate task on English-only Whisper model")
+    }
+    if !o.timestamps { ids.push(hp.no_timestamps_token_id) }
+    if first { ids.append_copy(c.prefix) }
+    if ids.len() >= hp.dec_max_target_positions { fail invalid("prompt length") }
+    (move ids, sot)
+}

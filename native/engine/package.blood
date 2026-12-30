@@ -1,0 +1,16 @@
+Package {
+    name: "engine"
+    caps: []
+    test_caps: [.Fs, .Stdio, .Env]
+    deps: [
+        Dep { name: "transcribe" }
+        Dep { name: "gguf", source: .Blood }
+        Dep { name: "weights" }
+        Dep { name: "silero" }
+        Dep { name: "metal", allow_ffi: true }
+        Dep { name: "qwen", allow_ffi: true }
+        Dep { name: "parakeet", allow_ffi: true }
+        Dep { name: "whisperenc", allow_ffi: true }
+        Dep { name: "whisper", allow_ffi: true }
+    ]
+}

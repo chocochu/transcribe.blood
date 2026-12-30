@@ -1,0 +1,8 @@
+namespace reference.play
+
+pub fn main() fails { transcribe.Error, std.sys.IoError, audio.Error, std.json.Bad } {
+    provide { std.sys.Host, std.sys.Threads.Live, reference.Api, reference.Live } {
+        reference.Api.quiet()
+        replay.command()?
+    }
+}

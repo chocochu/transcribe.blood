@@ -1,0 +1,154 @@
+namespace whisper
+
+// Whisper uses a single std::mt19937 stream across all windows and fallback
+// temperatures. The zero-seed convention is resolved once by the caller.
+priv struct Sampler {
+    state: [u32; 624] = [0; 624]
+    index: u64 = 624
+    probabilities: Vec<f64> = []
+}
+
+@overflow(wrap)
+priv fn sampler(seed: u32) -> Sampler {
+    let s = Sampler {}
+    s.state[0] = seed
+    for i in 1..624u64 {
+        let prev = s.state[i - 1]
+        s.state[i] = 1812433253 * (prev ^ (prev >> 30)) + i.to_u32()
+    }
+    s
+}
+
+@overflow(wrap)
+priv fn draw(mut s: Sampler) -> u32 {
+    if s.index == 624 {
+        for i in 0..624u64 {
+            let bits = (s.state[i] & 0x80000000) | (s.state[(i + 1) % 624] & 0x7fffffff)
+            let twist: u32 = if (bits & 1) == 0 { 0 } else { 0x9908b0df }
+            s.state[i] = s.state[(i + 397) % 624] ^ (bits >> 1) ^ twist
+        }
+        s.index = 0
+    }
+    let x = s.state[s.index]
+    s.index += 1
+    x ^= x >> 11
+    x ^= (x << 7) & 0x9d2c5680
+    x ^= (x << 15) & 0xefc60000
+    x ^ (x >> 18)
+}
+
+priv fn sample(mut s: Sampler, logits: [f32], best: u32, temperature: f32) -> u32 {
+    if temperature <= 0.0 { return best }
+    let sum: f64 = 0.0
+    s.probabilities.clear()
+    for x in logits {
+        let p: f64 = if x.is_finite() { ((x - logits[best]) / temperature).to_f64().exp() } else { 0.0 }
+        s.probabilities.push(p)
+        sum += p
+    }
+    // libc++ generate_canonical<double, 53> takes the low word first.
+    let low = draw(mut s).to_f64()
+    let high = draw(mut s).to_f64()
+    let target = (low + 4294967296.0 * high) / 18446744073709551616.0 * sum
+    let acc: f64 = 0.0
+    for i in 0..logits.len() {
+        acc += s.probabilities[i]
+        if acc > target { return i.to_u32() }
+    }
+    (logits.len() - 1).to_u32()
+}
+
+priv fn argmax(logits: [f32]) -> u32 {
+    let best: u32 = 0
+    for i in 1..logits.len() {
+        if logits[i] > logits[best] { best = i.to_u32() }
+    }
+    best
+}
+
+priv fn partition(logits: [f32], peak: f32, scale: f32 = 1.0) -> f64 {
+    let sum: f64 = 0.0
+    for x in logits {
+        if x.is_finite() { sum += (x * scale - peak).to_f64().exp() }
+    }
+    sum
+}
+
+priv fn probability(logits: [f32], id: u32) -> f32 {
+    let peak = logits[argmax(logits)]
+    if !peak.is_finite() || !logits[id].is_finite() { return 0.0 }
+    ((logits[id] - peak).to_f64().exp() / partition(logits, peak)).to_f32()
+}
+
+priv fn mask(mut logits: [f32], lo: u32, hi: u32) {
+    for i in lo..hi { logits[i] = std.f32.NEG_INFINITY }
+}
+
+// The first token must open a segment. A close may be followed by EOS or
+// another timestamp at the same position. Text requires strictly later time.
+priv fn timestamps(mut logits: [f32], ids: [u32], start: u32, eos: u32, initial: f32) {
+    let end = logits.len().to_u32()
+    logits[start - 1] = std.f32.NEG_INFINITY
+    if ids.is_empty() {
+        mask(mut logits, 0, start)
+        if initial.is_finite() && initial >= 0.0 {
+            let cap = std.num.min((end - start - 1).to_f64(), initial.to_f64() / 0.02).to_u32()
+            mask(mut logits, start + cap + 1, end)
+        }
+        return
+    }
+    let n = ids.len()
+    let last = ids[n - 1] >= start
+    if last && (n < 2 || ids[n - 2] >= start) {
+        mask(mut logits, start, end)
+        return
+    }
+    if last { mask(mut logits, 0, eos) }
+    let i = n
+    while i > 0 {
+        i -= 1
+        if ids[i] >= start {
+            let lo = if last { ids[i] } else { ids[i] + 1 }
+            mask(mut logits, start, lo)
+            break
+        }
+    }
+    let peak = logits[start + argmax(logits[start..])]
+    if peak.is_finite() {
+        let mass = peak + partition(logits[start..], peak).ln().to_f32()
+        if mass > logits[argmax(logits[..start])] { mask(mut logits, 0, start) }
+    }
+}
+
+priv fn choose(mut logits: [f32], hp: whisperenc.Config, ids: [u32], opts: Options,
+               temperature: f32, mut rng: Sampler) -> (u32, f32) fails { transcribe.Error } {
+    for id in hp.suppress_tokens { logits[id] = std.f32.NEG_INFINITY }
+    if ids.is_empty() {
+        for id in hp.begin_suppress_tokens { logits[id] = std.f32.NEG_INFINITY }
+    }
+    if opts.timestamps {
+        timestamps(mut logits, ids, hp.no_timestamps_token_id + 1, hp.eos_token_id, opts.max_initial_timestamp)
+    }
+    let best = argmax(logits)
+    if !logits[best].is_finite() { fail transcribe.Error { message: "no valid Whisper token" } }
+    let id = sample(mut rng, logits, best, temperature)
+    // Sampling divides logits by T. The reference scores the selected token
+    // after multiplying by T, and uses unscaled scores for greedy decoding.
+    let scale: f32 = if temperature > 0.0 { temperature } else { 1.0 }
+    let peak = logits[best] * scale
+    let log_z = peak + partition(logits, peak, scale).ln().to_f32()
+    (id, logits[id].fma(scale, -log_z))
+}
+
+@derive(Copy)
+priv enum Decision { Accept, Silence, Retry(f32) }
+
+// A confident result wins even if the SOT predicted silence. An uncertain,
+// likely silent window is dropped immediately, with no higher-temperature retry.
+priv fn decide(o: Options, temperature: f32, ratio: f32, avg: f32, no_speech: f32) -> Decision {
+    if no_speech > o.no_speech_thold && avg < o.logprob_thold { return .Silence }
+    if ratio <= o.compression_ratio_thold && avg >= o.logprob_thold { return .Accept }
+    let next = temperature + o.temperature_inc
+    if next > temperature && next <= 1.0001 { return .Retry(next) }
+    .Accept
+}

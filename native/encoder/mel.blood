@@ -1,0 +1,137 @@
+namespace encoder
+
+// All transform sizes divide 400, so they share one table of roots of unity.
+priv const ROOTS: [(f32, f32); 400] = {
+    let table: [(f32, f32); 400] = [(0.0, 0.0); 400]
+    for i in 0..400 {
+        let (s, c) = std.f64.sin_cos(std.f64.TAU * i.to_f64() / 400.0)
+        table[i] = (c.to_f32(), s.to_f32())
+    }
+    table
+}
+
+// Four SIMD lanes process consecutive overlapping frames in lockstep.
+priv fn power400(input: [f32], hop: u64, window: [f32], mut power: [simd<f32, 4>]) {
+    let zero = std.simd.f32x4.splat(0.0)
+    let x = [zero; 400]
+    let re = [zero; 400]
+    let im = [zero; 400]
+    for i in 0..400 {
+        x[i] = std.simd.f32x4.from_array([
+            input[i], input[i + hop], input[i + 2 * hop], input[i + 3 * hop],
+        ]) * std.simd.f32x4.splat(window[i])
+    }
+    // Each real 25-point DFT has 13 independent bins. Share a coefficient
+    // across eight leaves while keeping the reference's fp32 FMA order.
+    // Bit-reversed leaf order lets the radix-2 stages run in place.
+    for k in 0..13 {
+        for group in 0..2 {
+            let first = group * 8
+            let r = [zero; 8]
+            let s = [zero; 8]
+            for j in 0..25 {
+                let (cos, sin) = ROOTS[16 * ((k * j) % 25)]
+                for b in 0..8 {
+                    let a = x[16 * j + first + b]
+                    r[b] = std.simd.f32x4.fma(a, std.simd.f32x4.splat(cos), r[b])
+                    s[b] = std.simd.f32x4.fma(a, std.simd.f32x4.splat(-sin), s[b])
+                }
+            }
+            for b in 0..8 {
+                let start = ((first + b).reverse_bits() >> 60) * 25
+                re[start + k] = r[b]
+                im[start + k] = s[b]
+                if k > 0 {
+                    re[start + 25 - k] = r[b]
+                    im[start + 25 - k] = -s[b]
+                }
+            }
+        }
+    }
+    let half: u64 = 25
+    while half < 400 {
+        let stride = 200 / half
+        for k in 0..half {
+            let (cos, sin) = ROOTS[k * stride]
+            let c = std.simd.f32x4.splat(cos)
+            let s = std.simd.f32x4.splat(sin)
+            let a = k
+            while a < 400 {
+                let b = a + half
+                let ar = re[a]
+                let ai = im[a]
+                let br = re[b]
+                let bi = im[b]
+                re[a] = std.simd.f32x4.fma(s, bi, std.simd.f32x4.fma(c, br, ar))
+                im[a] = std.simd.f32x4.fma(-s, br, std.simd.f32x4.fma(c, bi, ai))
+                re[b] = std.simd.f32x4.fma(-s, bi, std.simd.f32x4.fma(-c, br, ar))
+                im[b] = std.simd.f32x4.fma(s, br, std.simd.f32x4.fma(-c, bi, ai))
+                a += half * 2
+            }
+        }
+        half *= 2
+    }
+    for k in 0..201 {
+        power[k] = std.simd.f32x4.fma(re[k], re[k], im[k] * im[k])
+    }
+}
+
+// The centered STFT's extra final frame is excluded from both the output
+// and the maximum used to normalize the utterance. Layout is [mel, frame].
+pub fn log_mel(
+    pcm: [f32], hop: u64, window: [f32], bank: [f32], stop: Atomic<u32>,
+) -> Vec<f32> fails { transcribe.Error } {
+    if pcm.len() <= 200 || hop == 0 || hop > pcm.len() || window.len() != 400 || bank.is_empty() || bank.len() % 201 != 0 {
+        fail transcribe.Error { message: "invalid centered log-mel input" }
+    }
+    let frames = pcm.len() / hop
+    let bins = bank.len() / 201
+    // Read only the active band of each checkpoint filter.
+    let ranges: Vec<(u64, u64)> = Vec.with_capacity(bins)
+    for m in 0..bins {
+        let lo: u64 = 0
+        let hi: u64 = 201
+        while lo < hi && bank[m * 201 + lo] == 0.0 { lo += 1 }
+        while hi > lo && bank[m * 201 + hi - 1] == 0.0 { hi -= 1 }
+        ranges.push((lo, hi))
+    }
+    // Reflect without duplicating endpoints. Unused SIMD lanes at the end
+    // have storage but never contribute to the reduction.
+    let pad: Vec<f32> = Vec.filled(pcm.len() + 400 + 3 * hop, 0.0)
+    pad.items.copy_from_slice(200, pcm, 0, pcm.len())
+    for i in 0..200 {
+        pad[i] = pcm[200 - i]
+        pad[200 + pcm.len() + i] = pcm[pcm.len() - 2 - i]
+    }
+    let power = [std.simd.f32x4.splat(0.0); 201]
+    let mel: Vec<f32> = Vec.filled(bins * frames, 0.0)
+    let peak: f32 = -10.0
+    let t: u64 = 0
+    while t < frames {
+        transcribe.check_cancelled(stop)?
+        power400(pad[t * hop..], hop, window, mut power)
+        let valid = std.num.min(frames - t, 4)
+        for m in 0..bins {
+            let (lo, hi) = ranges[m]
+            let sum: [f64; 4] = [0.0; 4]
+            for k in lo..hi {
+                let p = power[k]
+                let w = bank[m * 201 + k].to_f64()
+                for lane in 0..4 { sum[lane] += p.lane(lane).to_f64() * w }
+            }
+            for lane in 0..valid {
+                let energy = sum[lane]
+                let value: f32 = if energy > 1.0e-10 { std.f64.log10(energy).to_f32() } else { -10.0 }
+                mel[m * frames + t + lane] = value
+                if value > peak { peak = value }
+            }
+        }
+        t += 4
+    }
+    let floor = peak.to_f64() - 8.0
+    for x in mut mel {
+        let v = if x.to_f64() < floor { floor } else { x.to_f64() }
+        x = ((v + 4.0) * 0.25).to_f32()
+    }
+    mel
+}

@@ -1,0 +1,69 @@
+namespace transcribe_ffi
+
+priv extern service Vad {
+    fn aborted(session: u64) -> bool = "tb_vad_aborted";
+    fn result(session: u64, first: u64, probs: [f32], n: u64, encode: u64, decode: u64) -> bool = "tb_vad_result";
+    fn segment(session: u64, i: u64, start: u64, end: u64) = "tb_vad_segment";
+}
+
+@repr(C) @derive(Copy)
+pub struct VadParams {
+    pub run: bool
+    pub flush: bool
+    pub threshold: f64
+    pub neg_threshold: f64
+    pub min_speech_ms: u32
+    pub min_silence_ms: u32
+    pub speech_pad_ms: u32
+    pub max_speech_ms: u32
+}
+
+@export("tb_free_vad_model")
+pub fn free_vad_model(handle: u64) {
+    let _ = std.hot.box_into_inner<silero.Model>(handle)
+}
+
+@export("tb_new_vad")
+pub fn new_vad() -> u64 {
+    match std.hot.try_box_new_shared(silero.Stream.new()) {
+        .Ok(id) => id
+        .Err(_) => 0
+    }
+}
+
+@export("tb_free_vad")
+pub fn free_vad(handle: u64) {
+    let _ = std.hot.box_into_inner<silero.Stream>(handle)
+}
+
+@export("tb_reset_vad")
+pub fn reset_vad(handle: u64) {
+    std.hot.with_box_mut<silero.Stream, ()>(handle) { mut s => s = silero.Stream.new() }
+}
+
+@export("tb_score_vad")
+pub fn score_vad(handle: u64, stream: u64, out: u64, pcm: [f32], p: VadParams) -> i32 {
+    let action: silero.Action = if p.run {
+        .Run(silero.Options {
+            threshold: p.threshold, neg_threshold: p.neg_threshold
+            min_speech_ms: p.min_speech_ms, min_silence_ms: p.min_silence_ms
+            speech_pad_ms: p.speech_pad_ms, max_speech_ms: p.max_speech_ms
+        })
+    } else if p.flush { .Flush } else { .Feed }
+    provide { Sink, Vad } {
+        std.hot.with_box<silero.Model, i32>(handle) { model =>
+            std.hot.with_box_mut<silero.Stream, i32>(stream) { mut s =>
+                try {
+                    let b = s.process(model, pcm, action) { Vad.aborted(out) }?
+                    if !Vad.result(out, b.first_frame, b.probs, b.segments.len(), b.encode_ns, b.decode_ns) {
+                        s = silero.Stream.new()
+                        OOM
+                    } else {
+                        for i in 0..b.segments.len() { Vad.segment(out, i, b.segments[i].start, b.segments[i].end) }
+                        0
+                    }
+                } catch { err => report(err, BACKEND) }
+            }
+        }
+    }
+}

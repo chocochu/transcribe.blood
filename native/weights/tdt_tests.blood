@@ -1,0 +1,46 @@
+namespace weights
+
+test "TDT v3 validates duration metadata, joint shape and the bias-free encoder" {
+    provide { std.sys.SystemFs } {
+        let path = ".m4/launch/models/tdt.gguf"
+        if std.sys.Fs.exists(path)? {
+            let (head, len) = checkpoint(path)?
+            let info = inspect_header(head, len)?
+            head.truncate(info.header_end)
+            let model = parse_parakeet(head, len)?
+            assert model.variant == "tdt-0.6b-v3" && model.languages.len() == 25
+            assert model.languages.contains("uk") && model.languages.contains("de")
+            assert model.hp.pred_vocab == 8193 && model.hp.blank_id == 8192
+            assert model.durations == [0, 1, 2, 3, 4]
+            assert !model.hp.enc_use_bias && !model.hp.enc_xscaling
+            assert model.tensors.len() == 697 && !model.tensors.contains("enc.blocks.0.ff1.linear1.bias")
+            assert model.tensor("joint.out.weight")?.dims == [640, 8198, 1, 1]
+            assert (try parse_unified(head, len)).is_err()
+            assert (try parse_parakeet(head[..info.header_end - 1], len)).is_err()
+            assert (try parse_parakeet(head, len - 1)).is_err()
+            let fields = metadata(head, info)?.fields
+            for key in ["stt.parakeet.tdt.max_symbols", "stt.parakeet.joint.num_extra_outputs"] {
+                let at = fields.get(key)?.value_offset
+                head[at] ^= 1
+                let result = try parse_parakeet(head, len)
+                assert result is .Err(e) && e.message.contains(key)
+                head[at] ^= 1
+            }
+            let use_bias = fields.get("stt.parakeet.encoder.use_bias")?.value_offset
+            head[use_bias] ^= 1
+            assert (try parse_parakeet(head, len)).is_err()
+            head[use_bias] ^= 1
+            let key = "stt.parakeet.tdt.durations"
+            let a = fields.get(key)?.as_array_info(head) ?? fail invalid(key)
+            head[a.data_offset + 3] = 128
+            let result = try parse_parakeet(head, len)
+            assert result is .Err(e) && e.message.contains("durations[0]")
+            head[a.data_offset + 3] = 0
+            let .Some(out) = gguf.find_tensor(head, info, "joint.out.bias") else { fail invalid("joint") }
+            let rows = out.name.offset + out.name.len + 4
+            head[rows] -= 5
+            let bad = try parse_parakeet(head, len)
+            assert bad is .Err(e) && e.message.contains("joint.out.bias")
+        }
+    }
+}

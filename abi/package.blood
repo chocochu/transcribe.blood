@@ -1,0 +1,18 @@
+Package {
+    name: "transcribe_ffi"
+    caps: []
+    deps: [
+        Dep { name: "transcribe" }
+        Dep { name: "engine", allow_ffi: true }
+        Dep { name: "metal", allow_ffi: true }
+        Dep { name: "weights" }
+        Dep { name: "silero" }
+        Dep { name: "gguf", source: .Blood }
+        Dep { name: "rnnt", allow_ffi: true }
+        Dep { name: "parakeet", allow_ffi: true }
+        Dep { name: "qwen", allow_ffi: true }
+        Dep { name: "whisper", allow_ffi: true }
+        Dep { name: "whisperenc", allow_ffi: true }
+    ]
+    ffi: Ffi { symbols: ["tb_*"] }
+}

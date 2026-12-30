@@ -1,0 +1,115 @@
+namespace engine
+
+/// The public model permits one active session. Its worker borrows this box
+/// exclusively, so the mapped weights need no registry or per-call lock.
+priv linear struct Resident {
+    model: Checkpoint
+    preview: qwen.Preview = qwen.Preview.new()
+    stream: Option<parakeet.Stream> = .None
+    gate: Option<silero.Gate> = .None
+}
+
+priv fn release(move value: Resident) needs { metal.Api } {
+    let Resident { model, stream: _stream, preview: _preview, gate: _gate } = move value
+    Checkpoint.close(move model)
+}
+
+priv fn run(mut r: Resident, d: transcribe.Decoder, pcm: [f32], language: str, first: bool, is_final: bool)
+    -> transcribe.Transcript needs { metal.Api } fails { transcribe.Error } {
+    r.stream = .None
+    let trace = weights.Trace {}
+    match r.model {
+        .Qwen(e) => {
+            if first { r.preview = qwen.Preview.new() }
+            e.run(pcm, language, d.stop, mut trace, mut r.preview, is_final)?.transcript
+        }
+        .Parakeet(e) => e.run(pcm, d.stop, mut trace)?.transcript
+        .Whisper(e) => e.run(pcm, language, d.stop, mut trace)?.transcript
+    }
+}
+
+priv fn feed(mut r: Resident, d: transcribe.Decoder, pcm: [f32], first: bool, flush: bool)
+    -> transcribe.Transcript needs { metal.Api } fails { transcribe.Error } {
+    // Take the state out before feeding. A cancelled or failed chunk can
+    // never leave a half-applied update for the next recording.
+    let previous = r.stream.take()
+    if r.model is .Parakeet(e) && e.model.supports_streaming() {
+        let stream = if first {
+            e.start()
+        } else {
+            previous ?? fail transcribe.Error { message: "no active stream" }
+        }
+        let trace = weights.Trace {}
+        let value = e.feed(mut stream, pcm, flush, d.stop, mut trace)?
+        if !flush { r.stream = .Some(move stream) }
+        return value
+    }
+    fail transcribe.Error { message: "this model has no native stream" }
+}
+
+pub layer Live: transcribe.Backend needs { metal.Api } {
+    fn load(path: str) -> transcribe.Loaded fails { transcribe.Error } {
+        let model = Checkpoint.open(path)?
+        let caps = model.capabilities()
+        match std.hot.try_box_new_shared(Resident { model: move model }) {
+            .Ok(handle) => transcribe.Loaded { handle, caps }
+            .Err(lost) => {
+                release(move lost)
+                fail transcribe.Error { message: "failed to retain model" }
+            }
+        }
+    }
+    fn unload(model: u64) {
+        release(std.hot.box_into_inner<Resident>(model))
+    }
+    fn open(model: u64) -> u64 { model }
+    fn enable_vad(decoder: u64, data: [u8]) fails { transcribe.Error } {
+        std.hot.with_box_mut<Resident, Result<(), transcribe.Error>>(decoder) { mut r =>
+            try { r.gate = .Some(silero.Gate.new(data)?) }
+        }?
+    }
+    fn speech(d: transcribe.Decoder, pcm: [f32], first: bool, flush: bool) -> bool fails { transcribe.Error } {
+        std.hot.with_box_mut<Resident, Result<bool, transcribe.Error>>(d.handle) { mut r =>
+            let .Some(gate) = r.gate.take() else {
+                return .Err(transcribe.Error { message: "missing voice detector" })
+            }
+            if first { gate.reset() }
+            let decision = try gate.accept(pcm, flush) { d.stop.load(.Acquire) != 0 }
+            r.gate = .Some(move gate)
+            decision
+        }?
+    }
+    fn prepare(decoder: u64) {
+        std.hot.with_box_mut<Resident, ()>(decoder) { mut r =>
+            if r.model is .Qwen(e) { e.file.prepare() }
+            if r.model is .Parakeet(e) && e.model.supports_streaming() { e.file.prepare() }
+        }
+    }
+    fn close(decoder: u64) {
+        std.hot.with_box_mut<Resident, ()>(decoder) { mut r =>
+            r.stream = .None
+            r.preview = qwen.Preview.new()
+            r.gate = .None
+        }
+    }
+    fn run(d: transcribe.Decoder, pcm: [f32], language: str, first: bool, is_final: bool)
+        -> transcribe.Transcript fails { transcribe.Error } {
+        let result = std.hot.with_box_mut<Resident, Result<transcribe.Transcript, transcribe.Error>>(d.handle) { mut r =>
+            try run(mut r, d, pcm, language, first, is_final)
+        }
+        match move result {
+            .Ok(value) => value
+            .Err(err) => fail err
+        }
+    }
+    fn stream(d: transcribe.Decoder, pcm: [f32], _language: str, first: bool, flush: bool)
+        -> transcribe.Transcript fails { transcribe.Error } {
+        let result = std.hot.with_box_mut<Resident, Result<transcribe.Transcript, transcribe.Error>>(d.handle) { mut r =>
+            try feed(mut r, d, pcm, first, flush)
+        }
+        match move result {
+            .Ok(value) => value
+            .Err(err) => fail err
+        }
+    }
+}

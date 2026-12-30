@@ -1,0 +1,68 @@
+namespace weights
+
+// Tokenizing alone does not recognize a literal control token. Check each
+// candidate against the same vocabulary the decoder will read.
+pub fn Bpe.plain(t: Bpe, types: [u32], eos: u32, text: str) -> Vec<u32> fails { transcribe.Error } {
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if c != '<' && c != '[' { continue }
+        let close: u8 = if c == '<' { '>' } else { ']' }
+        let end = std.num.min(i + 48, text.len())
+        for j in i + 1..end {
+            if text.byte(j) != close { continue }
+            let piece: view str = text[i..j + 1]
+            if t.ids.lookup(piece) is .Some(id) {
+                if types[id] == 3 || id == eos ||
+                   (piece.starts_with("<|") && piece.ends_with("|>")) {
+                    let model = if t.segmentation == .Gpt2 { "Whisper" } else { "Qwen" }
+                    fail transcribe.Error { kind: .InvalidInput, message: "invalid $model prompt control token '$piece'" }
+                }
+            }
+            break
+        }
+    }
+    let ids = t.tokenize(text)?
+    if t.segmentation == .Gpt2 {
+        for id in ids {
+            if id >= eos { fail transcribe.Error { kind: .InvalidInput, message: "invalid Whisper prompt token $id" } }
+        }
+    }
+    ids
+}
+
+priv fn terms(t: Bpe, types: [u32], eos: u32, words: [str]) -> Vec<u32> fails { transcribe.Error } {
+    if words.is_empty() { return [] }
+    let text = if t.segmentation == .Gpt2 { " " } else { "" }
+    let sep = if t.segmentation == .Gpt2 { ", " } else { " " }
+    for i in 0..words.len() {
+        if i != 0 { text.push(sep) }
+        text.push(words[i])
+    }
+    t.plain(types, eos, text)?
+}
+
+/// Keep whole vocabulary terms in priority order, then as many of the
+/// most recent context tokens as fit. Tokenize before trimming to catch
+/// control literals even in text which will be discarded.
+pub fn Bpe.fit(t: Bpe, types: [u32], eos: u32, vocabulary: [str], prompt: str, cap: u64)
+    -> Vec<u32> fails { transcribe.Error } {
+    if prompt.is_empty() && vocabulary.is_empty() { return [] }
+    let words: Vec<str> = []
+    for word in vocabulary { if !word.is_empty() { words.push(word.clone()) } }
+    let ids = terms(t, types, eos, words)?
+    let context = if prompt.is_empty() { [] }
+                  else if t.segmentation == .Gpt2 || !words.is_empty() { t.plain(types, eos, " $prompt")? }
+                  else { t.plain(types, eos, prompt)? }
+    if ids.len() > cap {
+        let lo: u64 = 0
+        let hi = words.len()
+        while hi > lo + 1 {
+            let mid = lo + (hi - lo) / 2
+            if terms(t, types, eos, words[..mid])?.len() <= cap { lo = mid } else { hi = mid }
+        }
+        return terms(t, types, eos, words[..lo])?
+    }
+    let keep = std.num.min(cap - ids.len(), context.len())
+    for id in context[context.len() - keep..] { ids.push(id) }
+    ids
+}

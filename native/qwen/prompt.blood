@@ -1,0 +1,148 @@
+namespace qwen
+
+// Qwen's published language names are part of the prompt format. Each
+// checkpoint advertises its supported subset through general.languages.
+priv fn name(code: str) -> str {
+    match code {
+        "zh" => "Chinese"
+        "en" => "English"
+        "yue" => "Cantonese"
+        "ar" => "Arabic"
+        "de" => "German"
+        "fr" => "French"
+        "es" => "Spanish"
+        "pt" => "Portuguese"
+        "id" => "Indonesian"
+        "it" => "Italian"
+        "ko" => "Korean"
+        "ru" => "Russian"
+        "th" => "Thai"
+        "vi" => "Vietnamese"
+        "ja" => "Japanese"
+        "tr" => "Turkish"
+        "hi" => "Hindi"
+        "ms" => "Malay"
+        "nl" => "Dutch"
+        "sv" => "Swedish"
+        "da" => "Danish"
+        "fi" => "Finnish"
+        "pl" => "Polish"
+        "cs" => "Czech"
+        "fil" => "Filipino"
+        "fa" => "Persian"
+        "el" => "Greek"
+        "ro" => "Romanian"
+        "hu" => "Hungarian"
+        "mk" => "Macedonian"
+        _ => ""
+    }
+}
+
+priv struct Template {
+    prefix: Vec<u32>
+    suffix: Vec<u32>
+    hints: Map<str, Vec<u32>>
+}
+
+priv fn template(model: weights.Model) -> Template fails { transcribe.Error } {
+    let start = model.bpe.id("<|im_start|>")?
+    let end = model.bpe.id("<|im_end|>")?
+    let nl = model.bpe.id("Ċ")?
+    let marker = model.bpe.id("<asr_text>")?
+    let hints: Map<str, Vec<u32>> = Map.new()
+    for code in model.languages {
+        let language = name(code)
+        if language.is_empty() { fail transcribe.Error { message: "unknown Qwen language '$code'" } }
+        let hint = model.bpe.tokenize("language $language")?
+        hint.push(marker)
+        hints.insert(code.clone(), move hint)
+    }
+    Template {
+        prefix: [start, model.bpe.id("system")?, nl, end, nl, start, model.bpe.id("user")?, nl, model.hp.audio_start_token_id]
+        suffix: [model.hp.audio_end_token_id, end, nl, start, model.bpe.id("assistant")?, nl]
+        hints
+    }
+}
+
+priv const RESERVE: u64 = 256
+
+priv fn max_samples(hp: weights.Config) -> u64 {
+    let ctx = hp.dec_max_position_embeddings.to_u64()
+    if ctx <= RESERVE + 48 { return 0 }
+    (ctx - 48 - RESERVE) * 8 * hp.fe_hop_length.to_u64()
+}
+
+priv fn budget(ctx: u64, prompt_len: u64, rows: u64, hop: u64) -> u32 fails { transcribe.Error } {
+    if prompt_len + RESERVE > ctx { fail transcribe.Error { kind: .InputTooLong, message: "input exceeds decoder context" } }
+    let estimate = 12 * rows * 8 * hop / transcribe.SAMPLE_RATE
+    std.num.min(ctx - prompt_len, std.num.max(RESERVE, estimate)).to_u32()
+}
+
+priv fn build_prompt(t: Template, model: weights.Model, rows: u64, language: str, n_ctx: u32,
+                     prompt: str, vocabulary: [str])
+    -> (Vec<u32>, u32) fails { transcribe.Error } {
+    let hp = model.hp
+    let hint: Vec<u32> = if language.is_empty() {
+        []
+    } else {
+        t.hints.lookup(language) ?? fail transcribe.Error { kind: .UnsupportedLanguage, message: "unsupported language '$language'" }
+    }
+    let n = t.prefix.len() + rows + t.suffix.len() + hint.len()
+    let ctx = if n_ctx == 0 { hp.dec_max_position_embeddings } else { std.num.min(n_ctx, hp.dec_max_position_embeddings) }
+    if n + RESERVE > ctx { fail transcribe.Error { kind: .InputTooLong, message: "input exceeds decoder context" } }
+    let system = model.bpe.fit(model.token_types, hp.eos_token_id, vocabulary, prompt, ctx.to_u64() - n - RESERVE)?
+    let total = n + system.len()
+    let limit = budget(ctx.to_u64(), total, rows, hp.fe_hop_length.to_u64())?
+    let ids: Vec<u32> = Vec.with_capacity(total)
+    // The system role and newline precede the caller's optional context.
+    for id in t.prefix[..3] { ids.push(id) }
+    ids.append_move(move system)
+    for id in t.prefix[3..] { ids.push(id) }
+    for _ in 0..rows { ids.push(hp.audio_token_id) }
+    ids.append_copy(t.suffix)
+    ids.append_move(move hint)
+    (ids, limit)
+}
+
+// Inverse GPT-2 byte alphabet, adapted from llama.blood. Accumulate bytes
+// before validating UTF-8 because Cantonese characters can span tokens.
+priv fn detokenize(vocab: [str], ids: [u32], eos: u32, partial: bool = false) -> str fails { transcribe.Error } {
+    let complete = !ids.is_empty() && ids[ids.len() - 1] == eos
+    if !complete && !partial {
+        fail transcribe.Error { message: "output truncated before EOS", kind: .OutputTruncated }
+    }
+    let bytes: Vec<u8> = []
+    let count = if complete { ids.len() - 1 } else { ids.len() }
+    for id in ids[..count] {
+        if id >= vocab.len() { fail transcribe.Error { message: "token ID out of range" } }
+        for c in vocab[id].chars() {
+            if c < 128 || (c >= 161 && c <= 172) || (c >= 174 && c <= 255) { bytes.push(c.to_u8()) }
+            else if c >= 256 && c <= 288 { bytes.push((c - 256).to_u8()) }
+            else if c >= 289 && c <= 322 { bytes.push((c - 289 + 127).to_u8()) }
+            else if c == 323 { bytes.push(173) }
+            else {
+                let piece = std.text.from_scalar(c)
+                bytes.append_move(std.bytes.of_str(piece))
+            }
+        }
+    }
+    if partial { bytes.truncate(std.bytes.utf8_rewind_incomplete(bytes, bytes.len())) }
+    bytes.to_str() ?? fail transcribe.Error { message: "invalid UTF-8 in generated transcript" }
+}
+
+priv fn parse_text(raw: str, detect: bool, languages: [str]) -> transcribe.Transcript {
+    let .Ok(parts) = try raw.split_once("<asr_text>") else {
+        return transcribe.Transcript { text: raw.clone(), language: "" }
+    }
+    let language = ""
+    if detect {
+        if (try parts.before.split_once("language ")) is .Ok(prefix) {
+            let end = prefix.after.rskip_bytes(prefix.after.len(), |b| b == ' ' || b == '\t' || b == '\n')
+            let label = prefix.after[..end]
+            for code in languages {
+                if !label.is_empty() && name(code) == label { language = code.clone(); break }
+            }
+        }
+    }
+    transcribe.Transcript { text: parts.after, language }
+}

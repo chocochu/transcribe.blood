@@ -1,0 +1,99 @@
+namespace whisper
+
+test "Whisper decodes split UTF-8 bytes and ignores non-text IDs" {
+    // GPT-2 glyphs for 0xC3, 0xA9, space, tab, 0xC2 and soft hyphen.
+    let pieces = ["Ã", "©", "Ġ", "ĉ", "Â", "Ń", "<|endoftext|>"]
+    assert decode(pieces, [2, 0, 1, 3, 4, 5, 6, 10], 6) == " é\t${std.text.from_scalar(173)}"
+    assert decode(pieces, [0], 6) == "�"
+    assert trim(" \t \n\r") == ""
+    let control = "${std.text.from_scalar(11)}name${std.text.from_scalar(12)}"
+    assert trim(control) == control && strip_input(control) == "name"
+}
+
+test "Whisper base language IDs, GPT-2 tokenization and prompt budget" {
+    // A complete byte alphabet with overlapping merges. "ab" must
+    // invalidate the lower-priority "ba" to its right.
+    let vocab: Vec<str> = []
+    for c in 33..324u32 {
+        if (c >= 127 && c <= 160) || c == 173 { continue }
+        vocab.push(std.text.from_scalar(c))
+    }
+    vocab.push("ab")
+    vocab.push("ba")
+    vocab.push("aba")
+    let synthetic = weights.Bpe.new(vocab, ["a b", "b a", "ab a"], .Gpt2)?
+    assert synthetic.tokenize("ababa")? == [256, 258]
+    let mixed = "a b 123 á 中文 👋🏽\n"
+    assert decode(vocab, synthetic.tokenize(mixed)?, 259) == mixed
+    provide { std.sys.Host } {
+        if std.sys.Env.var("WHISPER_GGUF") is .Some(path) {
+            let fd = std.sys.Fs.open(path, .Read)?
+            defer std.sys.Fs.close_quiet(move fd)
+            let len = std.sys.Fs.stat_fd(fd)?.len
+            let buf = std.bytes.Bytes.new()
+            let _ = std.sys.Fs.read_at(fd, 0, 2 * 1024 * 1024, mut buf)?
+            let m = whisperenc.parse(buf, len)?
+            verify_prompts(m)?
+            let t = m.bpe
+            assert t.id("<|en|>")? == 50259 && t.id("<|zh|>")? == 50260 && t.id("<|es|>")? == 50262
+            // The v0.6.0 whisper_tokenize_parity vectors cover distinct
+            // numeric runs, contractions, interior spaces and empty input.
+            assert t.tokenize("hello 123 world")? == [675, 1913, 34466, 1002]
+            assert t.tokenize("The year is 2024.")? == [2278, 1064, 307, 45237, 13]
+            assert t.tokenize("cost: $$99.99")? == [27718, 25, 1848, 8494, 13, 8494]
+            assert t.tokenize("  multi  spaces")? == [220, 4825, 220, 7673]
+            assert t.tokenize("I'm going")? == [40, 478, 516]
+            assert t.tokenize("she isn't here")? == [9611, 1943, 380, 510]
+            assert t.tokenize("hello world")? == [675, 1913, 1002]
+            assert t.tokenize("hello  world")? == [675, 1913, 220, 1002]
+            assert t.tokenize("   triple   space")? == [220, 220, 15508, 220, 220, 1901]
+            // A combining mark ends a letter run before an apostrophe.
+            assert t.tokenize("का't")? == [41858, 17937, 6, 83]
+            assert t.tokenize("42")? == [15628]
+            assert t.tokenize("")?.is_empty()
+            let text = "  你好呀! 試一下 mixed-case abc, español!! 👋🏽\n\t"
+            let eos = m.hp.eos_token_id
+            assert decode(m.tokens, t.tokenize(text)?, eos) == text
+            // A trimmed-away prompt must still be validated.
+            assert (try t.fit(m.token_types, eos, ["hello"], "<|en|>", 1)).is_err()
+            assert t.fit(m.token_types, eos, ["one", "two"], "three four", 2)? == t.tokenize(" one")?
+            assert t.fit(m.token_types, eos, ["one"], "three four", 2)? == t.tokenize(" one four")?
+        }
+    }
+}
+
+priv fn verify_prompts(m: whisperenc.Model) fails { transcribe.Error } {
+    // Captured v0.6.0 prompts. The prefix shares the first window's budget.
+    let generic = Options {
+        vocabulary: ["one", "two", "three"], prompt: "four five six", prefix: "And so", max_prev_context_tokens: 4
+    }
+    let (primed, sot) = prompt(m.hp, context(m, generic)?, generic, true, 50259)?
+    assert sot == 2 && primed == [50361, 472, 50258, 50259, 50359, 50363, 400, 370]
+
+    let ext = Options {
+        prompt_tokens: [400, 370, 452, 7177, 6280, 11], initial_prompt: "ignored", max_prev_context_tokens: 3
+    }
+    let (explicit, index) = prompt(m.hp, context(m, ext)?, ext, true, 50259)?
+    assert index == 4 && explicit == [50361, 7177, 6280, 11, 50258, 50259, 50359, 50363]
+    assert (try context(m, Options { prompt: "four", initial_prompt: "three" })).is_err()
+    assert (try context(m, Options { prefix: "And so", timestamps: true })).is_err()
+    assert (try context(m, Options { initial_prompt: "text <|en|>" })).is_err()
+    assert (try context(m, Options { prefix: " <|0.00|>" })).is_err()
+    assert (try context(m, Options { prompt_all_segments: true })).is_err()
+
+    for repeat in [false, true] {
+        let carry = Options {
+            timestamps: true, condition_on_prev_tokens: true, prompt_all_segments: repeat
+            initial_prompt: "Context matters.", max_prev_context_tokens: 8
+        }
+        let c = context(m, carry)?
+        let (first, _) = prompt(m.hp, c, carry, true, 50259)?
+        assert first == [50361, 4839, 3828, 7001, 13, 50258, 50259, 50359]
+        remember(mut c, [1436, 16594, 300, 264, 15026, 486, 1745, 760, 51658, 51658], 50364)
+        let (next, start) = prompt(m.hp, c, carry, false, 50259)?
+        assert start == (if repeat { 13 } else { 9 })
+        assert next[0] == 50361
+        if repeat { assert next[1..5].eq([4839, 3828, 7001, 13]) }
+        assert next[start - 8..].eq([16594, 300, 264, 15026, 486, 1745, 760, 51658, 50258, 50259, 50359])
+    }
+}

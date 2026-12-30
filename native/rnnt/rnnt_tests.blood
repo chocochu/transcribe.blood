@@ -1,0 +1,293 @@
+namespace rnnt
+
+test "F16 and Q8_0 decode signed values, independent scales and complete blocks" {
+    let half = unpack(1, [0x00, 0x3c, 0x00, 0xc0, 0x01, 0x00])?
+    assert half.view_of().eq([1.0, -2.0, 0.000000059604644775390625])
+    let packed: [u8; 68] = [0; 68]
+    packed[1] = 0x38
+    packed[2] = 0x80
+    packed[3] = 0xff
+    packed[33] = 0x7f
+    packed[35] = 0xbc
+    packed[36] = 0x7f
+    packed[67] = 0x80
+    let values = unpack(8, packed)?
+    assert values.len() == 64
+    assert values[..3].eq([-64.0, -0.5, 0.0])
+    assert values[31..33].eq([63.5, -127.0])
+    assert values[63] == 128.0
+    assert (try unpack(8, packed[..67])).is_err()
+    assert (try unpack(1, packed[..3])).is_err()
+    assert (try unpack(7, packed)).is_err()
+}
+
+test "ARM single-vector and batched reductions keep their distinct rounding" {
+    let w = [0.0f32; 32]
+    let x = [1.0f32; 32]
+    // Adding 1 above 2^24 rounds back down. Pairing opposite terms first
+    // preserves both ones, while the serial batch accumulator loses one.
+    w[0] = 16_777_216.0
+    w[4] = 1.0
+    w[8] = -16_777_216.0
+    w[12] = 1.0
+    assert dot(w, x) == 2.0
+    assert dot(w, x, true) == 1.0
+    w[16] = 0.5
+    assert dot(w[..17], x[..17]) == 2.5
+    // The horizontal reduction adds adjacent pairs, and the inner product
+    // keeps the residual of (1 + 2^-13) * (1 - 2^-13) - 1 via FMA.
+    let pair = [16_777_216.0f32, 1.0, -16_777_216.0, -1.0]
+    assert dot(pair, x[..4], true) == 0.0
+    let residual = [0.0f32; 32]
+    residual[0] = -1.0
+    residual[16] = 1.0 + 1.0 / 8192.0
+    x[16] = 1.0 - 1.0 / 8192.0
+    assert dot(residual, x) == -1.0 / 67_108_864.0
+}
+
+test "paired projection preserves odd output rows and the scalar tail" {
+    let x: Vec<f32> = [i.to_f32() / 17.0 for i in 0..17]
+    let p = Projection {
+        weight: [((i * 13) % 31).to_f32() / 7.0 - 2.0 for i in 0..85]
+        bias: [0.5, -1.0, 2.0, 0.25, -0.75]
+    }
+    for batch in [false, true] {
+        let out = [0.0f32; 5]
+        project(p, x, mut out, batch)
+        for r in 0..5 {
+            let expected = dot(p.weight[r * 17..r * 17 + 17], x, batch) + p.bias[r]
+            assert out[r].to_bits() == expected.to_bits()
+        }
+    }
+}
+
+test "interleaved encoder projections match independent batch dots bit for bit" {
+    for n in [4u64, 16, 20, 1024] {
+        let p = Projection {
+            weight: [((i * 13) % 31).to_f32() / 7.0 - 2.0 for i in 0..n * 4]
+            bias: [0.0, 0.25, -2.5, 0.5]
+        }
+        let frames: Vec<f32> = [((i * 7) % 29).to_f32() / 13.0 - 1.0 for i in 0..n * 4]
+        let out = [0.0f32; 16]
+        project_four(p, frames, mut out)
+        for t in 0..4 {
+            let expected = [0.0f32; 4]
+            project(p, frames[t * n..t * n + n], mut expected, true)
+            for r in 0..4 { assert out[4 * t + r].to_bits() == expected[r].to_bits() }
+        }
+    }
+}
+
+test "LSTM gates span the hidden width and write h then c" {
+    provide { metal.Api } {
+        // Unit 0 keeps half the previous cell and adds a new candidate.
+        // Unit 1 keeps its cell intact and suppresses its hidden output.
+        let next = [0.0f32; 4]
+        step([100.0, -100.0, 0.0, 100.0, 0.25, 1.0, 0.0, -100.0], [2.0, -3.0], mut next)
+        let c = 1.0f32 + metal.Api.tanhf(0.25)
+        assert next[0] == 0.5 * metal.Api.tanhf(c) && next[1] == 0.0
+        assert next[2] == c && next[3] == -3.0
+    }
+}
+
+// An embedding for either symbol inhibits that symbol and favors the other.
+// The blank embedding is deliberately nonzero to distinguish it from start.
+priv fn toy() -> Network {
+    Network {
+        width: 2, hidden: 1, blank: 2
+        embed: [4.0, -4.0, 9.0]
+        layers: [
+            Layer { wx: [0.0, 0.0, 1.0, 0.0], wh: [0.0, 0.0, 0.25, 0.0], bias: [2.0, -2.0, 0.2, 2.0] }
+            Layer { wx: [0.0, 0.0, 1.5, 0.0], wh: [0.0, 0.0, 0.25, 0.0], bias: [2.0, -2.0, 0.0, 2.0] }
+        ]
+        enc: Projection { weight: [1.0, 0.0, 0.0, 1.0], bias: [0.0, 0.0] }
+        pred: Projection { weight: [-3.0, 3.0], bias: [0.0, 0.0] }
+        out: Projection { weight: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], bias: [0.0, 0.0, 5.0] }
+    }
+}
+
+test "the first blank exposes the candidate in the trace and only a token commits it" {
+    provide { metal.Api } {
+        let net = toy()
+        let s = new_state(net)
+        let stop = Atomic.new(0u32)
+        let trace = weights.Trace { enabled: true }
+        let zero = carry(s)
+        assert zero.view_of().eq([0.0, 0.0, 0.0, 0.0])
+        decode(net, mut s, [0.0, 0.0], stop, mut trace)?
+        assert s.frame == 1 && s.last == -1 && s.ids.is_empty()
+        assert carry(s).view_of().eq(zero)
+        assert trace.values.len() == 6
+        assert trace.values.get("dec.embed.0")?.view_of().eq([0.0])
+        let expected: Vec<f32> = []
+        for l in 0..2 {
+            expected.push(trace.values.get("dec.lstm.$l.h.0")?[0])
+            expected.push(trace.values.get("dec.lstm.$l.c.0")?[0])
+        }
+        assert (expected[0] - 0.15160026).abs() < 0.000001
+        assert (expected[1] - 0.17384761).abs() < 0.000001
+        assert (expected[2] - 0.17123131).abs() < 0.000001
+        assert (expected[3] - 0.19691109).abs() < 0.000001
+        let logp = trace.values.get("dec.joint.0")?
+        assert (logp[0].exp() + logp[1].exp() + logp[2].exp() - 1.0).abs() < 0.000001
+        assert (logp[2] - logp[0] - 5.0).abs() < 0.000001
+        decode(net, mut s, [6.0, 0.0], stop, mut trace)?
+        assert s.frame == 2 && s.last == 0 && s.ids.view_of().eq([0])
+        assert carry(s).view_of().eq(expected)
+        decode(net, mut s, [0.0, 0.0, 0.0, 0.0], stop, mut trace)?
+        assert s.frame == 4 && s.last == 0 && s.ids.len() == 1
+        assert carry(s).view_of().eq(expected)
+        assert trace.values.get("dec.joint.0")?.view_of().eq(logp)
+    }
+}
+
+test "every chunk split including empty edges preserves token history and both LSTM layers" {
+    provide { metal.Api } {
+        let net = toy()
+        let stop = Atomic.new(0u32)
+        let trace = weights.Trace {}
+        let frames: [f32; 14] = [0.0, 0.0, 6.0, 0.0, 0.0, 0.0, 0.0, 5.0, 0.0, 5.0, 5.0, 0.0, 0.0, 5.0]
+        let all = new_state(net)
+        decode(net, mut all, frames, stop, mut trace)?
+        assert all.frame == 7 && all.last == 1 && all.ids.view_of().eq([0, 1, 0, 1])
+        let final = carry(all)
+        assert (final[2] - 0.41816528).abs() < 0.000001
+        for cut in 0..=7 {
+            let s = State {}
+            decode(net, mut s, frames[..2 * cut], stop, mut trace)?
+            assert s.frame == cut
+            decode(net, mut s, frames[2 * cut..], stop, mut trace)?
+            assert s.frame == all.frame && s.last == all.last
+            assert s.ids.view_of().eq(all.ids) && carry(s).view_of().eq(final)
+            assert s.emissions == all.emissions
+        }
+        assert trace.values.len() == 0
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn decode_reserved(net: Network, mut s: State, stop: Atomic<u32>, mut trace: weights.Trace)
+    needs { metal.Api } fails { transcribe.Error } {
+    decode(net, mut s, [0.0, 0.0, 6.0, 0.0], stop, mut trace)?
+    decode(net, mut s, [0.0, 0.0, 0.0, 5.0], stop, mut trace)?
+}
+
+test "the predictor and joint reuse their buffers between chunks" {
+    provide { metal.Api } {
+        let net = toy()
+        let s = new_state(net)
+        s.ids.reserve(2)
+        s.emissions.reserve(2)
+        let trace = weights.Trace {}
+        decode_reserved(net, mut s, Atomic.new(0u32), mut trace)?
+        assert s.ids.view_of().eq([0, 1])
+    }
+}
+
+test "ties choose the first class, ten emissions force a frame advance and blank uses the model ID" {
+    provide { metal.Api } {
+        let net = toy()
+        net.out.weight = Vec.filled(6, 0.0)
+        net.out.bias = [1.0, 1.0, 1.0]
+        let stop = Atomic.new(0u32)
+        let trace = weights.Trace {}
+        let s = new_state(net)
+        decode(net, mut s, [1.0, 1.0, 1.0, 1.0], stop, mut trace)?
+        assert s.frame == 2 && s.last == 0 && s.ids.view_of().eq([0; 20])
+        net.blank = 0
+        let fresh = new_state(net)
+        decode(net, mut fresh, [1.0, 1.0], stop, mut trace)?
+        assert fresh.frame == 1 && fresh.last == -1 && fresh.ids.is_empty()
+        assert carry(fresh).view_of().eq([0.0; 4])
+    }
+}
+
+test "cancelled calls, partial rows and overflowing frame counts leave the stream untouched" {
+    provide { metal.Api } {
+        let net = toy()
+        let s = new_state(net)
+        let trace = weights.Trace {}
+        let stop = Atomic.new(0u32)
+        decode(net, mut s, [6.0, 0.0], stop, mut trace)?
+        let before = carry(s)
+        stop.store(1, .Release)
+        let err = (try decode(net, mut s, [0.0, 5.0], stop, mut trace)).err()
+        assert err is .Some(e) && e.message == "cancelled"
+        stop.store(0, .Release)
+        assert (try decode(net, mut s, [0.0, 5.0, 1.0], stop, mut trace)).is_err()
+        assert s.frame == 1
+        s.frame = std.u32.MAX
+        assert (try decode(net, mut s, [0.0, 5.0], stop, mut trace)).is_err()
+        assert s.frame == std.u32.MAX && s.last == 0 && s.ids.view_of().eq([0])
+        assert carry(s).view_of().eq(before)
+        let invalid = State { last: 3 }
+        assert (try decode(net, mut invalid, [0.0, 5.0], stop, mut trace)).is_err()
+    }
+}
+
+test "SentencePiece raw boundaries, display spaces, specials and UTF-8 byte fallback" {
+    let v: Vec<str> = ["<unk>", "▁", "▁A▁B", "!", "▁▁C\t\n", "<0xE2>", "<0x82>", "<0xac>", "<0xZZ>", "<blank>"]
+    let ids: Vec<u32> = [1, 2, 3, 0, 4, 5, 6, 7, 1, 9]
+    assert detokenize(v, ids, true)? == "  A B!<unk>  C\t\n€ <blank>"
+    assert detokenize(v, ids, false)? == "A B! C\t\n€"
+    assert detokenize(v, [1, 8, 1], false)? == "<0xZZ>"
+    assert detokenize(v, [1, 0, 1, 9], false)? == ""
+    assert detokenize(v, [], true)? == ""
+    assert (try detokenize(v, [5, 6], true)).is_err()
+    assert (try detokenize(v, [10], false)).is_err()
+}
+
+test "TDT splits duration and token classes, skips blank frames and preserves the final overhang" {
+    provide { metal.Api } {
+        let net = toy()
+        let stop = Atomic.new(0u32)
+        let trace = weights.Trace { enabled: true }
+        let baseline = new_state(net)
+        decode(net, mut baseline, [0.0, 0.0, 6.0, 0.0, 0.0, 5.0], stop, mut trace)?
+        assert baseline.ids == [0, 1]
+        assert baseline.emissions[0].frame == 1 && baseline.emissions[0].duration == 1
+        assert baseline.emissions[1].frame == 2 && baseline.emissions[1].duration == 1
+
+        // Duration class 1 means three frames. Its very large logit belongs
+        // in the joint trace but must never affect the token confidence.
+        net.durations = [0, 3]
+        net.out.weight = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        net.out.bias = [0.0, 0.0, 5.0, 0.0, 1000.0]
+        let s = new_state(net)
+        decode(net, mut s, [0.0, 0.0, 99.0, 0.0, 0.0, 99.0, 6.0, 0.0,
+                            99.0, 0.0, 0.0, 99.0, 0.0, 5.0], stop, mut trace)?
+        assert s.frame == 7 && s.ids == baseline.ids && carry(s) == carry(baseline)
+        assert s.emissions.len() == 2
+        for i in 0..2 {
+            let token = s.emissions[i]
+            assert token.id == i && token.frame == (i + 1) * 3 && token.duration == 3
+            assert token.p == baseline.emissions[i].p && token.p > 0.0 && token.p < 1.0
+        }
+        assert trace.values.get("dec.joint.0")?[4] == 0.0
+    }
+}
+
+test "TDT zero duration keeps point timestamps, advances stuck blanks and caps repeated symbols" {
+    provide { metal.Api } {
+        let net = toy()
+        net.durations = [0, 2]
+        net.out.weight = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        net.out.bias = [0.0, 0.0, 5.0, 9.0, 9.0]
+        let stop = Atomic.new(0u32)
+        let trace = weights.Trace {}
+        let s = new_state(net)
+        decode(net, mut s, [0.0, 0.0, 6.0, 0.0], stop, mut trace)?
+        assert s.ids == [0] && s.frame == 2
+        assert s.emissions[0].frame == 1 && s.emissions[0].duration == 0
+        net.out.weight = Vec.filled(10, 0.0)
+        net.out.bias = [1.0, 1.0, 1.0, 9.0, 9.0]
+        let repeated = new_state(net)
+        decode(net, mut repeated, [0.0; 4], stop, mut trace)?
+        assert repeated.emissions.len() == 20 && repeated.frame == 2
+        for i in 0..20 {
+            let token = repeated.emissions[i]
+            assert token.id == 0 && token.frame == i / 10 && token.duration == 0
+            assert token.p.abs() < 0.000001
+        }
+    }
+}

@@ -1,0 +1,117 @@
+namespace transcribe_ffi
+
+// The generated C header owns the scalar layout. Strings are converted once
+// while the caller's pointers are valid, before replacing a session snapshot.
+@repr(C) @derive(Copy)
+pub struct Parameters {
+    pub context: u32
+    pub keep_tags: bool
+    pub timestamps: bool
+    pub translate: bool
+    pub prompt_all_segments: bool
+    pub condition_on_prev_tokens: bool
+    pub max_prev_context_tokens: i32
+    pub temperature: f32
+    pub temperature_inc: f32
+    pub compression_ratio_thold: f32
+    pub logprob_thold: f32
+    pub no_speech_thold: f32
+    pub seed: u32
+    pub max_initial_timestamp: f32
+}
+
+priv struct Request {
+    language: str
+    context: u32
+    keep_tags: bool
+    options: whisper.Options
+}
+
+priv extern service Vocabulary {
+    fn term(address: u64, index: u32) -> std.ffi.CStr = "tb_vocabulary";
+}
+
+priv fn string(s: Option<std.ffi.CStr>) -> str fails { transcribe.Error } {
+    if s is .Some(c) {
+        if (try c.to_str()) is .Ok(text) { return text }
+        fail transcribe.Error { message: "invalid UTF-8 in run parameters" }
+    }
+    ""
+}
+
+priv fn options(p: Parameters, words: u64, n: u32, prompt: Option<std.ffi.CStr>, prefix: Option<std.ffi.CStr>,
+                initial: Option<std.ffi.CStr>, tokens: [i32]) -> whisper.Options needs { Vocabulary } fails { transcribe.Error } {
+    let vocabulary: Vec<str> = []
+    for i in 0..n {
+        let term = string(.Some(Vocabulary.term(words, i)))?
+        if !term.is_empty() { vocabulary.push(move term) }
+    }
+    let ids: Vec<u32> = []
+    for id in tokens {
+        if id < 0 { fail transcribe.Error { message: "negative prompt token" } }
+        ids.push(id.to_u32())
+    }
+    whisper.Options {
+        timestamps: p.timestamps
+        translate: p.translate
+        vocabulary: move vocabulary
+        prompt: string(prompt)?
+        prefix: string(prefix)?
+        initial_prompt: string(initial)?
+        prompt_tokens: move ids
+        prompt_all_segments: p.prompt_all_segments
+        condition_on_prev_tokens: p.condition_on_prev_tokens
+        max_prev_context_tokens: p.max_prev_context_tokens
+        temperature: p.temperature
+        temperature_inc: p.temperature_inc
+        compression_ratio_thold: p.compression_ratio_thold
+        logprob_thold: p.logprob_thold
+        no_speech_thold: p.no_speech_thold
+        seed: p.seed
+        max_initial_timestamp: p.max_initial_timestamp
+    }
+}
+
+priv fn plain(bpe: weights.Bpe, types: [u32], eos: u32, o: whisper.Options) fails { transcribe.Error } {
+    for term in o.vocabulary { let _ = bpe.plain(types, eos, term)? }
+    if !o.prompt.is_empty() { let _ = bpe.plain(types, eos, o.prompt)? }
+}
+
+priv fn validate(model: engine.Checkpoint, o: whisper.Options) fails { transcribe.Error } {
+    if (try model.as_qwen()) is .Ok(e) {
+        plain(e.model.bpe, e.model.token_types, e.model.hp.eos_token_id, o)?
+    } else if (try model.as_whisper()) is .Ok(e) {
+        plain(e.model.bpe, e.model.token_types, e.model.hp.eos_token_id, o)?
+        e.validate(o)?
+    } else if !o.vocabulary.is_empty() {
+        rnnt.validate_vocabulary(model.as_parakeet()?.model, o.vocabulary)?
+    }
+}
+
+@export("tb_prepare")
+pub fn prepare(model: u64, p: Parameters, language: Option<std.ffi.CStr>, words: u64, n: u32,
+               prompt: Option<std.ffi.CStr>, prefix: Option<std.ffi.CStr>, initial: Option<std.ffi.CStr>,
+               tokens: [i32], mut request: u64) -> i32 {
+    provide { Sink, Vocabulary } {
+        try {
+            let hint = string(language)?
+            let o = options(p, words, n, prompt, prefix, initial, tokens)?
+            std.hot.with_box<engine.Checkpoint, Result<(), transcribe.Error>>(model) { checkpoint =>
+                try validate(checkpoint, o)
+            }?
+            let value = Request { language: move hint, context: p.context, keep_tags: p.keep_tags, options: move o }
+            match std.hot.try_box_new_shared(move value) {
+                .Ok(id) => {
+                    request = id
+                    0
+                }
+                .Err(_) => OOM
+            }
+        } catch { err => report(err, BAD_ARG) }
+    }
+}
+
+@export("tb_free_request")
+pub fn free_request(request: u64) {
+    let _ = std.hot.box_into_inner<Request>(request)
+}

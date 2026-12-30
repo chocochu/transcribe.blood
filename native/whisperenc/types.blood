@@ -1,0 +1,73 @@
+namespace whisperenc
+
+pub struct Config {
+    pub enc_n_layers: u32
+    pub enc_d_model: u32
+    pub enc_n_heads: u32
+    pub enc_ffn_dim: u32
+    pub enc_num_mel_bins: u32
+    pub enc_max_source_positions: u32
+    pub enc_activation: str
+
+    pub dec_n_layers: u32
+    pub dec_d_model: u32
+    pub dec_n_heads: u32
+    pub dec_ffn_dim: u32
+    pub dec_max_target_positions: u32
+    pub dec_vocab_size: u32
+    pub dec_activation: str
+    pub dec_tie_word_embeddings: bool
+    pub dec_scale_embedding: bool
+
+    pub bos_token_id: u32
+    pub eos_token_id: u32
+    pub pad_token_id: u32
+    pub decoder_start_token_id: u32
+    pub no_timestamps_token_id: u32
+    pub sot_token_id: u32
+    pub transcribe_token_id: u32
+    pub translate_token_id: u32
+    pub prev_sot_token_id: u32
+    pub suppress_tokens: Vec<u32>
+    pub begin_suppress_tokens: Vec<u32>
+
+    pub fe_type: str
+    pub fe_num_mels: u32
+    pub fe_sample_rate: u32
+    pub fe_n_fft: u32
+    pub fe_win_length: u32
+    pub fe_hop_length: u32
+    pub fe_window: str
+    pub fe_normalize: str
+    pub fe_dither: f32
+    pub fe_pre_emphasis: f32
+    pub fe_f_min: f32
+    pub fe_f_max: f32
+    pub fe_pad_mode: str
+    pub fe_center: bool
+    pub fe_mel_norm: str
+    pub fe_chunk_length: u32
+    pub fe_n_samples: u32
+    pub fe_nb_max_frames: u32
+
+    pub cap_lang_detect: bool
+    pub cap_translate: bool
+    pub cap_timestamps: bool
+}
+
+/// Owns the directory and vocabulary. The caller keeps the original mapping
+/// alive for inference. Tensor and token offsets are absolute file bytes.
+pub struct Model {
+    pub hp: Config
+    pub variant: str
+    pub tensors: Map<str, weights.Tensor>
+    pub tokens: Vec<str>
+    pub token_offsets: Vec<u64>
+    pub token_types: Vec<u32>
+    pub bpe: weights.Bpe
+    pub languages: Vec<str>
+}
+
+pub fn Model.tensor(m: Model, name: str) -> weights.Tensor fails { transcribe.Error } {
+    weights.tensor(m.tensors, name)?
+}

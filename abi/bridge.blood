@@ -1,0 +1,296 @@
+namespace transcribe_ffi
+
+// Only checked handles cross the C boundary. Each callback copies the supplied
+// bytes before returning. Nothing in the C API borrows a Blood allocation.
+priv extern service Sink {
+    fn log(message: [u8]) = "tb_log_error";
+    fn warning(message: [u8]) = "tb_log_warning";
+    fn metadata(out: u64, key: [u8], value: [u8]) = "tb_metadata";
+    fn language(out: u64, code: [u8]) = "tb_language";
+    fn qwen(out: u64, detect: bool, ctx: u32, kv_elements: u64, hop: u32) = "tb_qwen";
+    fn parakeet(out: u64, streaming: bool, detect: bool) = "tb_parakeet";
+    fn vad_model(out: u64, handle: u64) = "tb_vad_model";
+    fn whisper_model(out: u64, detect: bool, translate: bool, timestamps: bool) = "tb_whisper";
+    fn segment(out: u64, count: u64, start: i64, end: i64, text: [u8]) = "tb_segment";
+    fn chunk(out: u64, count: u64, start: i64, end: i64, temperature: f32, compression: f32,
+             avg_logprob: f32, no_speech_prob: f32, no_speech: bool, fallbacks: i32) = "tb_chunk";
+    fn timings(out: u64, mel: u64, encode: u64, decode: u64) = "tb_timings";
+    fn token(out: u64, capacity: u64, id: u32, p: f32, frame: u32, duration: u32, starts: bool, piece: [u8]) = "tb_token";
+    fn text(out: u64, text: [u8], raw: [u8], language: [u8]) = "tb_text";
+}
+
+// Status values from transcribe.h. Failure details are delivered synchronously
+// to the caller's log sink, never retained as process-global last-error state.
+priv const BAD_ARG: i32 = 1
+priv const BAD_GGUF: i32 = 4
+priv const UNSUPPORTED_ARCH: i32 = 5
+priv const UNSUPPORTED_VARIANT: i32 = 6
+priv const OOM: i32 = 7
+priv const BACKEND: i32 = 8
+priv const BAD_LANGUAGE: i32 = 10
+priv const ABORTED: i32 = 13
+priv const INPUT_TOO_LONG: i32 = 17
+priv const TRUNCATED: i32 = 18
+priv const REPETITION: i32 = 19
+
+priv fn report(err: transcribe.Error, fallback: i32) -> i32 needs { Sink } {
+    if err.kind != .Cancelled { Sink.log(err.message) }
+    match err.kind {
+        .InvalidInput => BAD_ARG
+        .InputTooLong => INPUT_TOO_LONG
+        .UnsupportedArchitecture => UNSUPPORTED_ARCH
+        .UnsupportedVariant => UNSUPPORTED_VARIANT
+        .UnsupportedLanguage => BAD_LANGUAGE
+        .OutOfMemory => OOM
+        .Backend => BACKEND
+        .Cancelled => ABORTED
+        .OutputTruncated => TRUNCATED
+        .OutputRepetition => REPETITION
+        .Other => fallback
+    }
+}
+
+priv fn languages(out: u64, codes: [str]) needs { Sink } {
+    for code in codes { Sink.language(out, code) }
+}
+
+priv fn describe_qwen(out: u64, model: weights.Model) needs { Sink } {
+    languages(out, model.languages)
+    let hp = model.hp
+    let elements = 2 * hp.dec_n_kv_heads.to_u64() * hp.dec_head_dim.to_u64() * hp.dec_n_layers.to_u64()
+    Sink.qwen(out, model.detect_language, hp.dec_max_position_embeddings, elements, hp.fe_hop_length)
+}
+
+priv fn describe_parakeet(out: u64, model: weights.Parakeet) needs { Sink } {
+    languages(out, model.languages)
+    Sink.parakeet(out, model.supports_streaming(), model.detect_language)
+}
+
+priv fn describe_whisper(out: u64, model: whisperenc.Model) needs { Sink } {
+    languages(out, model.languages)
+    Sink.whisper_model(out, model.hp.cap_lang_detect, model.hp.cap_translate, model.hp.cap_timestamps)
+}
+
+// Inspect a bounded mapping of the header. Metadata-only handles never create
+// a GPU, submit work, or read tensor payloads.
+priv fn inspect(out: u64, head: [u8], size: u64, metadata_only: bool, mut tokenizer: u64)
+    -> i32 needs { Sink } fails { transcribe.Error } {
+    let info = gguf.inspect_strict(head, size)
+    if !info.is_ok() { return BAD_GGUF }
+    let span = info.arch ?? return BAD_GGUF
+    let arch = span.to_str(head) ?? return BAD_GGUF
+    let it = gguf.KvIter.new(info)
+    while it.next(head) is .Some(entry) {
+        if entry.value_type == .String {
+            let key = entry.key.to_str(head) ?? return BAD_GGUF
+            let value = entry.to_str(head) ?? return BAD_GGUF
+            Sink.metadata(out, key, value)
+        }
+    }
+    match arch {
+        "qwen3_asr" => {
+            if metadata_only {
+                let m = weights.parse(head, size)?
+                describe_qwen(out, m)
+                tokenizer = std.hot.box_new_shared(move m.bpe)
+            }
+        }
+        "whisper" => {
+            if metadata_only {
+                let m = whisperenc.parse(head, size)?
+                describe_whisper(out, m)
+                tokenizer = std.hot.box_new_shared(move m.bpe)
+            }
+        }
+        "parakeet" => {
+            if metadata_only { describe_parakeet(out, weights.parse_parakeet(head, size)?) }
+        }
+        "silero_vad" => {
+            // The 1.2 MiB checkpoint fits in the bounded metadata mapping.
+            // Copy the packed weights before the caller releases that mapping.
+            if metadata_only {
+                let _ = silero.inspect(head, size)?
+                Sink.vad_model(out, 0)
+            } else {
+                if head.len() != size { return BAD_GGUF }
+                let model = silero.Model.parse(head)?
+                match std.hot.try_box_new_shared(move model) {
+                    .Ok(id) => Sink.vad_model(out, id)
+                    .Err(_) => return OOM
+                }
+            }
+        }
+        _ => return UNSUPPORTED_ARCH
+    }
+    0
+}
+
+@export("tb_inspect")
+pub fn inspect_model(out: u64, head: [u8], size: u64, metadata_only: bool, mut tokenizer: u64) -> i32 {
+    provide { Sink } {
+        try { inspect(out, head, size, metadata_only, mut tokenizer)? } catch { err => report(err, BAD_GGUF) }
+    }
+}
+
+@export("tb_load")
+pub fn load(out: u64, path: [u8], no_mmap: bool, mut handle: u64) -> i32 {
+    provide { metal.Api, Sink } {
+        let name = std.text.from_utf8_slice(path) ?? return BAD_ARG
+        let checkpoint = try { engine.Checkpoint.open(name, no_mmap)? } catch { err => return report(err, BAD_GGUF) }
+        if (try checkpoint.as_qwen()) is .Ok(e) { describe_qwen(out, e.model) }
+        else if (try checkpoint.as_whisper()) is .Ok(e) { describe_whisper(out, e.model) }
+        else if (try checkpoint.as_parakeet()) is .Ok(e) { describe_parakeet(out, e.model) }
+        match std.hot.try_box_new_shared(move checkpoint) {
+            .Ok(id) => {
+                handle = id
+                0
+            }
+            .Err(lost) => {
+                engine.Checkpoint.close(move lost)
+                OOM
+            }
+        }
+    }
+}
+
+@export("tb_unload")
+pub fn unload(handle: u64) {
+    provide { metal.Api } { engine.Checkpoint.close(std.hot.box_into_inner<engine.Checkpoint>(handle)) }
+}
+
+@export("tb_free_tokenizer")
+pub fn free_tokenizer(handle: u64) {
+    let _ = std.hot.box_into_inner<weights.Bpe>(handle)
+}
+
+@export("tb_tokenize")
+pub fn tokenize(handle: u64, tokenizer: u64, text: std.ffi.CStr, mut output: [i32]) -> i32 {
+    if (try text.to_str()) is .Ok(value) {
+        let result = if tokenizer != 0 {
+            std.hot.with_box<weights.Bpe, Result<Vec<u32>, transcribe.Error>>(tokenizer) { bpe =>
+                try bpe.tokenize(value)
+            }
+        } else {
+            std.hot.with_box<engine.Checkpoint, Result<Vec<u32>, transcribe.Error>>(handle) { model =>
+                if (try model.as_qwen()) is .Ok(e) { try e.tokenize(value) }
+                else { try { model.as_whisper()?.tokenize(value)? } }
+            }
+        }
+        if result is .Ok(ids) {
+            let n = ids.len().to_i32()
+            if ids.len() > output.len() { return -n }
+            for i in 0..ids.len() { output[i] = ids[i].to_i32() }
+            return n
+        }
+    }
+    std.i32.MIN
+}
+
+priv fn publish(out: u64, value: transcribe.Transcript, raw: str) needs { Sink } {
+    Sink.text(out, value.text, raw, value.language)
+}
+
+// The token ABI exposes the original piece bytes, including a leading word
+// boundary or an individual byte of a multibyte UTF-8 character.
+priv fn parakeet_result(out: u64, model: weights.Parakeet, value: transcribe.Transcript,
+                        ids: [u32], rows: [rnnt.Emission], keep_tags: bool, skipped: [str] = [])
+    needs { Sink } fails { transcribe.Error } {
+    for term in skipped {
+        Sink.warning("Parakeet skipped vocabulary term '$term' because it contains characters the model cannot write.")
+    }
+    let raw = rnnt.text(model, ids, true)?
+    if keep_tags {
+        let text = std.text.join([part.clone() for part in raw.split(" ") if !part.is_empty()], " ")
+        Sink.text(out, text, raw, value.language)
+    } else { publish(out, value, raw) }
+    for row in rows {
+        let piece = model.tokens[row.id]
+        if !keep_tags && (piece == "<unk>" || piece == "<blank>") { continue }
+        if rnnt.byte_piece(piece) is .Some(b) {
+            Sink.token(out, rows.len(), row.id, row.p, row.frame, row.duration, false, [b])
+        } else {
+            Sink.token(out, rows.len(), row.id, row.p, row.frame, row.duration, piece.starts_with("▁"), piece.replace("▁", " "))
+        }
+    }
+}
+
+priv fn whisper_result(out: u64, result: whisper.Output) needs { Sink } {
+    publish(out, result.transcript, result.raw)
+    for s in result.segments { Sink.segment(out, result.segments.len(), s.t0_ms, s.t1_ms, s.text) }
+    for c in result.chunks {
+        Sink.chunk(out, result.chunks.len(), c.t0_ms, c.t1_ms, c.temperature_used, c.compression_ratio,
+                   c.avg_logprob, c.no_speech_prob, c.no_speech_triggered, c.n_fallbacks)
+    }
+}
+
+priv fn decode(model: engine.Checkpoint, out: u64, pcm: [f32], r: Request)
+    -> i32 needs { metal.Api, Sink } fails { transcribe.Error } {
+    let stop = std.sync.Atomic.new<u32>(0)
+    let trace = weights.Trace {}
+    defer Sink.timings(out, trace.mel_ns, trace.encode_ns, trace.decode_ns)
+    if (try model.as_qwen()) is .Ok(e) {
+        let result = e.recognize(pcm, r.language, stop, mut trace, r.context, r.options.prompt, r.options.vocabulary)?
+        publish(out, result.transcript, result.raw)
+        if result.partial is .Some(kind) {
+            return if kind == .OutputRepetition { REPETITION } else { TRUNCATED }
+        }
+    } else if (try model.as_whisper()) is .Ok(e) {
+        let result = whisper.Output {}
+        defer whisper_result(out, result)
+        e.run_into(pcm, r.language, stop, mut trace, mut result, r.options)?
+    } else {
+        let e = model.as_parakeet()?
+        let result = e.run(pcm, stop, mut trace, r.options.vocabulary)?
+        parakeet_result(out, e.model, result.transcript, result.ids, result.emissions,
+                        r.keep_tags, result.skipped_vocabulary)?
+    }
+    0
+}
+
+@export("tb_decode")
+pub fn run(handle: u64, request: u64, out: u64, pcm: [f32]) -> i32 {
+    provide { metal.Api, Sink } {
+        std.hot.with_box<engine.Checkpoint, i32>(handle) { model =>
+            std.hot.with_box<Request, i32>(request) { r =>
+                try { decode(model, out, pcm, r)? } catch { err => report(err, BACKEND) }
+            }
+        }
+    }
+}
+
+@export("tb_start")
+pub fn start(handle: u64, left: u32, chunk: u32, right: u32) -> u64 {
+    std.hot.with_box<engine.Checkpoint, u64>(handle) { model =>
+        if (try model.as_unified()) is .Ok(e) {
+            std.hot.box_new_shared(e.start(weights.Window { left, chunk, right }))
+        } else { 0 }
+    }
+}
+
+@export("tb_end")
+pub fn end(handle: u64) {
+    let _ = std.hot.box_into_inner<parakeet.Stream>(handle)
+}
+
+@export("tb_feed")
+pub fn feed(handle: u64, stream: u64, out: u64, pcm: [f32], keep_tags: bool) -> i32 {
+    provide { metal.Api, Sink } {
+        std.hot.with_box<engine.Checkpoint, i32>(handle) { model =>
+            std.hot.with_box_mut<parakeet.Stream, i32>(stream) { mut state =>
+                if (try model.as_unified()) is .Ok(e) {
+                    let stop = std.sync.Atomic.new<u32>(0)
+                    let trace = weights.Trace {}
+                    let before = state.state.ids.len()
+                    try {
+                        let value = e.feed(mut state, pcm, pcm.is_empty(), stop, mut trace)?
+                        Sink.timings(out, trace.mel_ns, trace.encode_ns, trace.decode_ns)
+                        if state.state.ids.len() != before {
+                            parakeet_result(out, e.model, value, state.state.ids, state.state.emissions, keep_tags)?
+                        }
+                        0
+                    } catch { err => report(err, BACKEND) }
+                } else { BAD_ARG }
+            }
+        }
+    }
+}

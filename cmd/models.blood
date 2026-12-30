@@ -1,0 +1,231 @@
+namespace dictate
+
+/// Manage downloaded speech models. Run 'transcribe models list' to see the names.
+@derive(cli.Command)
+@cli.Command(name: "transcribe models")
+priv enum Models {
+    /// Show available models, download sizes and local status
+    List
+    /// Download and verify a model for offline use
+    Pull { @cli.Command(positional: true) name: str }
+    /// Remove a model from the local cache
+    Remove { @cli.Command(positional: true) name: str }
+}
+
+priv struct Checkpoint {
+    name: str
+    title: str
+    size: u64
+    url: str
+    sha256: str
+}
+
+// Only these pinned GGUFs may be fetched. The library still takes a local path.
+priv fn catalog() -> Vec<Checkpoint> {
+    [
+        Checkpoint {
+            name: "parakeet"
+            title: "Parakeet Unified English 0.6B"
+            size: 731_357_568
+            url: "https://huggingface.co/handy-computer/parakeet-unified-en-0.6b-gguf/resolve/843b1b175ace04f5a89d379c79e2518c0d065b25/parakeet-unified-en-0.6b-Q8_0.gguf"
+            sha256: "4b50b6dd862bf6e346929aaf4f5eaacec003bfa3f56462d6c874b41ef2f38795"
+        }
+        Checkpoint {
+            name: "qwen"
+            title: "Qwen3-ASR 1.7B multilingual"
+            size: 2_185_030_624
+            url: "https://huggingface.co/handy-computer/Qwen3-ASR-1.7B-gguf/resolve/0e0a596e3959c3f3f2ab7d443a5b6f0f4a4bba6f/Qwen3-ASR-1.7B-Q8_0.gguf"
+            sha256: "9a0d81792dfea2d5f278b8a63deb3ea6e02139ce42c2301f32ea19c4f77526b7"
+        }
+        Checkpoint {
+            name: "qwen-hk"
+            title: "Koelony Qwen3-ASR 1.7B Cantonese HK v2.1"
+            size: 2_185_030_784
+            url: "https://huggingface.co/koelony/Qwen3-ASR-1.7B-Cantonese-HK-GGUF/resolve/13ada9659b14a04e85dd1ac5ec9759f151464019/transcribe-cpp/Qwen3-ASR-1.7B-Cantonese-HK-transcribe-cpp-Q8_0.gguf"
+            sha256: "d5f32755d39a97df4300cd469b9b301c097dd018f550f83ab552d4715a38735c"
+        }
+    ]
+}
+
+priv fn checkpoint(name: str) -> Checkpoint fails { transcribe.Error } {
+    for item in catalog() {
+        if item.name == name { return item.clone() }
+    }
+    fail transcribe.Error { message: "unknown model '$name'. Run 'transcribe models list' to see available names." }
+}
+
+priv fn Checkpoint.size_label(item: Checkpoint) -> str {
+    if item.size < 1_000_000_000 { return "${(item.size + 500_000) / 1_000_000} MB" }
+    "${std.text.fmt_f64_fixed(item.size.to_f64() / 1_000_000_000.0, 2)} GB"
+}
+
+priv fn model_dir() -> str needs { std.sys.Env, std.sys.Fs } fails { transcribe.Error, std.sys.IoError } {
+    let home = std.sys.home_dir() ?? ""
+    if !std.path.is_abs(home) {
+        fail transcribe.Error { message: "set HOME to an absolute directory or use -m with a GGUF path" }
+    }
+    let app = std.path.join(home, "Library/Application Support/transcribe.blood")
+    let dir = std.path.join(app, "models")
+    for path in [app, dir.clone()] {
+        if std.sys.Fs.exists(path)? && !(std.sys.Fs.lstat(path)?.kind is .Dir) {
+            fail transcribe.Error { message: "expected a model directory, found a link or file at $path" }
+        }
+    }
+    dir
+}
+
+priv fn Checkpoint.path(item: Checkpoint, dir: str) -> str {
+    std.path.join(dir, "${item.name}.gguf")
+}
+
+// A cache hit costs only metadata and a small receipt. Recheck the digest if
+// the file was replaced, modified, or the catalog points at a new revision.
+priv fn Checkpoint.receipt(item: Checkpoint, stat: std.sys.Stat) -> str {
+    "${item.sha256} ${stat.dev} ${stat.inode} ${stat.len} ${stat.modified.ns} ${stat.changed.ns}\n"
+}
+
+priv fn Checkpoint.ready(item: Checkpoint, path: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let stat = std.sys.Fs.lstat(path)?
+    if !(stat.kind is .File) || stat.len != item.size { return false }
+    let receipt = std.sys.Fs.read_regular_bounded_nofollow("$path.verified", 256) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return false
+        _ => ?
+    }
+    receipt.view_of().eq(item.receipt(stat))
+}
+
+priv fn Checkpoint.verify(item: Checkpoint, path: str) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio }
+    fails { transcribe.Error, std.sys.IoError } {
+    let stat = std.sys.Fs.lstat(path)?
+    if !(stat.kind is .File) || stat.len != item.size {
+        fail transcribe.Error { message: "unexpected file or size for ${item.name}, expected ${item.size} bytes" }
+    }
+    std.sys.Stdio.eprintln("Verifying ${item.name} (SHA-256)...")
+    let cmd = std.sys.command("/usr/bin/openssl")
+    cmd.args = ["dgst", "-sha256", "-r", path.clone()]
+    let result = std.sys.Process.run(cmd) catch {
+        std.sys.Nonzero { .. } => fail transcribe.Error { message: "could not verify ${item.name}" }
+        _ => ?
+    }
+    if !result.stdout.starts_with("${item.sha256} ") {
+        fail transcribe.Error { message: "SHA-256 mismatch for ${item.name}" }
+    }
+}
+
+priv fn finish_download(move watch: std.sys.SignalWatcher) needs { std.sys.Signals }
+    fails { transcribe.Error, std.sys.IoError } {
+    let signal = try std.sys.Signals.try_recv(watch)
+    std.sys.Signals.close(move watch)?
+    match signal {
+        .Err(e) => fail e.clone()
+        .Ok(.Some) => fail transcribe.Error { kind: .Cancelled, message: "download cancelled" }
+        .Ok(.None) => ()
+    }
+}
+
+priv fn Checkpoint.stage(item: Checkpoint, path: str) -> std.sys.AtomicFile
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Signals }
+    fails { transcribe.Error, std.sys.IoError } {
+    let tmp = std.sys.AtomicFile.create(path, 0o600)?
+    errdefer std.sys.AtomicFile.abort(move tmp)
+    let stage = tmp.temp_path().to_str_lossy()
+    // Ctrl-C also reaches curl and openssl. Keep the parent alive to discard
+    // the staging file when the foreground process group is interrupted.
+    let watch = std.sys.Signals.open([.Int])?
+    try {
+        std.sys.Stdio.eprintln("Downloading ${item.title} (${item.size_label()}) from Hugging Face...")
+        let cmd = std.sys.command("/usr/bin/curl")
+        cmd.args = [
+            "-q", "--fail", "--location", "--proto", "=https", "--proto-redir", "=https",
+            "--connect-timeout", "20", "--speed-limit", "1", "--speed-time", "60",
+            "--max-filesize", "${item.size}", "--show-error",
+            if std.sys.Stdio.is_tty(2) { "--progress-bar" } else { "--silent" },
+            "--output", stage.clone(), item.url.clone()
+        ]
+        cmd.stderr = .Inherit
+        let _ = std.sys.Process.run(cmd) catch {
+            std.sys.Nonzero { .. } => fail transcribe.Error { message: "download failed. Retry with 'transcribe models pull ${item.name}'." }
+            _ => ?
+        }
+        item.verify(stage)?
+    } catch {
+        err => {
+            finish_download(move watch)?
+            fail err
+        }
+    }
+    finish_download(move watch)?
+    tmp
+}
+
+priv fn pull(item: Checkpoint, dir: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Signals }
+    fails { transcribe.Error, std.sys.IoError } {
+    std.sys.Fs.make_dir_all(dir)?
+    let path = item.path(dir)
+    let lock = std.sys.Fs.lock_path(path)?
+    defer std.sys.Fs.Lock.release(move lock)
+    if std.sys.Fs.exists(path)? {
+        if item.ready(path)? { return path }
+        item.verify(path) catch {
+            transcribe.Error { message, .. } => fail transcribe.Error {
+                message: "$message. Check $path or run 'transcribe models remove ${item.name}' before retrying."
+            }
+            _ => ?
+        }
+    } else {
+        let tmp = item.stage(path)?
+        std.sys.AtomicFile.commit(move tmp)?
+    }
+    std.sys.Fs.write_atomic("$path.verified", item.receipt(std.sys.Fs.lstat(path)?))?
+    path
+}
+
+priv fn Checkpoint.remove(item: Checkpoint, dir: str) needs { std.sys.Fs, std.sys.Stdio }
+    fails { transcribe.Error, std.sys.IoError } {
+    let path = item.path(dir)
+    if std.sys.Fs.exists(dir)? {
+        let lock = std.sys.Fs.lock_path(path)?
+        defer std.sys.Fs.Lock.release(move lock)
+        if std.sys.Fs.exists(path)? {
+            if !(std.sys.Fs.lstat(path)?.kind is .File) {
+                fail transcribe.Error { message: "refusing to remove a link or non-file at $path" }
+            }
+            std.sys.Fs.remove(path)?
+            if std.sys.Fs.exists("$path.verified")? { std.sys.Fs.remove("$path.verified")? }
+            std.sys.Stdio.write_out("Removed ${item.name}\n")?
+            return
+        }
+    }
+    std.sys.Stdio.write_out("${item.name} is not installed\n")?
+}
+
+priv fn manage(action: Models) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, std.sys.Signals }
+    fails { transcribe.Error, std.sys.IoError } {
+    let dir = model_dir()?
+    match action {
+        .List => {
+            let rows: Vec<Vec<str>> = [["NAME", "STATUS", "SIZE", "MODEL"]]
+            for item in catalog() {
+                let path = item.path(dir)
+                let state = if !std.sys.Fs.exists(path)? { "available" }
+                    else if item.ready(path)? { "installed" } else { "unverified" }
+                rows.push([item.name.clone(), state, item.size_label(), item.title.clone()])
+            }
+            let widths = std.text.column_widths(rows)
+            let table = ""
+            for row in rows { std.text.push_row(mut table, row, widths) }
+            std.sys.Stdio.write_out("$table\nModels: $dir\n")?
+        }
+        .Pull(name) => {
+            let path = pull(checkpoint(name)?, dir)?
+            std.sys.Stdio.write_out("$path\n")?
+        }
+        .Remove(name) => checkpoint(name)?.remove(dir)?
+    }
+}
+
+priv fn model_path(model: str) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, std.sys.Signals }
+    fails { transcribe.Error, std.sys.IoError } {
+    if model.contains("/") || model.contains(".") || std.sys.Fs.exists(model)? { return model.clone() }
+    pull(checkpoint(model)?, model_dir()?)?
+}

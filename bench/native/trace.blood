@@ -1,0 +1,108 @@
+namespace nativebench.trace
+
+@derive(std.Json)
+priv struct Case {
+    id: str
+    language: str
+}
+
+@derive(std.Json)
+priv struct Record {
+    id: str
+    mode: str
+    prompt: Vec<u32>
+    generated: Vec<u32>
+    raw: str
+    text: str
+    language: str
+}
+
+/// Isolate the tied vocabulary projection from all upstream differences.
+priv fn project(engine: qwen.Engine, rows: [f32]) -> Vec<f32> needs { metal.Api } fails { transcribe.Error } {
+    let weight = engine.model.tensor("dec.token_embd.weight")?
+    let k = weight.dims[0]
+    let n = weight.dims[1]
+    let x = engine.gpu.buffer(4 * k.to_u64())?
+    defer x.free()
+    let y = engine.gpu.buffer(4 * n.to_u64())?
+    defer y.free()
+    x.write_f32(0, rows[rows.len() - k.to_u64()..])?
+    let enc = engine.gpu.begin()?
+    defer enc.discard()
+    enc.matmul(engine.file.view(weight.off), weight.ggml_type, x.view(), y.view(), k, n, 1)?
+    let _ = enc.submit()?
+    let out = Vec.filled<f32>(n.to_u64(), 0.0)
+    y.read_f32(0, mut out)?
+    out
+}
+
+priv fn run(engine: qwen.Engine, c: Case, dir: str, frozen: str) needs { std.sys.Fs, std.sys.Stdio, metal.Api }
+    fails { transcribe.Error, std.sys.IoError } {
+    let stop = std.sync.Atomic.new(0u32)
+    let pcm = nativebench.read_f32("$dir/input.f32")?
+    let audio = nativebench.read_f32("$frozen/enc.proj.out.f32")?
+    let last = nativebench.read_f32("$frozen/dec.out_before_head.f32")?
+    nativebench.write_f32("$dir/head.f32", project(engine, last)?)?
+    // Build proposals from this run's own predictions. Simulate a stale
+    // preview by changing a token within the first verifier batch.
+    let draft: Vec<u32> = []
+    for mode in ["features", "verified", "stale", "pcm", "normal"] {
+        let testing = mode == "verified" || mode == "stale"
+        if mode == "stale" && draft.len() > 1 {
+            let i = std.num.min(weights.MAX_DRAFT, draft.len() - 1) / 2
+            draft[i] = if draft[i] == 0 { 1 } else { 0 }
+        }
+        let trace = weights.Trace { enabled: mode != "normal", profile: testing }
+        let out = if mode == "features" || testing {
+            engine.decode(audio, c.language, stop, mut trace, draft)?
+        } else {
+            let previous = qwen.Preview.new()
+            engine.run(pcm, c.language, stop, mut trace, mut previous)?
+        }
+        if mode == "features" { draft = out.generated.clone() }
+        if testing {
+            assert !draft.is_empty() && out.generated.len() == draft.len()
+            let offered = std.num.min(weights.MAX_DRAFT, draft.len() - 1)
+            let accepted: u64 = 0
+            while accepted < offered && draft[accepted] == out.generated[accepted] {
+                accepted += 1
+            }
+            let expected = if mode == "stale" { offered / 2 } else { offered }
+            assert accepted == expected
+            // Each pass predicts one token plus any guesses it verified.
+            // A stale preview may also rejoin after the changed token.
+            let passes = trace.steps.len()
+            assert passes + accepted <= out.generated.len()
+            if mode == "verified" {
+                let remaining = out.generated.len() - offered - 1
+                assert passes == 1 + (remaining + weights.CONTINUATION) / (weights.CONTINUATION + 1)
+            }
+            if mode == "stale" && offered > accepted + 3 {
+                assert passes + accepted < out.generated.len()
+            }
+        }
+        nativebench.dump("$dir/$mode", trace)?
+        let row = Record {
+            id: c.id.clone()
+            mode: mode.clone()
+            prompt: out.prompt
+            generated: out.generated
+            raw: out.raw
+            text: out.transcript.text
+            language: out.transcript.language
+        }
+        std.sys.Stdio.write_out("${std.json.encode(row)}\n")?
+    }
+}
+
+pub fn main() fails { transcribe.Error, std.sys.IoError, std.json.Bad } {
+    provide { std.sys.Host, metal.Api } {
+        let args = std.os.args()
+        if args.len() != 3 { fail transcribe.Error { message: "expected MODEL INPUT_TRACE OUTPUT" } }
+        let checkpoint = engine.Checkpoint.open(args[0])?
+        defer engine.Checkpoint.close(move checkpoint)
+        let engine = checkpoint.as_qwen()?
+        let plan = std.json.decode_bytes<Vec<Case>>(std.sys.Fs.read("${args[2]}/plan.json")?)?
+        for c in plan { run(engine, c, "${args[2]}/${c.id}", "${args[1]}/${c.id}")? }
+    }
+}

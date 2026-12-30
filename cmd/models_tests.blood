@@ -1,0 +1,112 @@
+namespace dictate
+
+test "model commands accept exactly one name for pull and remove" {
+    assert cli.parse<Models>(["list"])? is .List
+    assert cli.parse<Models>(["pull", "qwen"])? is .Pull(p) && p == "qwen"
+    assert cli.parse<Models>(["remove", "qwen-hk"])? is .Remove(r) && r == "qwen-hk"
+    assert (try cli.parse<Models>(["pull"])) is .Err
+    assert (try cli.parse<Models>(["remove", "qwen", "parakeet"])) is .Err
+    assert (try cli.parse<Models>(["list", "extra"])) is .Err
+}
+
+test "model names are distinct from local paths and never match arbitrary URLs" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Signals.Test, std.sys.Process.Test } {
+        assert model_path("local.gguf")? == "local.gguf"
+        assert model_path("./qwen")? == "./qwen"
+        std.sys.write_text("qwen", "local")?
+        assert model_path("qwen")? == "qwen"
+        let typo: Option<str> = try model_path("qwen-typo")
+        assert typo is .None
+        let no_home: Option<str> = try model_path("parakeet")
+        assert no_home is .None
+        std.sys.Env.Test.set("HOME", "/user")
+        let remove_path: Option<()> = try manage(.Remove("../qwen"))
+        assert remove_path is .None
+        let remote: Option<()> = try manage(.Pull("https://example.com/model.gguf"))
+        assert remote is .None
+        assert std.sys.Fs.read_text("qwen")? == "local"
+        manage(.List)?
+        let output = std.sys.Stdio.Capture.stdout_text()?
+        assert output.contains("parakeet") && output.contains("731 MB")
+        assert output.contains("qwen-hk") && output.contains("2.19 GB")
+        assert output.contains("multilingual") && output.contains("Cantonese")
+        assert !std.sys.Fs.exists(model_dir()?)?
+    }
+}
+
+// Exercise the real cache and staging code without a network or large weights.
+priv layer FixtureProcess: std.sys.Process needs { std.sys.Process, std.sys.Fs } {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        let out = std.sys.Output { status: .Code(0), stdout: "", stderr: "" }
+        if cmd.program == "/usr/bin/curl" {
+            let file = cmd.args[cmd.args.len() - 2]
+            let url = cmd.args[cmd.args.len() - 1]
+            std.sys.write_text(file, "abc")?
+            if url == "fail" { out.status = .Code(22) }
+        } else if cmd.program == "/usr/bin/openssl" {
+            out.stdout = "digest *file"
+        }
+        out
+    }
+    ..
+}
+
+test "a verified pull is atomic, reused offline and removable by name" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Signals.Test, std.sys.Process.Test } {
+        std.sys.Env.Test.set("HOME", "/my home")
+        let dir = model_dir()?
+        let item = Checkpoint { name: "parakeet", title: "fixture", size: 3, url: "ok", sha256: "digest" }
+        let path = std.path.join(dir, "parakeet.gguf")
+        provide { FixtureProcess } {
+            assert pull(item, dir)? == path
+        }
+        assert std.sys.Fs.read_text(path)? == "abc"
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("Verifying")
+        std.sys.Stdio.Capture.clear_stderr()
+        assert pull(item, dir)? == path
+        assert std.sys.Stdio.Capture.stderr_text()?.is_empty()
+        std.sys.write_text(path, "truncated")?
+        let truncated: Option<str> = try pull(item, dir)
+        assert truncated is .None
+        assert std.sys.Fs.read_text(path)? == "truncated"
+        manage(.Remove("parakeet"))?
+        assert !std.sys.Fs.exists(path)? && !std.sys.Fs.exists("$path.verified")?
+        manage(.Remove("parakeet"))?
+    }
+}
+
+test "failed and wrong-digest downloads leave no model or partial data" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Signals.Test, std.sys.Process.Test, FixtureProcess } {
+        let item = Checkpoint { name: "test", title: "fixture", size: 3, url: "fail", sha256: "digest" }
+        let dir = "/cache"
+        let download: Option<str> = try pull(item, dir)
+        assert download is .None
+        item.url = "ok"
+        item.sha256 = "wrong"
+        let digest: Option<str> = try pull(item, dir)
+        assert digest is .None
+        item.size = 4
+        let length: Option<str> = try pull(item, dir)
+        assert length is .None
+        assert std.sys.Signals.Test.open_count() == 0
+        for entry in std.sys.Fs.list(dir)? {
+            assert entry.name.ends_with(".lock")
+        }
+    }
+}
+
+test "an interrupt is reported after restoring the signal handler" {
+    provide { std.sys.Signals.Test } {
+        let watch = std.sys.Signals.open([.Int])?
+        std.sys.Signals.Test.inject(.Int)
+        let interrupted = try {
+            finish_download(move watch)?
+            false
+        } catch {
+            transcribe.Error { kind: .Cancelled, .. } => true
+            _ => ?
+        }
+        assert interrupted && std.sys.Signals.Test.open_count() == 0
+    }
+}

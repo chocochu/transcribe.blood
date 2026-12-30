@@ -1,0 +1,131 @@
+/// Independent embedding client. Only the driver outside this process knows
+/// the expected transcripts. Keep file I/O and JSON out of the timed interval.
+namespace replay
+
+@derive(std.Json)
+priv struct Trial {
+    path: str
+    language: str
+    mode: str
+    paced: bool
+    idle_ms: u64
+    wake: bool
+}
+
+@derive(std.Json)
+priv struct Preview {
+    observed_ns: u64
+    snapshot: transcribe.Snapshot
+}
+
+@derive(std.Json)
+priv struct Measurement {
+    start_ns: u64
+    end_ns: u64
+    warm_ns: u64
+    previews: Vec<Preview>
+    result: transcribe.Snapshot
+}
+
+priv fn open(path: str, vad: Option<str>) -> transcribe.Session
+    needs { transcribe.Backend, std.sys.Threads, std.sys.Fs } fails { transcribe.Error, std.sys.IoError } {
+    let model = transcribe.Model.open(path)?
+    defer transcribe.Model.close(move model)
+    if vad is .Some(file) {
+        let bytes = std.sys.Fs.read(file)?
+        return model.session(.Some(bytes.view_of()))?
+    }
+    model.session()?
+}
+
+priv fn measure(mut s: transcribe.Session, t: Trial, pcm: [f32]) -> Measurement
+    needs { transcribe.Backend, std.sys.Clock } fails { transcribe.Error } {
+    let mode: transcribe.Mode = match t.mode {
+        "offline" => .Offline
+        "live" => .Live
+        "flush" => .Stream
+        _ => fail transcribe.Error { message: "invalid replay mode" }
+    }
+    let previews: Vec<Preview> = []
+    if t.idle_ms > 0 { std.sys.Clock.sleep(std.time.nanos(t.idle_ms * 1_000_000)) }
+    let start_ns = std.perf.now_ns()
+    let warm_ns = if t.wake {
+        let silence: Vec<f32> = Vec.filled(1600, 0.0)
+        let _ = s.transcribe(silence, t.language)?
+        std.perf.now_ns() - start_ns
+    } else {
+        0
+    }
+    let id = s.begin(t.language, mode)?
+    let offset: u64 = 0
+    while offset + 320 < pcm.len() {
+        let end = offset + 320
+        if t.paced { pace(start_ns, end) }
+        s.feed(pcm[offset..end])?
+        if s.poll()? is .Some(snapshot) {
+            let observed_ns = std.perf.now_ns()
+            assert snapshot.utterance == id && !snapshot.is_final
+            previews.push(Preview { observed_ns, snapshot: move snapshot })
+        }
+        offset = end
+    }
+    if t.paced { pace(start_ns, pcm.len()) }
+    let result = s.finish(pcm[offset..])?
+    let end_ns = std.perf.now_ns()
+    assert result.is_final && result.utterance == id && result.samples == pcm.len()
+    assert s.poll()? is .None
+    Measurement { start_ns, end_ns, warm_ns, previews, result }
+}
+
+priv fn pace(start: u64, end: u64) needs { std.sys.Clock } {
+    let target = start + end * 1_000_000_000 / transcribe.SAMPLE_RATE
+    let now = std.perf.now_ns()
+    if now < target { std.sys.Clock.sleep(std.time.nanos(target - now)) }
+}
+
+priv fn exercise(mut s: transcribe.Session, pcm: [f32], language: str)
+    needs { transcribe.Backend, std.sys.Clock } fails { transcribe.Error } {
+    let before = s.transcribe(pcm, language)?
+    let first = s.begin(language, .Live)?
+    s.feed(pcm)?
+    std.sys.Clock.sleep(std.time.millis(5))
+    s.cancel()
+    assert s.poll()? is .None
+    let next = s.begin(language, .Live)?
+    assert first != next
+    s.request_final(pcm)?
+    std.sys.Clock.sleep(std.time.millis(5))
+    s.reset()
+    let after = s.transcribe(pcm, language)?
+    assert after.utterance != next && after.text == before.text && after.language == before.language
+    let _ = s.begin(language, .Live)?
+    s.feed(pcm[0..16_000])?
+    std.sys.Clock.sleep(std.time.millis(5))
+    let last = s.finish(pcm[16_000..])?
+    assert last.is_final && last.text == before.text
+    assert last.preview_in_flight
+    assert s.poll()? is .None
+}
+
+pub fn command() needs { transcribe.Backend, std.sys.Threads, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Env } fails { transcribe.Error, std.sys.IoError, audio.Error, std.json.Bad } {
+    let args = std.os.args()
+    if args.len() != 2 && args.len() != 3 { fail transcribe.Error { message: "expected MODEL PLAN.json [VAD.gguf]" } }
+    let s = open(args[0], if args.len() == 3 { .Some(args[2].clone()) } else { .None })?
+    defer transcribe.Session.close(move s)
+    let jobs = std.json.decode_bytes<Vec<Trial>>(std.sys.Fs.read(args[1])?)?
+    for t in jobs {
+        let wav = audio.decode_wav_mono(std.sys.Fs.read(t.path)?)?
+        assert wav.sample_rate == 16_000 && wav.source_channels == 1
+        if t.mode == "exercise" {
+            exercise(mut s, wav.samples, t.language)?
+            continue
+        }
+        match try measure(mut s, t, wav.samples) {
+            .Ok(m) => std.sys.Stdio.write_out("${std.json.encode(m)}\n")?
+            .Err(e) => {
+                if !e.kind.incomplete_output() { fail e }
+                std.sys.Stdio.write_out("{\"status\":\"${e.kind}\"}\n")?
+            }
+        }
+    }
+}

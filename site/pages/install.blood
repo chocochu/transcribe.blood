@@ -1,0 +1,283 @@
+namespace pages
+
+pub fn install(links: Links) -> web.Document {
+    page(
+        links,
+        links.install,
+        "Install | transcribe.blood",
+        "Build transcribe.blood on Apple Silicon. Try multilingual Qwen3-ASR, Parakeet or Whisper on a WAV, embed the library or switch a transcribe.cpp v0.6.0 app.",
+        { v =>
+            guide(mut v, "Install",
+                "Build the [MIT-licensed](${links.license}) developer preview from source on Apple Silicon with macOS 15+ and Metal 3.2.",
+                "[CLI setup](#build) [Models](#model) [First WAV](#transcribe) [Swap library](#swap) [Roll back](#rollback) [Blood API](#embed)",
+                { v =>
+                    setup(mut v)
+                    transcribe_file(mut v, links)
+                    v.section { v =>
+                        v.h2 { v => v.text("Use it in an app") }
+                        swap(mut v)
+                        embed(mut v, links)
+                    }
+                },
+            )
+        },
+    )
+}
+
+priv fn step_title(mut v: web.View<web.NoMsg>, number: str, title: str) {
+    v.h2 { v =>
+        v.class("step")
+        v.span { v => v.text("0$number") }
+        v.text(title)
+    }
+}
+
+priv fn setup(mut v: web.View<web.NoMsg>) {
+    v.section { v =>
+        step_title(mut v, "1", "Get the CLI")
+        para(mut v, "Use the same terminal for all three steps.")
+        v.div { v =>
+            v.class("methods")
+            v.details { v =>
+                v.name_attr("setup")
+                v.bool_attr("open", true)
+                v.summary { v => v.text("Build from source") }
+                v.div { v =>
+                    v.id("build")
+                    v.class("more")
+                    para(mut v, "From the repository root, use [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26), Git and Apple Clang with `#embed` support.")
+                    shell(mut v, BUILD)
+                    fold(mut v, "dylib", "Build the optional dynamic library", { v =>
+                        para(mut v, "For [app switching](#swap), set `TRANSCRIBE_INCLUDE` to the [transcribe.cpp v0.6.0 `include` directory](https://github.com/handy-computer/transcribe.cpp/tree/v0.6.0/include).")
+                        shell(mut v, "TRANSCRIBE_INCLUDE=/path/to/transcribe.cpp/include bash abi/build.sh lib/libtranscribe.dylib &&\n  lib=\"$$PWD/lib/libtranscribe.dylib\"")
+                    })
+                }
+            }
+            v.details { v =>
+                v.name_attr("setup")
+                v.summary { v => v.text("Local archive") }
+                v.div { v =>
+                    v.id("package")
+                    v.class("more")
+                    para(mut v, "Start beside the archive and its trusted `.sha256` file. This verifies the archive, unpacks a fresh copy and checks its contents.")
+                    shell(mut v, UNPACK)
+                    para(mut v, "Stop on any error. Keep the CLI, library, `lib/` links and headers together. Use `$$cli` and `$$lib` in this terminal.")
+                    note(mut v, "Checksums can’t identify the publisher. The binaries have ad hoc signatures only, without Developer ID or notarization. A second Mac remains untested. If macOS blocks the archive, [build from source](#build).")
+                }
+            }
+        }
+    }
+}
+
+priv fn support(mut v: web.View<web.NoMsg>, available: bool) {
+    v.td { v =>
+        if available {
+            v.span { v =>
+                v.class("yes")
+                v.aria_hidden()
+                v.text("✓")
+            }
+            v.text("Yes")
+        } else {
+            v.span { v =>
+                v.class("other")
+                v.text("No")
+            }
+        }
+    }
+}
+
+priv fn checkpoint(mut v: web.View<web.NoMsg>, model: str, language: str, file: str, live: bool) {
+    v.tr { v =>
+        v.th { v =>
+            v.attr("scope", "row")
+            View.rich(mut v, model)
+            v.small { v => v.text(language) }
+            v.code { v => v.text(file) }
+        }
+        support(mut v, live)
+        support(mut v, true)
+    }
+}
+
+priv fn transcribe_file(mut v: web.View<web.NoMsg>, links: Links) {
+    v.section { v =>
+        v.id("model")
+        step_title(mut v, "2", "Choose a model")
+        para(mut v, "For the English demo, save [Parakeet Unified EN]($UNIFIED_URL) as `unified.gguf`. For multilingual dictation, save [Qwen3-ASR 1.7B]($QWEN_URL) as `qwen.gguf`. Each model has its own terms.")
+        fold(mut v, "checkpoints", "Compare Q8_0 checkpoints", { v =>
+            v.table { v =>
+                v.class("matrix models")
+                v.aria_label("Tested Q8_0 models and mode support")
+                v.thead { v =>
+                    v.tr { v =>
+                        column_heading(mut v, "Q8_0 model", "Save as")
+                        column_heading(mut v, "Dictation", "Live")
+                        column_heading(mut v, "Files", "Recorded")
+                    }
+                }
+                v.tbody { v =>
+                    checkpoint(mut v, "[Parakeet Unified EN 0.6B]($UNIFIED_URL)", "English", "unified.gguf", true)
+                    checkpoint(mut v, "[Qwen3-ASR 1.7B]($QWEN_URL)", "Multilingual", "qwen.gguf", true)
+                    checkpoint(mut v, "[Qwen3-ASR · Koelony HK v2.1]($HK_URL)", "Cantonese + English", "qwen-hk.gguf", true)
+                    checkpoint(mut v, "[Parakeet TDT 0.6B v3]($TDT_URL)", "Multilingual", "tdt.gguf", false)
+                    checkpoint(mut v, "[Whisper base]($WHISPER_URL)", "Multilingual", "whisper.gguf", false)
+                }
+            }
+            note(mut v, "Qwen requests a new preview every 400 ms. Unified uses 160 ms chunks with 160 ms of lookahead. Whisper supports multiple windows. The source build also accepts additional Whisper (`tiny` through `large-v3-turbo`, including `.en`) and Parakeet RNN-T/TDT variants in `Q8_0`/`F16`/`F32`; parity and benchmarks cover the verified checkpoints above.")
+        })
+    }
+    v.section { v =>
+        v.id("transcribe")
+        step_title(mut v, "3", "Transcribe a WAV")
+        v.p { v =>
+            View.rich(mut v, "Use a 16 kHz mono `english.wav` or ")
+            v.a(links.english) { v =>
+                v.attr("download", "english.mp3")
+                v.text("save the English demo")
+            }
+            View.rich(mut v, " as `english.mp3` and convert it beside your model.")
+        }
+        shell(mut v, "afconvert -f WAVE -d LEI16@16000 -c 1 english.mp3 english.wav")
+        para(mut v, "Run once as a file, then at speaking speed with `--live`.")
+        shell(mut v, "$FILE_CMD\n$LIVE_CMD")
+        v.p { v =>
+            v.class("sample")
+            v.text("“${replay.unified().text}”")
+        }
+        note(mut v, "Final text goes to stdout. `--live` also sends partial results to stderr. The CLI never opens your mic. [Check for silence.](${links.benchmarks}#silence)")
+        fold(mut v, "qwen", "Transcribe with multilingual Qwen3-ASR", { v =>
+            para(mut v, "Use `qwen.gguf` with the demo or any 16 kHz mono WAV. The [base model](https://huggingface.co/Qwen/Qwen3-ASR-1.7B) detects the language automatically. To give it a hint, add `-l es` for Spanish or `-l fr` for French.")
+            shell(mut v, "\"$$cli\" -m qwen.gguf english.wav\n\"$$cli\" -m qwen.gguf --live english.wav")
+        })
+        fold(mut v, "cantonese", "Cantonese with English", { v =>
+            para(mut v, "The optional [Koelony HK v2.1 fine-tune]($HK_URL) specializes in Hong Kong Cantonese mixed with English. Save it as `qwen-hk.gguf`.")
+            shell(mut v, "\"$$cli\" -m qwen-hk.gguf -l yue recording.wav")
+        })
+        fold(mut v, "vad", "Skip silence with the source build", { v =>
+            para(mut v, "Save [Silero v6.2 F32](https://huggingface.co/handy-computer/silero-vad-v6.2-gguf/blob/a9b2d61c20ae4ddf3644edb34969e8185a485448/silero-vad-v6.2-F32.gguf) as `vad.gguf`. This option requires the [source CLI](#build). The `$BUILD_ID` archive predates it.")
+            shell(mut v, "\"$$cli\" -m unified.gguf --live --vad vad.gguf english.wav")
+            note(mut v, "Silero runs on the CPU. If it detects speech, the engine transcribes the entire recording. Otherwise it returns empty text. Test short and quiet replies, which the filter can miss.")
+        })
+    }
+}
+
+priv fn fact_row(mut v: web.View<web.NoMsg>, label: str, detail: str) {
+    v.tr { v =>
+        v.th { v =>
+            v.attr("scope", "row")
+            v.text(label)
+        }
+        v.td { v => View.rich(mut v, detail) }
+    }
+}
+
+priv fn swap(mut v: web.View<web.NoMsg>) {
+    fold(mut v, "swap", "Switch a transcribe.cpp v0.6.0 app", { v =>
+        para(mut v, "Exports all 171 public C symbols (`arm64`). Keep your original app and settings intact; test the same GGUF and audio before and after.")
+        v.h3 { v => v.text("Python") }
+        para(mut v, "Verify library selection in three processes (only the middle prints `$$lib`), then run with `TRANSCRIBE_LIBRARY`:")
+        shell(mut v, "$CHECK_LIBRARY\n$SWAP_CMD")
+        v.h3 { v => v.text("Compiled clients") }
+        shell(mut v, "otool -L /path/to/app\notool -l /path/to/app | grep -A2 LC_RPATH")
+        v.table { v =>
+            v.class("matrix")
+            v.aria_label("Compiled client switch and rollback rules")
+            v.tbody { v =>
+                fact_row(mut v, "Dynamic (`@rpath`)", "Ensure `@rpath/libtranscribe.0.6.dylib` resolves to `$$pkg/lib/` (source build: `ln -s libtranscribe.dylib lib/libtranscribe.0.6.dylib`)")
+                fact_row(mut v, "Static / signed", "Static clients need rebuilding; signed apps require the owner’s build. Leave SIP enabled.")
+                fact_row(mut v, "Roll back", "Quit the test process and run without `TRANSCRIBE_LIBRARY` or from the original binary path.")
+            }
+        }
+        v.span { v => v.id("rollback") }
+    })
+    fold(mut v, "compatibility", "Compatibility and test coverage", { v =>
+        v.table { v =>
+            v.class("matrix")
+            v.aria_label("C ABI compatibility and limits")
+            v.tbody { v =>
+                fact_row(mut v, "Backend", "Local Blood + Metal (no `transcribe.cpp` or `ggml`); batches run serially; Parakeet predictor uses 1 CPU thread")
+                fact_row(mut v, "KV cache & streaming", "Qwen requires default or F16 KV cache; only Unified streams through the C API")
+                fact_row(mut v, "Timestamps", "Parakeet token times & Whisper segment times (`TRANSCRIBE_TIMESTAMPS_NONE` for CLI parity)")
+                fact_row(mut v, "Client checks", "33 swap/rollback cases across C, Python, TypeScript, Rust & Swift; upstream Python suite 187 pass / 47 skip / 25 fail (CPU-only or unsupported models)")
+            }
+        }
+    })
+}
+
+priv fn embed(mut v: web.View<web.NoMsg>, links: Links) {
+    fold(mut v, "embed", "Embed in Blood", { v =>
+        para(mut v, "Add `src` and `native` to your workspace; depend on `transcribe`, `metal`, and `engine` (`allow_ffi: true` on the last two; see `bench/native/package.blood`). Pass 16 kHz mono `f32` samples.")
+        code(mut v, "Blood", EMBED_FILE, "")
+        note(mut v, "Reuse one session per model and keep the mapped GGUF unchanged until both close.")
+    })
+    fold(mut v, "live", "Live transcription in Blood", { v =>
+        para(mut v, "In `.Live`, replace displayed text on each poll update (or skip polling for final text only). Call `request_final(tail)?` for async finish or `cancel()` to abort.")
+        code(mut v, "Blood", EMBED, "")
+        note(mut v, "`.Offline` defers work until finish; Unified `.Stream` keeps streaming state ([accuracy & timing](${links.benchmarks}#dictation)).")
+    })
+}
+
+priv const QWEN_URL: str = "https://huggingface.co/handy-computer/Qwen3-ASR-1.7B-gguf/blob/0e0a596e3959c3f3f2ab7d443a5b6f0f4a4bba6f/Qwen3-ASR-1.7B-Q8_0.gguf"
+priv const HK_URL: str = "https://huggingface.co/koelony/Qwen3-ASR-1.7B-Cantonese-HK-GGUF/blob/13ada9659b14a04e85dd1ac5ec9759f151464019/transcribe-cpp/Qwen3-ASR-1.7B-Cantonese-HK-transcribe-cpp-Q8_0.gguf"
+priv const UNIFIED_URL: str = "https://huggingface.co/handy-computer/parakeet-unified-en-0.6b-gguf/blob/843b1b175ace04f5a89d379c79e2518c0d065b25/parakeet-unified-en-0.6b-Q8_0.gguf"
+priv const TDT_URL: str = "https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v3-gguf/blob/d8d8c32cb2017c57e5307767343e97870f8a7f53/parakeet-tdt-0.6b-v3-Q8_0.gguf"
+priv const WHISPER_URL: str = "https://huggingface.co/handy-computer/whisper-base-gguf/blob/42fcd2077de47c36d779309e0e91b76ec620f56d/whisper-base-Q8_0.gguf"
+
+priv const UNPACK: str = """
+archive=transcribe.blood-macos-arm64.tar.gz
+shasum -a 256 -c "$$archive.sha256" &&
+  dest=$$(mktemp -d "$$HOME/transcribe.XXXXXXXX") &&
+  tar -xzf "$$archive" -C "$$dest" &&
+  pkg="$$dest/transcribe.blood-macos-arm64" &&
+  (cd "$$pkg" && shasum -a 256 -c SHA256SUMS) &&
+  cli="$$pkg/bin/transcribe" &&
+  lib="$$pkg/lib/libtranscribe.dylib" &&
+  "$$cli" --help
+"""
+
+priv const BUILD: str = """
+export PATH="$$HOME/.blood/bin:$$PATH"
+blood pkg fetch &&
+  blood --frozen build asr.main --release -o ./transcribe &&
+  cli="$$PWD/transcribe" &&
+  "$$cli" --help
+"""
+
+priv const FILE_CMD: str = "\"$$cli\" -m unified.gguf english.wav"
+priv const LIVE_CMD: str = "\"$$cli\" -m unified.gguf --live english.wav"
+
+priv const CHECK_LIBRARY: str = """
+check='import transcribe_cpp as t; print(t.library_path())'
+python3 -c "$$check"
+TRANSCRIBE_LIBRARY="$$lib" python3 -c "$$check"
+python3 -c "$$check"
+"""
+
+priv const SWAP_CMD: str = """
+TRANSCRIBE_LIBRARY="$$lib" python3 app.py
+python3 app.py
+"""
+
+priv const EMBED: str = """
+let _ = session.begin("auto", .Live)?
+for frame in frames {
+    session.feed(frame)?
+    if session.poll()? is .Some(update) {
+        show(update.text)
+    }
+}
+let result = session.finish(tail)?
+show(result.text)
+"""
+
+priv const EMBED_FILE: str = """
+provide { std.sys.Host, std.sys.Threads.Live, metal.Api, engine.Live } {
+    let model = transcribe.Model.open(path)?
+    defer transcribe.Model.close(move model)
+    let session = model.session()?
+    defer transcribe.Session.close(move session)
+    let result = session.transcribe(pcm, "auto")?
+    std.sys.Stdio.write_out("$${result.text}\\n")?
+}
+"""

@@ -1,0 +1,98 @@
+namespace weights
+
+/// GGUF axis order, fastest dimension first. Offsets are absolute bytes in the mapped file.
+@derive(Copy)
+pub struct Tensor {
+    pub off: u64
+    pub byte_len: u64
+    pub ggml_type: u32
+    pub rank: u32
+    pub dims: [u32; 4]
+}
+
+pub struct Config {
+    pub enc_n_layers: u32
+    pub enc_d_model: u32
+    pub enc_n_heads: u32
+    pub enc_ffn_dim: u32
+    pub enc_num_mel_bins: u32
+    pub enc_downsample_hidden: u32
+    pub enc_output_dim: u32
+    pub enc_max_source_positions: u32
+    pub enc_n_window: u32
+    pub enc_n_window_infer: u32
+    pub enc_conv_chunksize: u32
+    pub dec_n_layers: u32
+    pub dec_hidden: u32
+    pub dec_intermediate: u32
+    pub dec_n_heads: u32
+    pub dec_n_kv_heads: u32
+    pub dec_head_dim: u32
+    pub dec_rms_norm_eps: f32
+    pub dec_rope_theta: f32
+    pub dec_max_position_embeddings: u32
+    pub dec_tie_word_embeddings: bool
+    pub dec_vocab_size: u32
+    pub audio_token_id: u32
+    pub audio_start_token_id: u32
+    pub audio_end_token_id: u32
+    pub eos_token_id: u32
+    pub pad_token_id: u32
+    pub fe_num_mels: u32
+    pub fe_sample_rate: u32
+    pub fe_n_fft: u32
+    pub fe_win_length: u32
+    pub fe_hop_length: u32
+    pub fe_n_samples: u32
+    pub fe_nb_max_frames: u32
+}
+
+pub struct Model {
+    // A preview may only reuse outputs from the same loaded weights.
+    pub id: u64 = std.sync.next_unique_id()
+    pub hp: Config
+    pub variant: str
+    pub tensors: Map<str, Tensor>
+    pub tokens: Vec<str>
+    pub bpe: Bpe
+    pub token_types: Vec<u32>
+    pub languages: Vec<str>
+    pub detect_language: bool
+}
+
+pub fn Model.tensor(m: Model, name: str) -> Tensor fails { transcribe.Error } {
+    tensor(m.tensors, name)?
+}
+
+pub fn tensor(tensors: Map<str, Tensor>, name: str) -> Tensor fails { transcribe.Error } {
+    tensors.lookup(name) ?? fail transcribe.Error { message: "missing tensor $name" }
+}
+
+/// With the extra target prediction, the first batch fills four
+/// eight-row output tiles and each continuation fills two.
+pub const MAX_DRAFT: u64 = 31
+pub const CONTINUATION: u64 = 15
+
+@derive(Copy, std.Json)
+pub struct Step {
+    pub wall_ns: u64
+    pub gpu_ns: u64
+}
+
+/// Profiling records timings without enabling tensor dumps or changing the graph.
+pub struct Trace {
+    pub enabled: bool = false
+    /// Read Qwen predictions without enabling the hidden-state dump graph.
+    pub capture_logits: bool = false
+    pub values: Map<str, Vec<f32>> = Map.new()
+    pub profile: bool = false
+    pub reused_chunks: u32 = 0
+    pub mel_ns: u64 = 0
+    pub encode_ns: u64 = 0
+    pub decode_ns: u64 = 0
+    pub steps: Vec<Step> = []
+}
+
+pub fn Trace.add(mut t: Trace, name: str, move data: Vec<f32>) {
+    if t.enabled || t.capture_logits { t.values.insert(name.clone(), move data) }
+}

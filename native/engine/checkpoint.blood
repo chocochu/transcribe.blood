@@ -1,0 +1,82 @@
+namespace engine
+
+/// Each variant owns its GPU and mapping. All weights use absolute file offsets.
+pub linear enum Checkpoint {
+    Qwen(qwen.Engine)
+    Parakeet(parakeet.Engine)
+    Whisper(whisper.Engine)
+}
+
+priv fn header(file: metal.Buf, len: u64) -> (Vec<u8>, str) needs { metal.Api } fails { transcribe.Error } {
+    // Unified's directory fits in the first read. Qwen has a larger vocabulary.
+    let n = std.num.min(len, 128 * 1024)
+    loop {
+        let head: Vec<u8> = Vec.filled(n, 0)
+        file.read(0, mut head)?
+        let info = gguf.inspect(head, len)
+        if info.is_ok() {
+            let span = info.arch ?? fail transcribe.Error { message: "missing GGUF architecture" }
+            let arch = span.to_str(head) ?? fail transcribe.Error { message: "invalid GGUF architecture" }
+            head.truncate(info.header_end)
+            return (move head, move arch)
+        }
+        if info.status != .NeedMoreBytes || n == len {
+            fail transcribe.Error { message: "invalid GGUF (${info.status})" }
+        }
+        if n >= 64 * 1024 * 1024 { fail transcribe.Error { message: "GGUF header exceeds 64 MiB" } }
+        n = std.num.min(len, std.num.max(8 * 1024 * 1024, 2 * n))
+        continue
+    }
+}
+
+pub fn Checkpoint.open(path: str, no_mmap: bool = false) -> Checkpoint needs { metal.Api } fails { transcribe.Error } {
+    let gpu = metal.Gpu.open()?
+    errdefer gpu.close()
+    let len: u64 = 0
+    let file = gpu.map_file(path, mut len, no_mmap)?
+    errdefer file.free()
+    let (head, arch) = header(file, len)?
+    match arch {
+        "qwen3_asr" => .Qwen(qwen.Engine.init(gpu, file, weights.parse(head, len)?)?)
+        "whisper" => .Whisper(whisper.Engine.init(gpu, file, whisperenc.parse(head, len)?)?)
+        "parakeet" => .Parakeet(parakeet.Engine.init(gpu, file, weights.parse_parakeet(head, len)?)?)
+        _ => fail transcribe.Error { kind: .UnsupportedArchitecture, message: "unsupported GGUF architecture '$arch'" }
+    }
+}
+
+pub fn Checkpoint.close(move c: Checkpoint) needs { metal.Api } {
+    match move c {
+        .Qwen(e) => qwen.Engine.close(move e)
+        .Parakeet(e) => parakeet.Engine.close(move e)
+        .Whisper(e) => whisper.Engine.close(move e)
+    }
+}
+
+pub fn Checkpoint.capabilities(c: Checkpoint) -> transcribe.Capabilities {
+    match c {
+        .Qwen(e) => e.capabilities()
+        .Parakeet(e) => e.capabilities()
+        .Whisper(e) => e.capabilities()
+    }
+}
+
+/// Borrow the typed graph for diagnostics without taking ownership of the mapping.
+pub fn Checkpoint.as_qwen(c: Checkpoint) -> view qwen.Engine fails { transcribe.Error } {
+    if c is .Qwen(e) { return e }
+    fail transcribe.Error { message: "expected Qwen3-ASR" }
+}
+
+pub fn Checkpoint.as_parakeet(c: Checkpoint) -> view parakeet.Engine fails { transcribe.Error } {
+    if c is .Parakeet(e) { return e }
+    fail transcribe.Error { message: "expected Parakeet" }
+}
+
+pub fn Checkpoint.as_unified(c: Checkpoint) -> view parakeet.Engine fails { transcribe.Error } {
+    if c is .Parakeet(e) && e.model.supports_streaming() { return e }
+    fail transcribe.Error { message: "expected streaming Parakeet model" }
+}
+
+pub fn Checkpoint.as_whisper(c: Checkpoint) -> view whisper.Engine fails { transcribe.Error } {
+    if c is .Whisper(e) { return e }
+    fail transcribe.Error { message: "expected Whisper" }
+}

@@ -1,0 +1,10 @@
+Package {
+    name: "silero"
+    caps: []
+    test_caps: [.Fs]
+    deps: [
+        Dep { name: "gguf", source: .Blood }
+        Dep { name: "weights" }
+        Dep { name: "transcribe" }
+    ]
+}

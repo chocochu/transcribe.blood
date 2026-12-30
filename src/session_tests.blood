@@ -1,0 +1,587 @@
+namespace transcribe
+
+priv layer Backend.Fake: Backend {
+    fn load(path: str) -> Loaded fails { Error } {
+        if path == "" { fail Error { message: "not found" } }
+        let buffered = path == "en"
+        Loaded {
+            handle: 7
+            caps: Capabilities {
+                variant: path.clone()
+                exact_preview: path == "exact"
+                preview: if buffered { .Buffered } else { .Periodic }
+                languages: if buffered { ["en"] } else { ["yue", "en"] }
+                detect_language: !buffered
+                max_samples: 100_000
+            }
+        }
+    }
+    fn unload(model: u64) { assert model == 7 }
+    fn open(model: u64) -> u64 fails { Error } { model + 1 }
+    fn close(decoder: u64) { assert decoder == 8 }
+    fn interrupt(decoder: u64, _stop: bool) { assert decoder == 8 }
+    fn enable_vad(_decoder: u64, data: [u8]) fails { Error } {
+        if !data.eq(b"vad") { fail Error { message: "bad detector" } }
+    }
+    fn speech(_decoder: Decoder, pcm: [f32], _first: bool, _flush: bool) -> bool fails { Error } {
+        for x in pcm {
+            if x < 0.0 { fail Error { message: "detector failed" } }
+            if x > 0.0 { return true }
+        }
+        false
+    }
+    fn run(decoder: Decoder, pcm: [f32], language: str, _first: bool, _is_final: bool) -> Transcript fails { Error } {
+        assert decoder.handle == 8
+        if pcm[0] < 0.0 { fail Error { message: "decode failed" } }
+        if pcm[0] == 0.75 && pcm.len() == SAMPLE_RATE {
+            let deadline = std.perf.now_ns() + 2_000_000_000
+            while decoder.stop.load(.Acquire) == 0 {
+                if std.perf.now_ns() > deadline { fail Error { message: "missing interrupt" } }
+            }
+            fail Error { message: "cancelled" }
+        }
+        if pcm[0] == 0.75 { assert decoder.stop.load(.Acquire) == 0 }
+        Transcript { text: "$language/${pcm.len()}", language: "" }
+    }
+    fn stream(decoder: Decoder, pcm: [f32], language: str, _first: bool, flush: bool) -> Transcript fails { Error } {
+        assert decoder.handle == 8
+        assert language == "en"
+        Transcript { text: "stream/${pcm.len()}/$flush", language: "" }
+    }
+}
+
+test "release interrupts a running periodic preview and clears the flag before the final" {
+    provide { Backend.Fake, std.sys.Threads.Live } {
+        let s = fake("mix")?
+        defer Session.close(move s)
+        let _ = s.begin("yue", .Live)?
+        let pcm: Vec<f32> = Vec.filled(SAMPLE_RATE, 0.75)
+        s.feed(pcm)?
+        let deadline = std.perf.now_ns() + 2_000_000_000
+        while !std.sync.Shared.with_mutex(s.worker.state, { mut st => st.busy }) {
+            if std.perf.now_ns() > deadline { fail Error { message: "preview never started" } }
+        }
+        let result = s.finish([0.0])?
+        assert result.preview_in_flight && result.is_final && result.text == "yue/16001"
+        assert result.started_ns - result.queued_ns < 1_000_000_000
+        assert s.transcribe([0.0])?.text == "/1"
+    }
+}
+
+test "a looping prefix is replaceable but an incomplete final never becomes a transcript" {
+    for kind in [ErrorKind.OutputRepetition, ErrorKind.OutputTruncated] {
+        let st = State { phase: .Recording, id: 1, mode: .Live, queued: .Some(1), pcm: [0.1] }
+        let .Some(preview) = take_job(mut st) else { fail Error { message: "missing preview" } }
+        let err = Error { message: "incomplete", kind }
+        assert !publish(mut st, preview, 2, .Err(err.clone()))
+        assert st.phase == .Recording && !st.busy && st.failure is .None
+        st.queued = .Some(3)
+        st.phase = .Released
+        let .Some(last) = take_job(mut st) else { fail Error { message: "missing final" } }
+        assert publish(mut st, last, 4, .Err(move err))
+        assert st.phase == .Ready && st.latest is .None
+        let .Err(failure) = try check_failure(mut st) else { fail Error { message: "unexpected success" } }
+        assert failure.kind == kind && st.phase == .Idle
+    }
+}
+
+test "a failed backend stops previews even when its message looks like a partial transcript" {
+    let st = State { phase: .Recording, id: 1, mode: .Live, queued: .Some(1), pcm: [0.1] }
+    let .Some(job) = take_job(mut st) else { fail Error { message: "missing preview" } }
+    let err = Error { message: "output repetition", kind: .Backend }
+    assert publish(mut st, job, 2, .Err(move err))
+    let .Err(failure) = try check_failure(mut st) else { fail Error { message: "unexpected success" } }
+    assert failure.kind == .Backend && st.phase == .Idle
+}
+
+priv fn fake(name: str) -> Session needs { Backend, std.sys.Threads } fails { Error } {
+    let m = Model.open(name)?
+    defer Model.close(move m)
+    m.session()?
+}
+
+test "spawn failure releases the decoder" {
+    provide { Backend.Fake, std.sys.Threads.Denied } {
+        let failed = try {
+            let s = fake("mix")?
+            Session.close(move s)
+            false
+        } catch { Error { .. } => true }
+        assert failed
+    }
+}
+
+test "only one decoder can use the same reference model at once" {
+    provide { Backend.Fake, std.sys.Threads.Live } {
+        let m = Model.open("mix")?
+        defer Model.close(move m)
+        let first = m.session()?
+        let blocked = try {
+            let other = m.session()?
+            Session.close(move other)
+            false
+        } catch { Error { .. } => true }
+        Session.close(move first)
+        assert blocked
+        let next = m.session()?
+        defer Session.close(move next)
+        assert next.transcribe([0.0], "en")?.text == "en/1"
+    }
+}
+
+test "one final and a fresh utterance after cancellation, reset and failure" {
+    provide { Backend.Fake, std.sys.Threads.Live } {
+        let s = fake("mix")?
+        defer Session.close(move s)
+        assert (try s.feed([1.0])) is .Err
+        assert (try s.finish()) is .Err
+        assert (try s.begin("zz")) is .Err
+        assert (try s.begin("auto", .Stream)) is .Err
+        let first = s.begin("yue", .Live)?
+        assert (try s.begin()) is .Err
+        s.feed([1.0, 0.0])?
+        s.cancel()
+        assert s.poll()? is .None
+        assert (try s.finish()) is .Err
+        let _ = s.begin()?
+        s.request_final([0.5])?
+        assert (try s.request_final()) is .Err
+        s.reset()
+        assert s.poll()? is .None
+        assert (try s.transcribe([-0.25])) is .Err
+        let id = s.begin("yue")?
+        s.feed([0.0, 0.0])?
+        let out = s.finish([0.5])?
+        assert out.text == "yue/3"
+        assert out.utterance == id && id != first
+        assert out.is_final && out.revision == 1
+        assert s.poll()? is .None
+        assert (try s.finish()) is .Err
+        assert s.transcribe([0.0])?.text == "/1"
+    }
+}
+
+test "bad audio invalidates the entire recording" {
+    provide { Backend.Fake, std.sys.Threads.Live } {
+        let s = fake("mix")?
+        defer Session.close(move s)
+        assert (try s.transcribe([])) is .Err
+        for bits in [0x7fc00000u32, 0x7f800000u32, 0xff800000u32] {
+            let _ = s.begin()?
+            s.feed([0.1])?
+            assert (try s.feed([0.1, std.f32.from_bits(bits)])) is .Err
+            assert (try s.finish()) is .Err
+            assert s.poll()? is .None
+        }
+        let _ = s.begin()?
+        s.feed([0.0])?
+        let too_many: Vec<f32> = Vec.filled(100_000, 0.0)
+        assert (try s.feed(too_many)) is .Err
+        assert s.transcribe([0.0], "en")?.text == "en/1"
+    }
+}
+
+priv fn next_snapshot(mut s: Session) -> Snapshot needs { std.sys.Clock } fails { Error } {
+    let deadline = std.perf.now_ns() + 2_000_000_000
+    loop {
+        if s.poll()? is .Some(value) { return value }
+        if std.perf.now_ns() > deadline { fail Error { message: "timed out waiting for snapshot" } }
+        std.sys.Clock.sleep(std.time.millis(1))
+        continue
+    }
+}
+
+test "silence produces exactly one empty live final, leaving offline and direct streaming alone" {
+    provide { Backend.Fake, std.sys.Threads.Live } {
+        for name in ["exact", "en"] {
+            let m = Model.open(name)?
+            defer Model.close(move m)
+            let bad = try {
+                let s = m.session(.Some(b""))?
+                Session.close(move s)
+                false
+            } catch { Error { .. } => true }
+            assert bad
+            let s = m.session(.Some(b"vad"))?
+            defer Session.close(move s)
+            let id = s.begin("en", .Live)?
+            s.feed(Vec.filled<f32>(6400, 0.0))?
+            let empty = s.finish([0.0])?
+            assert empty.is_final && empty.utterance == id && empty.revision == 1
+            assert empty.text.is_empty() && empty.language.is_empty() && empty.samples == 6401
+            assert s.poll()? is .None
+            assert s.transcribe([0.0], "en")?.text == "en/1"
+            if name == "en" {
+                let _ = s.begin("en", .Stream)?
+                assert s.finish([0.0])?.text == "stream/1/true"
+            }
+            let _ = s.begin("en", .Live)?
+            let .Err(err) = try s.finish([-0.1]) else { fail Error { message: "missing gate error" } }
+            assert err.message == "detector failed"
+            let _ = s.begin("en", .Live)?
+            assert s.finish([0.1])?.text == "en/1"
+            let _ = s.begin("en", .Live)?
+            s.feed(Vec.filled<f32>(6400, 0.1))?
+            s.cancel()
+            let _ = s.begin("en", .Live)?
+            assert s.finish([0.0])?.text.is_empty()
+        }
+    }
+}
+
+test "late speech starts periodic and buffered recognition with the entire prefix" {
+    provide { Backend.Fake, std.sys.Threads.Live, std.sys.Clock.Live } {
+        for name in ["exact", "en"] {
+            let m = Model.open(name)?
+            defer Model.close(move m)
+            let s = m.session(.Some(b"vad"))?
+            defer Session.close(move s)
+            let _ = s.begin("en", .Live)?
+            s.feed(Vec.filled<f32>(6400, 0.0))?
+            assert s.poll()? is .None
+            s.feed(Vec.filled<f32>(6400, 0.25))?
+            let draft = next_snapshot(mut s)?
+            assert draft.text == (if name == "en" { "stream/12800/false" } else { "en/12800" })
+            // Once accepted, a silent suffix cannot invalidate speech.
+            let last = s.finish([0.0])?
+            assert last.is_final && last.text == "en/12801"
+        }
+    }
+}
+
+test "a periodic voice check keeps the next boundary when speech arrives during silence" {
+    let st = State { phase: .Recording, mode: .Live, listening: true, pcm: Vec.filled(6400, 0.0), queued: .Some(1) }
+    let .Some(silence) = take_job(mut st) else { fail Error { message: "missing voice check" } }
+    st.pcm = Vec.filled(12_799, 0.0)
+    assert !due(st, 6400)
+    st.pcm.push(0.25)
+    assert due(st, 12_799)
+    st.queued = .Some(2)
+    assert after_check(mut st, silence, 1, .Ok(false)) is .None
+    let .Some(tail) = take_job(mut st) else { fail Error { message: "missing second voice check" } }
+    assert tail.listening && !tail.first && tail.pcm.len() == 6400 && tail.pcm[6399] == 0.25
+    let .Some(full) = after_check(mut st, tail, 2, .Ok(true)) else { fail Error { message: "no preview" } }
+    assert full.first && !full.listening && !full.is_final && full.pcm.len() == 12_800
+}
+
+test "release during a voice check preserves the tail and cannot interrupt detection" {
+    provide { Backend.Fake } {
+        let decoder = Shared.new(Decoder { handle: 8 })
+        defer Shared.release(move decoder)
+        for accepted in [true, false] {
+            let st = State { phase: .Recording, mode: .Live, listening: true, pcm: [0.1], queued: .Some(1) }
+            let .Some(job) = take_job(mut st) else { fail Error { message: "missing gate job" } }
+            st.pcm.push(0.25)
+            assert queue_final(mut st, decoder)
+            assert !st.preview_in_flight && decoder.with({ d => d.stop.load(.Acquire) }) == 0
+            let next = after_check(mut st, job, 2, .Ok(accepted))
+            if accepted {
+                assert next is .Some(j) && j.is_final && j.first && !j.listening && j.pcm == [0.1, 0.25]
+            } else {
+                assert next is .None
+                let .Some(tail) = take_job(mut st) else { fail Error { message: "missing gate tail" } }
+                assert tail.listening && !tail.first && tail.pcm == [0.25] && tail.is_final
+                assert after_check(mut st, tail, 3, .Ok(true)) is .Some(j) && j.pcm == [0.1, 0.25]
+            }
+        }
+    }
+}
+
+test "poll delivers each draft and nonblocking final once, then finish still waits for its own result" {
+    provide { Backend.Fake, std.sys.Threads.Live, std.sys.Clock.Live } {
+        let s = fake("mix")?
+        defer Session.close(move s)
+        let id = s.begin("yue", .Live)?
+        let second: Vec<f32> = Vec.filled(SAMPLE_RATE, 0.1)
+        s.feed(second)?
+        let draft = next_snapshot(mut s)?
+        assert draft.utterance == id && !draft.is_final && draft.text == "yue/16000"
+        assert s.poll()? is .None
+        s.request_final([0.5])?
+        assert (try s.feed([0.1])) is .Err
+        let last = next_snapshot(mut s)?
+        assert last.is_final && last.text == "yue/16001" && last.utterance == id
+        assert last.revision == draft.revision + 1 && s.poll()? is .None
+        assert s.transcribe([0.5], "en")?.text == "en/1"
+    }
+}
+
+test "a preview failure clears the recording and the next one can succeed" {
+    provide { Backend.Fake, std.sys.Threads.Live, std.sys.Clock.Live } {
+        let s = fake("mix")?
+        defer Session.close(move s)
+        let _ = s.begin("en", .Live)?
+        let audio: Vec<f32> = Vec.filled(SAMPLE_RATE, -0.1)
+        s.feed(audio)?
+        let .Err(err) = try next_snapshot(mut s) else { fail Error { message: "expected failure" } }
+        assert err.message == "decode failed"
+        assert s.poll()? is .None
+        assert (try s.finish()) is .Err
+        assert s.transcribe([0.0], "yue")?.text == "yue/1"
+    }
+}
+
+test "a late preview cannot publish over release, cancellation or the next recording" {
+    let st = State { phase: .Recording, id: 1, mode: .Live, queued: .Some(11), pcm: [0.1] }
+    let .Some(job) = take_job(mut st) else { fail Error { message: "missing preview" } }
+    st.pcm.push(0.25)
+    st.queued = .Some(12)
+    st.phase = .Released
+    assert !publish(mut st, job, 13, .Ok(Transcript { text: "old", language: "" }))
+    assert st.latest is .None
+    let .Some(last) = take_job(mut st) else { fail Error { message: "missing final" } }
+    assert last.is_final && last.pcm.len() == 2
+    assert last.pcm[0] == 0.1 && last.pcm[1] == 0.25
+    st = State { phase: .Recording, id: 2, busy: true }
+    assert !publish(mut st, last, 15, .Err(Error { message: "cancelled" }))
+    assert st.busy && st.failure is .None
+}
+
+test "a slow consumer sees only the newest preview, with every sample" {
+    let st = State { phase: .Recording, id: 1, mode: .Live, queued: .Some(1), pcm: [0.1] }
+    for i in 1u64..5 {
+        st.queued = .Some(i)
+        let .Some(job) = take_job(mut st) else { fail Error { message: "missing job" } }
+        assert job.pcm.len() == i
+        st.pcm.push(0.5)
+        if i == 2 { st.queued = .Some(10) }
+        assert !publish(mut st, job, 10, .Ok(Transcript { text: "word $i", language: "" }))
+        if i == 2 { assert st.revision == 1 }
+    }
+    let .Some(latest) = st.latest else { fail Error { message: "no result" } }
+    assert latest.text == "word 4" && latest.revision == 3
+}
+
+test "buffered jobs retain the lookahead and flush only the unprocessed tail" {
+    let st = State { phase: .Recording, mode: .Stream, buffered: true, pcm: Vec.filled(5119, 0.0) }
+    assert !due(st, 0)
+    st.pcm.push(0.25)
+    assert due(st, 5119)
+    st.queued = .Some(1)
+    let .Some(a) = take_job(mut st) else { fail Error { message: "no first job" } }
+    assert a.first && a.stream && a.pcm.len() == 5120
+    assert st.pcm.is_empty() && received(st) == 5120
+    st.pcm.push(0.5)
+    st.queued = .Some(2)
+    st.phase = .Released
+    assert !publish(mut st, a, 1, .Ok(Transcript { text: "late", language: "" }))
+    let .Some(b) = take_job(mut st) else { fail Error { message: "no flush" } }
+    assert !b.first && b.stream && b.is_final && b.samples == 5121
+    assert b.pcm.len() == 1 && b.pcm[0] == 0.5
+}
+
+test "direct stream counts already delivered audio when scheduling and flushing" {
+    provide { Backend.Fake, std.sys.Threads.Live, std.sys.Clock.Live } {
+        let s = fake("en")?
+        defer Session.close(move s)
+        let _ = s.begin("auto", .Stream)?
+        s.feed(Vec.filled<f32>(5120, 0.25))?
+        let a = next_snapshot(mut s)?
+        assert a.samples == 5120 && a.text == "stream/5120/false"
+        s.feed(Vec.filled<f32>(2559, 0.5))?
+        assert s.poll()? is .None
+        s.feed([0.75])?
+        let b = next_snapshot(mut s)?
+        assert b.samples == 7680 && b.text == "stream/2560/false"
+        let final = s.finish()?
+        assert final.is_final && final.samples == 7680 && final.text == "stream/0/true"
+    }
+}
+
+test "periodic previews use 400 ms of audio and coalesce skipped boundaries" {
+    let st = State { mode: .Live, pcm: Vec.filled(6_399, 0.0) }
+    assert !due(st, 0)
+    st.pcm.push(0.0)
+    assert due(st, 6_399)
+    st.queued = .Some(1)
+    st.pcm.push(0.0)
+    assert !due(st, 6_400)
+    let .Some(first) = take_job(mut st) else { fail Error { message: "missing first preview" } }
+    assert first.first && first.samples == 6_401
+    st.pcm = Vec.filled(48_003, 0.0)
+    assert !due(st, 6_401)
+    st.busy = false
+    assert !due(st, 48_003)
+    st.pcm.push(0.0)
+    assert due(st, 48_003)
+    st.queued = .Some(2)
+    let .Some(next) = take_job(mut st) else { fail Error { message: "missing overdue preview" } }
+    assert !next.first && next.samples == 48_004 && next.pcm.len() == 48_004
+    st.busy = false
+    st.pcm.push(0.0)
+    assert !due(st, 48_004)
+    st.mode = .Offline
+    st.pcm = Vec.filled(51_200, 0.0)
+    assert !due(st, 48_005)
+}
+
+test "failed stream feed cannot become a partial final on flush" {
+    let st = State { phase: .Recording, mode: .Stream, buffered: true, pcm: [0.0], queued: .Some(1) }
+    let .Some(job) = take_job(mut st) else { fail Error { message: "missing job" } }
+    st.phase = .Released
+    st.queued = .Some(2)
+    assert publish(mut st, job, 2, .Err(Error { message: "stream failed" }))
+    assert take_job(mut st) is .None
+    assert st.latest is .None
+    assert (try check_failure(mut st)) is .Err
+    assert st.phase == .Idle
+}
+
+test "offline capture never streams and live uses the full decoder on release" {
+    provide { Backend.Fake, std.sys.Threads.Live } {
+        let s = fake("en")?
+        defer Session.close(move s)
+        let _ = s.begin()?
+        let frame: Vec<f32> = Vec.filled(6400, 0.0)
+        s.feed(frame)?
+        s.feed(frame)?
+        assert s.poll()? is .None
+        let final = s.finish([0.25])?
+        assert final.is_final && final.revision == 1 && !final.preview_in_flight
+        assert final.text == "en/12801"
+        let _ = s.begin("auto", .Live)?
+        assert s.finish([0.1, 0.5])?.text == "en/2"
+        let _ = s.begin("auto", .Stream)?
+        assert s.finish([0.25])?.text == "stream/1/true"
+        for _ in 0..50 {
+            let _ = s.begin("en", .Live)?
+            let audio: Vec<f32> = Vec.filled(5120, 0.0)
+            s.feed(audio)?
+            s.cancel()
+            assert s.transcribe([0.25, 0.75])?.text == "en/2"
+        }
+    }
+}
+
+// A second invocation returns a different result, so it cannot pass as reuse.
+priv layer Backend.Marked: Backend needs { Backend } {
+    fn run(d: Decoder, pcm: [f32], language: str, first: bool, is_final: bool) -> Transcript fails { Error } {
+        if is_final { return Backend.run(d, pcm, language, first, is_final)? }
+        Transcript { text: "recognized", language: "en" }
+    }
+    ..
+}
+
+test "a polled exact preview finalizes the same PCM exactly once" {
+    provide { Backend.Fake, Backend.Marked, std.sys.Threads.Live, std.sys.Clock.Live } {
+        for blocking in [true, false] {
+            let s = fake("exact")?
+            defer Session.close(move s)
+            let id = s.begin("auto", .Live)?
+            s.feed(Vec.filled<f32>(6400, 0.25))?
+            let prev = next_snapshot(mut s)?
+            assert !prev.is_final && prev.utterance == id && prev.text == "recognized"
+            let release = std.perf.now_ns()
+            let out = if blocking { s.finish()? } else {
+                s.request_final()?
+                assert (try s.request_final()) is .Err
+                next_snapshot(mut s)?
+            }
+            assert out.is_final && out.utterance == id && out.text == prev.text && out.samples == 6400
+            assert out.revision == prev.revision + 1 && out.language == "en" && !out.preview_in_flight
+            assert release <= out.queued_ns && out.queued_ns <= out.started_ns && out.started_ns <= out.ready_ns
+            assert s.poll()? is .None
+        }
+    }
+}
+
+priv fn running_preview() -> (State, Job) fails { Error } {
+    let st = State { phase: .Recording, id: 3, mode: .Live, reuse_preview: true, pcm: [0.1], queued: .Some(1) }
+    let .Some(job) = take_job(mut st) else { fail Error { message: "missing preview" } }
+    (move st, move job)
+}
+
+test "unchanged text keeps the latest detection and samples without replacing an unread preview" {
+    provide { Backend.Fake } {
+        let decoder = Shared.new(Decoder { handle: 8 })
+        defer Shared.release(move decoder)
+        let (st, first) = running_preview()?
+        assert !publish(mut st, first, 2, .Ok(Transcript { text: "same", language: "en" }))
+        st.pcm.push(0.25)
+        st.queued = .Some(3)
+        let .Some(second) = take_job(mut st) else { fail Error { message: "missing second preview" } }
+        assert !publish(mut st, second, 4, .Ok(Transcript { text: "same", language: "yue" }))
+        let .Some(draft) = st.latest else { fail Error { message: "missing preview" } }
+        assert draft.revision == 1 && draft.samples == 1 && draft.language == "en"
+        assert !queue_final(mut st, decoder)
+        let .Some(out) = st.latest else { fail Error { message: "missing final" } }
+        assert out.is_final && out.revision == 2 && out.samples == 2
+        assert out.text == "same" && out.language == "yue"
+    }
+}
+
+test "release joins an exact running preview and discards the queued final on success" {
+    provide { Backend.Fake } {
+        let decoder = Shared.new(Decoder { handle: 8 })
+        defer Shared.release(move decoder)
+        let (st, job) = running_preview()?
+        let release = std.perf.now_ns()
+        assert queue_final(mut st, decoder)
+        assert decoder.with({ d => d.stop.load(.Acquire) }) == 0
+        assert st.busy && st.latest is .None
+        assert publish(mut st, job, 2, .Ok(Transcript { text: "complete", language: "yue" }))
+        let .Some(out) = st.latest else { fail Error { message: "missing final" } }
+        assert out.is_final && out.preview_in_flight && out.revision == 1 && out.utterance == 3
+        assert out.text == "complete" && out.language == "yue" && out.samples == 1
+        assert release <= out.queued_ns && out.queued_ns <= out.started_ns && out.started_ns <= out.ready_ns
+        assert st.phase == .Ready && take_job(mut st) is .None
+    }
+}
+
+test "a newer incomplete preview falls back to the entire recording on either side of release" {
+    provide { Backend.Fake } {
+        let decoder = Shared.new(Decoder { handle: 8 })
+        defer Shared.release(move decoder)
+        for running in [false, true] {
+            let (st, first) = running_preview()?
+            assert !publish(mut st, first, 2, .Ok(Transcript { text: "old", language: "en" }))
+            st.pcm.push(0.25)
+            st.queued = .Some(3)
+            let .Some(second) = take_job(mut st) else { fail Error { message: "missing second preview" } }
+            let kind = if running { ErrorKind.OutputTruncated } else { ErrorKind.OutputRepetition }
+            if running { assert queue_final(mut st, decoder) }
+            assert !publish(mut st, second, 4, .Err(Error { message: "partial", kind }))
+            if !running { assert queue_final(mut st, decoder) }
+            assert st.latest is .None && st.failure is .None
+            let .Some(last) = take_job(mut st) else { fail Error { message: "missing fallback" } }
+            assert last.is_final && last.pcm == [0.1, 0.25]
+            assert publish(mut st, last, std.perf.now_ns(), .Ok(Transcript { text: "new", language: "yue" }))
+            let .Some(out) = st.latest else { fail Error { message: "missing final" } }
+            assert out.is_final && out.text == "new" && out.samples == 2 && out.preview_in_flight == running
+        }
+    }
+}
+
+test "an added sample, a new utterance or a different backend needs a normal final" {
+    provide { Backend.Fake, Backend.Marked, std.sys.Threads.Live, std.sys.Clock.Live } {
+        let frame = Vec.filled<f32>(6400, 0.25)
+        let s = fake("exact")?
+        defer Session.close(move s)
+        for tail in [false, true] {
+            let _ = s.begin("en", .Live)?
+            s.feed(frame)?
+            let _ = next_snapshot(mut s)?
+            if !tail { s.feed([0.0])? }
+            let result = if tail { s.finish([0.0])? } else { s.finish()? }
+            assert result.is_final && result.text == "en/6401" && result.samples == 6401
+        }
+        for reset in [false, true] {
+            let old = s.begin("en", .Live)?
+            s.feed(frame)?
+            let _ = next_snapshot(mut s)?
+            if reset { s.request_final()?; s.reset() } else { s.cancel() }
+            assert s.poll()? is .None
+            let id = s.begin("yue", .Live)?
+            let out = s.finish(frame)?
+            assert out.utterance == id && id != old && out.text == "yue/6400" && out.revision == 1
+        }
+        for model in ["en", "qwen3-asr-1.7b"] {
+            let other = fake(model)?
+            defer Session.close(move other)
+            let _ = other.begin("en", .Live)?
+            other.feed(frame)?
+            let _ = next_snapshot(mut other)?
+            assert other.finish()?.text == "en/6400"
+        }
+    }
+}

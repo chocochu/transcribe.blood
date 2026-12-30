@@ -1,0 +1,144 @@
+namespace dictate
+
+/// Transcribe one 16 kHz mono WAV file locally.
+@derive(cli.Command)
+@cli.Command(after_help: "Models download on first use. Run 'transcribe models list' for sizes and local status.")
+pub struct Transcribe {
+    @cli.Command(short: "m", help: "GGUF path or model name (parakeet, qwen, qwen-hk)")
+    model: str
+    @cli.Command(short: "l", default: "auto", help: "Language code, e.g. yue, en or auto")
+    language: str
+    @cli.Command(help: "Replay in real time and print replaceable previews to stderr")
+    live: bool
+    @cli.Command(help: "Silero VAD GGUF for --live. Skip recognition if no speech is detected")
+    vad: Option<str>
+    @cli.Command(positional: true, help: "16 kHz mono WAV file")
+    file: str
+}
+
+priv fn decode(data: [u8]) -> Vec<f32> fails { transcribe.Error } {
+    let wav = try {
+        audio.decode_wav_mono(data)?
+    } catch {
+        audio.Error { detail } => fail transcribe.Error { message: detail }
+    }
+    if wav.sample_rate != 16_000 || wav.source_channels != 1 || wav.samples.is_empty() {
+        fail transcribe.Error { message: "expected a nonempty 16 kHz mono WAV file" }
+    }
+    wav.samples
+}
+
+priv fn play(mut session: transcribe.Session, pcm: [f32], language: str) -> transcribe.Snapshot
+    needs { std.sys.Clock, std.sys.Stdio, transcribe.Backend } fails { transcribe.Error, std.sys.IoError } {
+    let _ = session.begin(language, .Live)?
+    let start = std.perf.now_ns()
+    let offset: u64 = 0
+    loop {
+        let end = std.num.min(offset + 320, pcm.len())
+        let deadline = start + end * 1_000_000_000 / transcribe.SAMPLE_RATE
+        let now = std.perf.now_ns()
+        if now < deadline { std.sys.Clock.sleep(std.time.nanos(deadline - now)) }
+        if end == pcm.len() { return session.finish(pcm[offset..end])? }
+        session.feed(pcm[offset..end])?
+        if session.poll()? is .Some(preview) {
+            std.sys.Stdio.write_err_bytes("${preview.text}\n")?
+        }
+        offset = end
+        continue
+    }
+}
+
+priv fn detector(path: str) -> Vec<u8> needs { std.sys.Fs } fails { transcribe.Error, std.sys.IoError } {
+    let file = std.sys.Fs.open(path, .Read)?
+    defer std.sys.Fs.close_quiet(move file)
+    let len = std.sys.Fs.stat_fd(file)?.len
+    if len == 0 || len > 64 * 1024 * 1024 {
+        fail transcribe.Error { message: "expected a Silero VAD GGUF up to 64 MiB" }
+    }
+    let buf = std.bytes.Bytes.new()
+    let _ = std.sys.Fs.read_at(file, 0, len, mut buf)?
+    std.bytes.Bytes.into_vec(move buf)
+}
+
+priv fn run(args: Transcribe)
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Threads, std.sys.Env,
+        std.sys.Process, std.sys.Signals, transcribe.Backend }
+    fails { transcribe.Error, std.sys.IoError } {
+    if !args.live && args.vad is .Some { fail transcribe.Error { message: "--vad requires --live" } }
+    let pcm = decode(std.sys.Fs.read(args.file)?)?
+    let vad: Option<Vec<u8>> = if args.vad is .Some(path) { .Some(detector(path)?) } else { .None }
+    let model = transcribe.Model.open(model_path(args.model)?)?
+    defer transcribe.Model.close(move model)
+    let session = if vad is .Some(bytes) {
+        model.session(.Some(bytes.view_of()))?
+    } else { model.session()? }
+    defer transcribe.Session.close(move session)
+    let result = if args.live {
+        play(mut session, pcm, args.language)?
+    } else {
+        session.transcribe(pcm, args.language)?
+    }
+    std.sys.Stdio.write_out("${result.text}\n")?
+}
+
+pub fn command() -> u8 needs {
+    transcribe.Backend, std.sys.Threads, std.sys.Fs, std.sys.Clock,
+    std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Signals
+} {
+    try {
+        let argv = std.os.args()
+        if !argv.is_empty() && argv[0] == "models" {
+            manage(cli.parse<Models>(argv.slice(1, argv.len()))?)?
+        } else {
+            run(cli.parse<Transcribe>(argv)?)?
+        }
+        0
+    } catch {
+        transcribe.Error { message, kind } => {
+            std.sys.Stdio.eprintln("transcribe: $message")
+            if kind is .Cancelled { 130 } else { 1 }
+        }
+        std.sys.IoError { path, kind } => {
+            std.sys.Stdio.eprintln("transcribe: $path: ${kind.message()}")
+            1
+        }
+        u => cli.report(move u)
+    }
+}
+
+test "parse a Cantonese hint" {
+    let a = cli.parse<Transcribe>(["-m", "speech.gguf", "--live", "--language", "yue", "clip.wav"])?
+    assert a.language == "yue" && a.live
+    assert a.file == "clip.wav"
+    let b = cli.parse<Transcribe>(["--model", "speech.gguf", "clip.wav"])?
+    assert b.language == "auto" && !b.live && b.vad is .None
+    let c = cli.parse<Transcribe>(["-m", "speech.gguf", "--live", "--vad", "vad.gguf", "clip.wav"])?
+    assert c.live && c.vad is .Some(path) && path == "vad.gguf"
+    assert (try cli.parse<Transcribe>(["clip.wav"])) is .Err
+    assert (try cli.parse<Transcribe>(["-m", "model", "one.wav", "two.wav"])) is .Err
+}
+
+test "WAV input preserves PCM and rejects implicit downmix or resampling" {
+    let wav = audio.encode_wav_pcm16([-32768, 0, 8192], 16_000, 1)?
+    let pcm = decode(wav)?
+    assert pcm.len() == 3 && pcm[0] == -1.0 && pcm[1] == 0.0 && pcm[2] == 0.25
+    let stereo = audio.encode_wav_pcm16([3, 4], 16_000, 2)?
+    let slow = audio.encode_wav_pcm16([0], 8000, 1)?
+    assert (try decode(stereo)) is .Err
+    assert (try decode(slow)) is .Err
+    assert (try decode(wav.view_of()[..wav.len() - 1])) is .Err
+    assert (try decode([])) is .Err
+}
+
+test "a streamed WAV still needs complete mono PCM frames" {
+    let wav = audio.encode_wav_pcm16([-16_384, 8192], 16_000, 1)?
+    // Non-seekable encoders leave both RIFF and data sizes unknown.
+    for i in 0..4 {
+        wav[4 + i] = 255
+        wav[40 + i] = 255
+    }
+    assert decode(wav)?.view_of().eq([-0.5, 0.25])
+    assert (try decode(wav[..wav.len() - 1])) is .Err
+    wav[32] = 4 // A mono PCM16 frame is two bytes.
+    assert (try decode(wav)) is .Err
+}

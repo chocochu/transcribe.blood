@@ -1,0 +1,85 @@
+/// Builds the site: `pages OUT_DIR [ORIGIN] [BASE_PATH]`. The origin, such as https://example.com,
+/// turns on canonical links, the share image and the sitemap.
+namespace pages
+
+priv fn missing(links: Links) -> web.Document {
+    let doc = page(links, "", "Not found | transcribe.blood", "This page doesn’t exist.", { v =>
+        v.section { v =>
+            v.class("lede")
+            v.div { v =>
+                v.class("wrap")
+                v.h1 { v => v.text("Nothing to hear here") }
+                v.p { v =>
+                    v.class("lead")
+                    v.text("This page doesn’t exist.")
+                }
+                v.p { v =>
+                    v.class("actions")
+                    button(mut v, links.home, "Back to the start", false)
+                }
+            }
+        }
+    })
+    doc.head.canonical = ""
+    doc.head.robots = "noindex"
+    doc.in_sitemap = false
+    doc
+}
+
+priv fn build() needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    let args = std.os.args()
+    let out = args.get_cloned(0) ?? "dist"
+    let base = web.trim_trailing_slash(args.get_cloned(2) ?? "")
+    let site = if base.is_empty() { web_build.Site.new(out) } else { web_build.Site.for_subpath(out, base) }
+    site.origin = web.trim_trailing_slash(args.get_cloned(1) ?? "")
+    site.public_dir = "public"
+    site.runtime_file = "vendor/blood-dom.min.js"
+    site.emit_manifest = true
+    site.manifest_path = "target/build-manifest.json"
+
+    let links = Links {
+        home: site.url("/")
+        install: site.url("/install/")
+        benchmarks: site.url("/benchmarks/")
+        base_trials: site.add_asset("qwen-live.tsv", "../bench/m4/qwen-live.tsv")?
+        live_trials: site.add_asset("dictation-$BUILD_ID.tsv", "../bench/results/rc-live.tsv")?
+        file_trials: site.add_asset("transcription-$BUILD_ID.tsv", "../bench/results/rc-api.tsv")?
+        file_totals: site.add_asset("file-totals-$BUILD_ID.tsv", "../bench/results/rc-full.tsv")?
+        checkpoint_trials: site.add_asset("checkpoints-$BUILD_ID.tsv", "../bench/results/rc-checkpoints.tsv")?
+        preview_trials: site.add_asset("preview-latency.tsv", "../bench/m4/preview-latency.tsv")?
+        css: site.add_asset("styles.css", "styles.css")?
+        wasm: site.add_asset("replay.wasm", "target/replay.wasm")?
+        audio: site.add_asset("blood-audio.js", "vendor/blood-audio.min.js")?
+        web_license: site.add_asset("blood-web-LICENSE.txt", "vendor/LICENSE")?
+        design_license: site.add_asset("llama.blood-LICENSE.txt", "vendor/llama.blood-LICENSE")?
+        font_license: site.url("/fonts/OFL.txt")
+        license: site.add_asset("transcribe.blood-LICENSE.txt", "../LICENSE")?
+        english: site.url("/voices/english.mp3")
+        icon: site.url("/favicon.svg")
+        font_display: site.url("/fonts/special-gothic-expanded-one.woff2")
+        font_text: site.url("/fonts/special-gothic.woff2")
+        font_han: site.url("/fonts/chiron-hei-hk-black.woff2")
+        share: site.url("/share.png")
+        origin: site.origin.clone()
+    }
+    site.add_page("/", home(links))
+    site.add_page("/install/", install(links))
+    site.add_page("/benchmarks/", benchmarks(links))
+    site.add_page("/404.html", missing(links))
+    let report = site.build()?
+    std.sys.Stdio.write_out(report.format_table())?
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try {
+            build()?
+            0
+        } catch {
+            std.sys.IoError { path, kind } => {
+                std.sys.Stdio.eprintln("site: $path: ${kind.message()}")
+                1
+            }
+        }
+    }
+}

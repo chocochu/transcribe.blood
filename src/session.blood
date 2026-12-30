@@ -1,0 +1,226 @@
+namespace transcribe
+
+@derive(Copy, Eq, Show)
+pub enum Mode {
+    /// One decode of the complete recording.
+    Offline
+    /// Replaceable previews, then a full-recording final.
+    Live
+    /// Buffered streaming with a direct flush. The final can differ from offline.
+    Stream
+}
+
+/// Replace the entire displayed hypothesis on each revision. Times are on
+/// the monotonic clock from std.perf.now_ns(). Samples count the entire prefix.
+@derive(std.Json)
+pub struct Snapshot {
+    pub utterance: u64
+    pub revision: u64
+    pub is_final: bool
+    pub text: str
+    pub language: str
+    pub samples: u64
+    pub queued_ns: u64
+    pub started_ns: u64
+    pub ready_ns: u64
+    pub preview_in_flight: bool
+}
+
+pub linear struct Session {
+    priv model: Model
+    priv worker: Worker
+    priv filtered: bool
+}
+
+@derive(Copy, Eq)
+priv enum Phase { Idle, Recording, Released, Ready }
+
+/// One outstanding request and one unread result. Offline and Live retain
+/// the recording for a full decode. Stream only queues undelivered PCM.
+priv struct State {
+    phase: Phase = .Idle
+    id: u64 = 0
+    mode: Mode = .Offline
+    listening: bool = false
+    buffered: bool = false
+    reuse_preview: bool = false
+    language: str = ""
+    limit: u64 = 0
+    pcm: Vec<f32> = []
+    sent: u64 = 0
+    queued: Option<u64> = .None
+    busy: bool = false
+    preview_in_flight: bool = false
+    revision: u64 = 0
+    last: Transcript = Transcript { text: "", language: "" }
+    recognized: u64 = 0
+    latest: Option<Snapshot> = .None
+    failure: Option<Error> = .None
+}
+
+priv fn received(st: State) -> u64 {
+    if st.mode == .Stream { st.sent + st.pcm.len() } else { st.pcm.len() }
+}
+
+// PCM is append-only. The model and language are fixed until this State is discarded.
+priv fn exact_preview(st: State, samples: u64) -> bool {
+    st.reuse_preview && samples != 0 && samples == st.pcm.len()
+}
+
+/// Starts a fresh recording. "auto" selects a monolingual model's sole language.
+pub fn Session.begin(mut s: Session, language: str = "auto", mode: Mode = .Offline) -> u64 fails { Error } {
+    let c = s.model.capabilities()
+    let hint = resolve(c, language)?
+    let buffered = c.preview == .Buffered
+    if mode == .Live && c.preview == .Disabled {
+        fail Error { message: "this model supports offline transcription only" }
+    }
+    if mode == .Stream && !buffered {
+        fail Error { message: "this model has no native stream" }
+    }
+    std.sync.Shared.with_mutex(s.worker.state, { mut st =>
+        if st.phase != .Idle { fail Error { message: "recording already active" } }
+        st = State {
+            phase: .Recording
+            id: std.sync.next_unique_id()
+            language: move hint
+            mode, buffered
+            listening: s.filtered && mode == .Live
+            reuse_preview: mode == .Live && c.preview == .Periodic && c.exact_preview
+            limit: c.max_samples
+        }
+        st.id
+    })
+}
+
+priv fn clear(mut st: State, decoder: std.sync.Shared<Decoder>) needs { Backend } {
+    if st.busy { signal(decoder, true) }
+    st = State {}
+}
+
+/// Invalidate queued, running and unread work immediately. The next recording
+/// can start while the decoder finishes responding to the interrupt.
+pub fn Session.cancel(mut s: Session) needs { Backend } {
+    std.sync.Shared.with_mutex(s.worker.state) { mut st => clear(mut st, s.worker.decoder) }
+}
+
+pub fn Session.reset(mut s: Session) needs { Backend } {
+    s.cancel()
+}
+
+priv fn check_failure(mut st: State) fails { Error } {
+    if std.mem.take(mut st.failure) is .Some(e) {
+        st = State {}
+        fail e
+    }
+}
+
+priv fn due(st: State, before: u64) -> bool {
+    if st.mode == .Offline { return false }
+    let total = received(st)
+    if st.buffered {
+        let step = CHUNK_MS * SAMPLE_RATE / 1000
+        return total >= 2 * step && before / step != total / step
+    }
+    // Let a running preview publish before scheduling another. A voice
+    // check may find only silence, so queue the next prefix even if the
+    // caller pauses feeding as soon as speech arrives.
+    if st.busy && !st.listening { return false }
+    let step = 400 * SAMPLE_RATE / 1000
+    total > before && st.queued is .None && st.sent / step != total / step
+}
+
+// Return whether the worker needs to wake for a final. Keep the request
+// queued while an exact preview is running in case it doesn't reach EOS.
+priv fn queue_final(mut st: State, decoder: std.sync.Shared<Decoder>) -> bool needs { Backend } {
+    st.phase = .Released
+    st.latest = .None
+    st.preview_in_flight = st.busy && !st.listening
+    if exact_preview(st, st.recognized) {
+        let now = std.perf.now_ns()
+        let last = std.mem.replace(mut st.last, Transcript { text: "", language: "" })
+        let samples = st.recognized
+        let _ = deliver(mut st, move last, samples, now, now)
+        return false
+    }
+    if st.preview_in_flight && st.mode != .Stream && !exact_preview(st, st.sent) { signal(decoder, true) }
+    st.queued = .Some(std.perf.now_ns())
+    true
+}
+
+priv fn submit(w: Worker, pcm: [f32], release: bool) needs { Backend } fails { Error } {
+    let wake = std.sync.Shared.with_mutex(w.state, { mut st =>
+        check_failure(mut st)?
+        if st.phase != .Recording { fail Error { message: "no active recording" } }
+        let before = received(st)
+        if pcm.len() > st.limit - before || (release && before == 0 && pcm.is_empty()) {
+            clear(mut st, w.decoder)
+            fail Error { message: "invalid recording length" }
+        }
+        st.pcm.reserve(pcm.len())
+        for sample in pcm {
+            if !std.f32.is_finite(sample) {
+                clear(mut st, w.decoder)
+                fail Error { message: "non-finite audio sample" }
+            }
+            st.pcm.push(sample)
+        }
+        if release { return queue_final(mut st, w.decoder) }
+        if due(st, before) {
+            st.queued = .Some(std.perf.now_ns())
+            true
+        } else {
+            // Bound preparation to active offline capture. A queued
+            // recognition job always takes precedence over a hint.
+            let step = 400 * SAMPLE_RATE / 1000
+            st.mode == .Offline && before / step != received(st) / step
+        }
+    })
+    if wake { let _ = w.wake.try_send(1u8) }
+}
+
+/// Append 16 kHz mono float samples. Does not wait for inference.
+pub fn Session.feed(mut s: Session, pcm: [f32]) needs { Backend } fails { Error } {
+    submit(s.worker, pcm, false)?
+}
+
+/// Submit the last (possibly partial) frame and stop scheduling previews atomically.
+/// Use poll to receive the final or cancel to invalidate it.
+pub fn Session.request_final(mut s: Session, tail: [f32] = []) needs { Backend } fails { Error } {
+    submit(s.worker, tail, true)?
+}
+
+/// Consume the latest snapshot once. Superseded revisions are skipped.
+pub fn Session.poll(mut s: Session) -> Option<Snapshot> fails { Error } {
+    std.sync.Shared.with_mutex(s.worker.state, { mut st =>
+        check_failure(mut st)?
+        let result = std.mem.take(mut st.latest)
+        if st.phase == .Ready { st = State {} }
+        result
+    })
+}
+
+/// Request the authoritative final and wait for it on the calling thread.
+pub fn Session.finish(mut s: Session, tail: [f32] = []) -> Snapshot needs { Backend } fails { Error } {
+    s.request_final(tail)?
+    loop {
+        if s.poll()? is .Some(result) { return result }
+        if (try s.worker.done.recv()) is .Err {
+            s.cancel()
+            fail Error { message: "recognition worker stopped" }
+        }
+        continue
+    }
+}
+
+pub fn Session.transcribe(mut s: Session, pcm: [f32], language: str = "auto") -> Snapshot needs { Backend } fails { Error } {
+    let _ = s.begin(language)?
+    s.finish(pcm)?
+}
+
+pub fn Session.close(move s: Session) needs { Backend } {
+    s.cancel()
+    let Session { model, worker, filtered: _ } = move s
+    stop_worker(move worker)
+    Model.close(move model)
+}

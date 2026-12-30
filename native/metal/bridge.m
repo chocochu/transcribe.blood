@@ -1,0 +1,465 @@
+// Adapted from llama.blood's Metal bridge and blood-metal (MIT).
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+// Link Apple frameworks via Mach-O autolink for executables and static libraries.
+__asm__(".linker_option \"-framework\", \"Metal\"\n"
+        ".linker_option \"-framework\", \"Foundation\"\n");
+#include <errno.h>
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+static const char source[] = {
+#embed "kernels/matmul.metal"
+    , '\n',
+#embed "kernels/encoder.metal"
+    , '\n',
+#embed "kernels/decoder.metal"
+    , '\n',
+#embed "kernels/conformer.metal"
+    , '\n',
+#embed "../whisperenc/encoder.metal"
+    , '\n',
+#embed "../whisper/decoder.metal"
+    , 0
+};
+
+// The two @repr(C) records in metal.blood.
+typedef struct { uint64_t raw, off; } View;
+typedef struct { uint64_t start_ns, end_ns; } Span;
+
+@interface ASRPipeline : NSObject {
+@public
+    id<MTLComputePipelineState> state;
+    NSUInteger count, alignment[31], size[31];
+    uint32_t writes;
+}
+@end
+@implementation ASRPipeline @end
+
+@interface ASRGpu : NSObject {
+@public
+    id<MTLCommandQueue> queue;
+    id<MTLLibrary> library;
+    NSMutableDictionary<NSString *, ASRPipeline *> *pipelines;
+    bool log_times;
+    id<MTLBuffer> scratch;
+}
+@end
+@implementation ASRGpu @end
+
+@interface ASRBuffer : NSObject {
+@public
+    id<MTLBuffer> storage;
+    size_t length; // File size before rounding up to the page boundary.
+    bool read_only;
+    id<MTLResidencySet> residency;
+    ASRGpu *owner;
+}
+@end
+@implementation ASRBuffer
+- (void)dealloc {
+    [residency endResidency];
+    if (owner && storage) {
+        @synchronized (owner) {
+            if (storage.length > owner->scratch.length) owner->scratch = storage;
+        }
+    }
+}
+@end
+
+@interface ASRBatch : NSObject {
+@public
+    ASRGpu *gpu;
+    id<MTLCommandBuffer> commands;
+    id<MTLComputeCommandEncoder> encoder;
+    bool parallel;
+    bool barrier;
+}
+@end
+@implementation ASRBatch
+- (void)dealloc {
+    // Cancellation or a failed dispatch can drop an unsubmitted batch.
+    [encoder endEncoding];
+}
+@end
+
+static _Thread_local char message[2048];
+
+typedef enum { ASR_BACKEND, ASR_OOM, ASR_CANCELLED } ASRError;
+static _Thread_local ASRError last_kind;
+
+static int32_t failed(ASRError kind, const char *text) {
+    last_kind = kind;
+    strlcpy(message, text ?: "unknown Metal error", sizeof message);
+    return -1;
+}
+
+static int32_t fail(const char *text) { return failed(ASR_BACKEND, text); }
+
+uint64_t asr_last_error(uint8_t *dst, size_t cap, uint32_t *kind) {
+    *kind = last_kind;
+    size_t n = MIN(strlen(message), cap);
+    if (n) memcpy(dst, message, n);
+    return n;
+}
+
+static uint64_t keep(id object) { return (uint64_t)(__bridge_retained void *)object; }
+#define OBJ(T, h) ((__bridge T *)(void *)(h))
+
+void asr_release(uint64_t h) {
+    @autoreleasepool {
+        id object = (__bridge_transfer id)(void *)h;
+        (void)object;
+    }
+}
+
+uint64_t asr_open(void) {
+    @autoreleasepool {
+        id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+        if (!device || ![device supportsFamily:MTLGPUFamilyApple7]) {
+            fail("an Apple Silicon Metal device is required");
+            return 0;
+        }
+        ASRGpu *g = [ASRGpu new];
+        const char *log_times = getenv("TRANSCRIBE_BLOOD_GPU_TIMES");
+        g->log_times = log_times && strcmp(log_times, "1") == 0;
+        g->queue = [device newCommandQueue];
+        if (!g->queue) { fail("cannot create Metal command queue"); return 0; }
+        NSError *error = nil;
+        MTLCompileOptions *options = [MTLCompileOptions new];
+        options.languageVersion = MTLLanguageVersion3_2;
+        g->library = [device newLibraryWithSource:@(source) options:options error:&error];
+        if (!g->library) { fail(error.localizedDescription.UTF8String ?: "Metal compilation failed"); return 0; }
+        g->pipelines = [NSMutableDictionary new];
+        return keep(g);
+    }
+}
+
+uint64_t asr_map_file(uint64_t gpu, const uint8_t *path, size_t len, uint64_t *file_len, int32_t no_mmap) {
+    @autoreleasepool {
+        char p[PATH_MAX];
+        if (!len || len >= sizeof p || memchr(path, 0, len)) { fail("invalid model path"); return 0; }
+        memcpy(p, path, len);
+        p[len] = 0;
+        int fd = open(p, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+        if (fd < 0) { fail(strerror(errno)); return 0; }
+        struct stat st;
+        if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_size <= 0) {
+            close(fd);
+            fail("expected a nonempty regular file");
+            return 0;
+        }
+        id<MTLDevice> device = OBJ(ASRGpu, gpu)->queue.device;
+        size_t page = getpagesize();
+        size_t bytes = ((size_t)st.st_size + page - 1) & ~(page - 1);
+        if (bytes > device.maxBufferLength) {
+            close(fd);
+            fail("file exceeds Metal buffer limit");
+            return 0;
+        }
+        ASRBuffer *b = [ASRBuffer new];
+        if (no_mmap) {
+            b->storage = [device newBufferWithLength:bytes options:MTLResourceStorageModeShared];
+            if (!b->storage) { close(fd); failed(ASR_OOM, "cannot allocate model buffer"); return 0; }
+            // Read straight into unified memory. Darwin limits each read to INT_MAX.
+            uint8_t *dst = b->storage.contents;
+            size_t left = (size_t)st.st_size;
+            while (left) {
+                ssize_t n = read(fd, dst, MIN(left, (size_t)INT_MAX));
+                if (n < 0 && errno == EINTR) continue;
+                if (n <= 0) {
+                    int err = errno;
+                    close(fd);
+                    fail(n < 0 ? strerror(err) : "short read of model weights");
+                    return 0;
+                }
+                left -= (size_t)n;
+                dst += n;
+            }
+            close(fd);
+        } else {
+            void *base = mmap(NULL, bytes, PROT_READ, MAP_PRIVATE, fd, 0);
+            int err = errno;
+            close(fd);
+            if (base == MAP_FAILED) { fail(strerror(err)); return 0; }
+            b->storage = [device newBufferWithBytesNoCopy:base length:bytes
+                options:MTLResourceStorageModeShared
+                deallocator:^(void *ptr, NSUInteger size) { munmap(ptr, size); }];
+            if (!b->storage) {
+                munmap(base, bytes);
+                fail("cannot map file into Metal buffer");
+                return 0;
+            }
+        }
+        b->read_only = true;
+        *file_len = b->length = st.st_size;
+        return keep(b);
+    }
+}
+
+// The recognition worker exclusively owns the file. Residency is a hint
+// and a device that declines it can still bind the buffer as usual.
+void asr_prepare(uint64_t raw) {
+    @autoreleasepool {
+        ASRBuffer *b = OBJ(ASRBuffer, raw);
+        if (!b->read_only) return;
+        if (!b->residency) {
+            MTLResidencySetDescriptor *desc = [MTLResidencySetDescriptor new];
+            desc.initialCapacity = 1;
+            b->residency = [b->storage.device newResidencySetWithDescriptor:desc error:NULL];
+            [b->residency addAllocation:b->storage];
+            [b->residency commit];
+        }
+        [b->residency requestResidency];
+    }
+}
+
+uint64_t asr_buffer(uint64_t gpu, uint64_t bytes, int32_t scratch) {
+    @autoreleasepool {
+        id<MTLDevice> device = OBJ(ASRGpu, gpu)->queue.device;
+        if (!bytes || bytes > device.maxBufferLength) { fail("invalid Metal buffer size"); return 0; }
+        ASRBuffer *b = [ASRBuffer new];
+        // Check out one spare per model, dropping undersized storage before
+        // allocating its replacement. Oversize requests are never retained.
+        if (scratch) {
+            ASRGpu *g = OBJ(ASRGpu, gpu);
+            if (bytes <= 80 * 1024 * 1024) b->owner = g;
+            @synchronized (g) {
+                if (g->scratch.length >= bytes) b->storage = g->scratch;
+                g->scratch = nil;
+            }
+        }
+        if (!b->storage) {
+            b->storage = [device newBufferWithLength:bytes options:MTLResourceStorageModeShared];
+        }
+        if (!b->storage) { failed(ASR_OOM, "Metal buffer allocation failed"); return 0; }
+        b->length = bytes;
+        return keep(b);
+    }
+}
+
+static bool fits(ASRBuffer *b, uint64_t off, size_t bytes) {
+    return off <= b->length && bytes <= b->length - off;
+}
+
+int32_t asr_read(uint64_t raw, uint64_t off, uint8_t *dst, size_t len) {
+    ASRBuffer *b = OBJ(ASRBuffer, raw);
+    if (!fits(b, off, len)) return fail("Metal read out of bounds");
+    if (len) memcpy(dst, (const uint8_t *)b->storage.contents + off, len);
+    return 0;
+}
+
+int32_t asr_write(uint64_t raw, uint64_t off, const uint8_t *src, size_t len) {
+    ASRBuffer *b = OBJ(ASRBuffer, raw);
+    if (b->read_only) return fail("cannot write to model weights");
+    if (!fits(b, off, len)) return fail("Metal write out of bounds");
+    if (len) memcpy((uint8_t *)b->storage.contents + off, src, len);
+    return 0;
+}
+
+int32_t asr_read_f32(uint64_t raw, uint64_t off, float *dst, size_t n) {
+    return asr_read(raw, off, (uint8_t *)dst, n * sizeof(float));
+}
+
+int32_t asr_write_f32(uint64_t raw, uint64_t off, const float *src, size_t n) {
+    return asr_write(raw, off, (const uint8_t *)src, n * sizeof(float));
+}
+
+// C clients install a run-scoped callback on the synchronous caller's thread.
+// Poll before encoding any more work. The asynchronous Blood session uses
+// its own stop flag and never calls back into its client from this thread.
+static _Thread_local bool (*abort_callback)(void *);
+static _Thread_local void *abort_data;
+
+void asr_set_abort_callback(bool (*cb)(void *), void *user_data) {
+    abort_callback = cb;
+    abort_data = user_data;
+}
+
+static uint64_t start_batch(uint64_t gpu, bool concurrent) {
+    if (abort_callback && abort_callback(abort_data)) {
+        failed(ASR_CANCELLED, "cancelled");
+        return 0;
+    }
+    @autoreleasepool {
+        ASRBatch *b = [ASRBatch new];
+        b->gpu = OBJ(ASRGpu, gpu);
+        // Retain bound resources through completion, even if Blood frees a temporary
+        // after encoding its last use. Overlapping dispatches use explicit barriers.
+        b->commands = [b->gpu->queue commandBuffer];
+        b->parallel = concurrent;
+        b->encoder = [b->commands computeCommandEncoderWithDispatchType:concurrent ? MTLDispatchTypeConcurrent : MTLDispatchTypeSerial];
+        if (!b->encoder) { fail("cannot create Metal compute encoder"); return 0; }
+        return keep(b);
+    }
+}
+
+uint64_t asr_begin(uint64_t gpu) { return start_batch(gpu, false); }
+uint64_t asr_overlap(uint64_t gpu) { return start_batch(gpu, true); }
+void asr_independent(uint64_t enc) { OBJ(ASRBatch, enc)->barrier = false; }
+
+static ASRPipeline *pipeline(ASRGpu *g, NSString *name) {
+    @synchronized (g) {
+        ASRPipeline *p = g->pipelines[name];
+        if (p) return p;
+        id<MTLFunction> fn = [g->library newFunctionWithName:name];
+        if (!fn) { fail([@"unknown Metal kernel " stringByAppendingString:name].UTF8String); return nil; }
+        NSError *error = nil;
+        MTLComputePipelineReflection *info = nil;
+        p = [ASRPipeline new];
+        p->state = [g->queue.device newComputePipelineStateWithFunction:fn
+            options:MTLPipelineOptionBindingInfo reflection:&info error:&error];
+        if (!p->state) { fail(error.localizedDescription.UTF8String ?: "cannot create Metal pipeline"); return nil; }
+        for (id<MTLBinding> binding in info.bindings) {
+            if (binding.type != MTLBindingTypeBuffer) continue;
+            id<MTLBufferBinding> buf = (id<MTLBufferBinding>)binding;
+            NSUInteger i = buf.index;
+            if (i >= 31) { fail("invalid Metal buffer index"); return nil; }
+            p->count = MAX(p->count, i + 1);
+            p->alignment[i] = MAX(buf.bufferAlignment, 1);
+            p->size[i] = MAX(buf.bufferDataSize, 1);
+            if (buf.access != MTLBindingAccessReadOnly) p->writes |= 1u << i;
+        }
+        g->pipelines[name] = p;
+        return p;
+    }
+}
+
+static int32_t encode(ASRBatch *b, NSString *name, const View *views, size_t count,
+                      const uint32_t *args, size_t words, const uint32_t *groups, const uint32_t *threads) {
+    if (!b->encoder) return fail("Metal batch already submitted");
+    ASRPipeline *p = pipeline(b->gpu, name);
+    if (!p) return -1;
+    if (count > 31 || count + (words != 0) != p->count || words > 1024 ||
+        (words && (words * 4 < p->size[count] || (p->writes & (1u << count))))) {
+        return fail([@"invalid arguments for " stringByAppendingString:name].UTF8String);
+    }
+    NSUInteger limit = p->state.maxTotalThreadsPerThreadgroup;
+    for (size_t i = 0; i < 3; ++i) {
+        if (!threads[i] || threads[i] > limit || !groups[i] || groups[i] > UINT32_MAX / threads[i])
+            return fail("invalid Metal dispatch dimensions");
+        limit /= threads[i];
+    }
+    for (size_t i = 0; i < count; ++i) {
+        ASRBuffer *buf = OBJ(ASRBuffer, views[i].raw);
+        if (!p->alignment[i] || views[i].off % p->alignment[i] || !fits(buf, views[i].off, p->size[i]) ||
+            (buf->read_only && (p->writes & (1u << i)))) {
+            return fail([@"invalid buffer binding for " stringByAppendingString:name].UTF8String);
+        }
+    }
+    if (b->barrier) [b->encoder memoryBarrierWithScope:MTLBarrierScopeBuffers];
+    b->barrier = b->parallel;
+    [b->encoder setComputePipelineState:p->state];
+    for (size_t i = 0; i < count; ++i) {
+        [b->encoder setBuffer:OBJ(ASRBuffer, views[i].raw)->storage offset:views[i].off atIndex:i];
+    }
+    if (words) [b->encoder setBytes:args length:words * 4 atIndex:count];
+    [b->encoder dispatchThreadgroups:MTLSizeMake(groups[0], groups[1], groups[2])
+              threadsPerThreadgroup:MTLSizeMake(threads[0], threads[1], threads[2])];
+    return 0;
+}
+
+int32_t asr_dispatch(uint64_t enc, const uint8_t *name, size_t len, const View *views, size_t count,
+                     const uint32_t *args, size_t words, const uint32_t *groups, const uint32_t *threads) {
+    @autoreleasepool {
+        if (!len || memchr(name, 0, len)) return fail("invalid Metal kernel name");
+        NSString *key = [[NSString alloc] initWithBytes:name length:len encoding:NSUTF8StringEncoding];
+        return encode(OBJ(ASRBatch, enc), key, views, count, args, words, groups, threads);
+    }
+}
+
+static bool matrix_fits(View v, size_t rows, size_t stride) {
+    ASRBuffer *b = OBJ(ASRBuffer, v.raw);
+    return v.off <= b->length && rows <= (b->length - v.off) / stride;
+}
+
+// After matrix_fits, both ends are bounded by their buffers' byte lengths.
+static bool overlap(View a, size_t bytes_a, View b, size_t bytes_b) {
+    return a.raw == b.raw && a.off < b.off + bytes_b && b.off < a.off + bytes_a;
+}
+
+int32_t asr_matmul(uint64_t enc, const View *w, uint32_t kind, const View *x, const View *y,
+                   uint32_t k, uint32_t n, uint32_t m) {
+    @autoreleasepool {
+        if (!k || !n || !m || (kind == 8 && k % 32)) return fail("invalid matrix dimensions");
+        if (kind != 0 && kind != 1 && kind != 8) return fail("unsupported matrix type");
+        size_t stride = kind == 8 ? (size_t)(k / 32) * 34 : (size_t)k * (kind == 1 ? 2 : 4);
+        size_t x_stride = (size_t)k * 4, y_stride = (size_t)n * 4;
+        if (!matrix_fits(*w, n, stride) || !matrix_fits(*x, m, x_stride) ||
+            !matrix_fits(*y, m, y_stride) || w->off % (kind == 0 ? 4 : 2))
+            return fail("invalid matrix buffer range or alignment");
+        if (overlap(*y, m * y_stride, *w, n * stride) || overlap(*y, m * y_stride, *x, m * x_stride))
+            return fail("matrix output overlaps input");
+        View views[] = {*w, *x, *y};
+        uint32_t args[] = {k, n, m};
+        uint32_t cols = 2, rows = 1, lanes = 128;
+        NSString *key;
+        // Match the reference's reduction order. Short batches split K in
+        // float. Larger ones round both operands to half, accumulating in float.
+        uint32_t min_rows = kind == 8 ? 2 : kind == 1 ? 3 : 6;
+        uint32_t step = kind == 8 && m <= 8 ? 32 : 64;
+        if (m >= min_rows && m <= 16 && k % step == 0) {
+            rows = cols = 8;
+            lanes = n <= 64 ? 1024 : n <= 6144 ? 512 : 256;
+            while (lanes / 32 > k / step) lanes /= 2;
+            if (kind == 8 && lanes == 512) {
+                // Specialize the common 16-way K split without changing its reduction.
+                key = m <= 8 ? @"small_q8_block_16" : @"small_q8_16";
+                if (m > 8) cols = 16;
+            } else {
+                key = kind == 8 ? (m <= 8 ? @"small_q8_block" : @"small_q8") : kind == 1 ? @"small_f16" : @"small_f32";
+            }
+        } else if (m > 8 && k >= 32) {
+            key = kind == 8 ? @"mm_q8" : kind == 1 ? @"mm_f16" : @"mm_f32";
+            rows = 32;
+            cols = 64;
+            // Beyond six 24-row tiles, the extra weight passes can cost more
+            // than the padding. Prefer 24 rows whenever they already save work.
+            if (kind == 8 && m > 16 && m <= 6 * 24) {
+                uint32_t padded = (m + 31) / 32 * 32;
+                if ((m + 23) / 24 * 24 < padded) {
+                    key = @"mm_q8_24";
+                    rows = 24;
+                } else if (padded - m >= 16) {
+                    key = @"mm_q8_16";
+                    rows = 16;
+                }
+            }
+        } else {
+            key = kind == 8 ? @"mv_q8" : kind == 1 ? @"mv_f16" : @"mv_f32";
+            if (kind != 8 && m > 1 && k % 128 == 0) lanes = m == 2 && k % 256 == 0 ? 32 : 16;
+        }
+        uint32_t groups[] = {1 + (n - 1) / cols, 1 + (m - 1) / rows, 1};
+        uint32_t threads[] = {lanes, 1, 1};
+        return encode(OBJ(ASRBatch, enc), key, views, 3, args, 3, groups, threads);
+    }
+}
+
+uint64_t asr_commit(uint64_t enc) {
+    @autoreleasepool {
+        ASRBatch *b = OBJ(ASRBatch, enc);
+        if (!b->encoder) { fail("Metal batch already submitted"); return 0; }
+        [b->encoder endEncoding];
+        b->encoder = nil;
+        [b->commands commit];
+        // The encoder's caller may discard its handle before the wait.
+        return keep(b);
+    }
+}
+
+int32_t asr_wait(uint64_t pending, Span *span) {
+    @autoreleasepool {
+        ASRBatch *b = (__bridge_transfer ASRBatch *)(void *)pending;
+        id<MTLCommandBuffer> commands = b->commands;
+        [commands waitUntilCompleted];
+        if (commands.status != MTLCommandBufferStatusCompleted)
+            return fail(commands.error.localizedDescription.UTF8String ?: "Metal command buffer failed");
+        span->start_ns = (uint64_t)(commands.GPUStartTime * 1e9);
+        span->end_ns = (uint64_t)(commands.GPUEndTime * 1e9);
+        if (b->gpu->log_times)
+            fprintf(stderr, "gpu_interval %.9f %.9f\n", commands.GPUStartTime, commands.GPUEndTime);
+        return 0;
+    }
+}

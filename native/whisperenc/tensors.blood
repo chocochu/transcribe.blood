@@ -1,0 +1,62 @@
+namespace whisperenc
+
+priv fn norm(t: Map<str, weights.Tensor>, name: str, width: u32) fails { transcribe.Error } {
+    // The layer norm kernels consume aligned float4 vectors.
+    weights.require_tensor(t, "$name.weight", [width], false, 16)?
+    weights.require_tensor(t, "$name.bias", [width], false, 16)?
+}
+
+priv fn linear(t: Map<str, weights.Tensor>, name: str, input: u32, output: u32, bias: bool = true)
+    fails { transcribe.Error } {
+    let key = "$name.weight"
+    weights.require_tensor(t, key, [input, output], true)?
+    if bias { weights.require_tensor(t, "$name.bias", [output], false, 16)? }
+}
+
+priv fn attention(t: Map<str, weights.Tensor>, name: str, d: u32) fails { transcribe.Error } {
+    for op in ["q", "k", "v", "out"] { linear(t, "$name.$op", d, d, op != "k")? }
+}
+
+priv fn ffn(t: Map<str, weights.Tensor>, prefix: str, d: u32, f: u32) fails { transcribe.Error } {
+    norm(t, "$prefix.norm_ffn", d)?
+    linear(t, "$prefix.ffn.fc1", d, f)?
+    linear(t, "$prefix.ffn.fc2", f, d)?
+}
+
+priv fn directory(head: [u8], info: gguf.Info, hp: Config) -> Map<str, weights.Tensor> fails { transcribe.Error } {
+    // Nine frontend + encoder tensors, four decoder tensors, then blocks.
+    let count = 13 + 15 * hp.enc_n_layers.to_u64() + 24 * hp.dec_n_layers.to_u64()
+    if info.tensor_count != count {
+        fail transcribe.Error { message: "expected $count Whisper tensors, found ${info.tensor_count}" }
+    }
+    let (t, file_type) = weights.tensor_table(head, info)?
+    weights.check_preset(info, file_type, "Whisper")?
+    let d = hp.enc_d_model
+    weights.require_tensor(t, "frontend.mel_filterbank", [hp.fe_n_fft / 2 + 1, hp.fe_num_mels])?
+    weights.require_tensor(t, "frontend.window", [hp.fe_win_length])?
+    for i in 0..2 {
+        let input = if i == 0 { hp.enc_num_mel_bins } else { d }
+        weights.require_tensor(t, "enc.conv.$i.weight", [3, input, d])?
+        weights.require_tensor(t, "enc.conv.$i.bias", [d])?
+    }
+    weights.require_tensor(t, "enc.pos_emb.weight", [d, hp.enc_max_source_positions])?
+    norm(t, "enc.final_norm", d)?
+    for i in 0..hp.enc_n_layers {
+        let p = "enc.blocks.$i"
+        norm(t, "$p.norm_attn", d)?
+        attention(t, "$p.attn", d)?
+        ffn(t, p, d, hp.enc_ffn_dim)?
+    }
+    linear(t, "dec.token_embd", d, hp.dec_vocab_size, false)?
+    weights.require_tensor(t, "dec.pos_emb.weight", [d, hp.dec_max_target_positions], false, 16)?
+    norm(t, "dec.final_norm", d)?
+    for i in 0..hp.dec_n_layers {
+        let p = "dec.blocks.$i"
+        for part in ["self", "cross"] {
+            norm(t, "$p.norm_$part", d)?
+            attention(t, "$p.${part}_attn", d)?
+        }
+        ffn(t, p, d, hp.dec_ffn_dim)?
+    }
+    t
+}

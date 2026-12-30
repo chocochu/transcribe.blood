@@ -1,0 +1,89 @@
+namespace rnnt
+
+priv struct Layer {
+    priv wx: Vec<f32>
+    priv wh: Vec<f32>
+    priv bias: Vec<f32>
+}
+
+priv struct Projection {
+    priv weight: Vec<f32>
+    priv bias: Vec<f32>
+}
+
+/// Host weights shared by every offline decode and stream for this model.
+pub struct Network {
+    priv width: u64
+    priv hidden: u64
+    priv blank: u32
+    priv durations: Vec<u32> = []
+    priv embed: Vec<f32>
+    priv layers: Vec<Layer>
+    priv enc: Projection
+    priv pred: Projection
+    priv out: Projection
+}
+
+priv fn unpack(kind: u32, bytes: [u8]) -> Vec<f32> fails { transcribe.Error } {
+    if kind == 1 && bytes.len() % 2 == 0 {
+        return [std.f16.from_bits(std.bytes.load_u16_le(bytes, 2 * i)).to_f32() for i in 0..bytes.len() / 2]
+    }
+    if kind != 8 || bytes.len() % 34 != 0 {
+        fail transcribe.Error { message: "invalid packed RNN-T tensor (GGML type $kind)" }
+    }
+    // GGML Q8_0 stores one binary16 scale followed by 32 signed bytes.
+    let blocks = bytes.len() / 34
+    let data = Vec.filled<f32>(blocks * 32, 0.0)
+    for b in 0..blocks {
+        let off = b * 34
+        let scale = std.f16.from_bits(std.bytes.load_u16_le(bytes, off)).to_f32()
+        for i in 0..32 {
+            data[b * 32 + i] = scale * bytes[off + 2 + i].to_i8().to_f32()
+        }
+    }
+    data
+}
+
+// The model reader validates tensor shapes, extents and row alignment.
+priv fn read(file: metal.Buf, model: weights.Parakeet, name: str) -> Vec<f32>
+    needs { metal.Api } fails { transcribe.Error } {
+    let t = model.tensor(name)?
+    if t.ggml_type == 0 {
+        let data = Vec.filled<f32>(t.byte_len / 4, 0.0)
+        file.read_f32(t.off, mut data)?
+        return data
+    }
+    let packed = Vec.filled<u8>(t.byte_len, 0)
+    file.read(t.off, mut packed)?
+    unpack(t.ggml_type, packed)?
+}
+
+priv fn projection(file: metal.Buf, model: weights.Parakeet, name: str) -> Projection
+    needs { metal.Api } fails { transcribe.Error } {
+    Projection {
+        weight: read(file, model, "$name.weight")?
+        bias: read(file, model, "$name.bias")?
+    }
+}
+
+pub fn load(file: metal.Buf, model: weights.Parakeet) -> Network needs { metal.Api } fails { transcribe.Error } {
+    let layers: Vec<Layer> = []
+    for i in 0..model.hp.pred_n_layers {
+        layers.push(Layer {
+            wx: read(file, model, "pred.lstm.$i.Wx")?
+            wh: read(file, model, "pred.lstm.$i.Wh")?
+            bias: read(file, model, "pred.lstm.$i.bias")?
+        })
+    }
+    Network {
+        width: model.hp.enc_d_model.to_u64()
+        hidden: model.hp.pred_hidden.to_u64()
+        blank: model.hp.blank_id
+        durations: model.durations.clone()
+        embed: read(file, model, "pred.embed.weight")?
+        layers: move layers
+        enc: projection(file, model, "joint.enc")?
+        pred: projection(file, model, "joint.pred")?
+        out: projection(file, model, "joint.out")?
+    }
+}

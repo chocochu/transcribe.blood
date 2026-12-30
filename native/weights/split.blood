@@ -1,0 +1,76 @@
+namespace weights
+
+@derive(Copy, Eq)
+priv enum Class { Letters, Numbers, Space, Symbols }
+
+// GPT-2 groups digit runs and recognizes only lower-case contractions.
+// A single space may attach to the following word. Interior whitespace
+// before that space is emitted one scalar at a time by v0.6.0.
+priv fn gpt2_end(text: str, pos: u64, trailing: u64) -> u64 {
+    if pos >= trailing { return text.len() }
+    let tail: view str = text[pos..]
+    if tail.starts_with("'s") || tail.starts_with("'t") || tail.starts_with("'m") || tail.starts_with("'d") {
+        return pos + 2
+    }
+    if tail.starts_with("'re") || tail.starts_with("'ve") || tail.starts_with("'ll") { return pos + 3 }
+    let body = if text.byte(pos) == ' ' { pos + 1 } else { pos }
+    let first = std.text.decode_char(text, body)
+    let kind = classify(first.c)
+    if kind == .Space { return pos + std.text.decode_char(text, pos).len }
+    let end = body + first.len
+    while end < trailing {
+        let next = std.text.decode_char(text, end)
+        if classify(next.c) != kind { break }
+        end += next.len
+    }
+    end
+}
+
+// Qwen2 consumes one digit at a time, permits one non-numeric symbol
+// before a word, and can absorb CR/LF after a punctuation run.
+priv fn qwen_end(text: str, pos: u64) -> u64 {
+    if text.byte(pos) == '\'' && pos + 1 < text.len() {
+        let a = std.text.ascii_lower(text.byte(pos + 1))
+        if a == 's' || a == 't' || a == 'm' || a == 'd' { return pos + 2 }
+        if pos + 2 < text.len() {
+            let b = std.text.ascii_lower(text.byte(pos + 2))
+            if ((a == 'r' || a == 'v') && b == 'e') || (a == 'l' && b == 'l') { return pos + 3 }
+        }
+    }
+    let first = std.text.decode_char(text, pos)
+    let kind = classify(first.c)
+    let end = pos + first.len
+    if kind == .Numbers { return end }
+    if text.byte(pos) != '\r' && text.byte(pos) != '\n' {
+        while end < text.len() {
+            let c = std.text.decode_char(text, end)
+            if classify(c.c) != .Letters { break }
+            end += c.len
+        }
+        if kind == .Letters || end > pos + first.len { return end }
+    }
+    if kind == .Symbols || text.byte(pos) == ' ' {
+        while end < text.len() {
+            let c = std.text.decode_char(text, end)
+            if classify(c.c) != .Symbols { break }
+            end += c.len
+        }
+        if kind == .Symbols || end > pos + first.len {
+            while end < text.len() && (text.byte(end) == '\r' || text.byte(end) == '\n') { end += 1 }
+            return end
+        }
+    }
+    let newline = pos
+    let last = pos
+    end = pos
+    while end < text.len() {
+        let c = std.text.decode_char(text, end)
+        if classify(c.c) != .Space { break }
+        last = end
+        end += c.len
+        if text.byte(last) == '\r' || text.byte(last) == '\n' { newline = end }
+    }
+    if newline > pos { return newline }
+    if last > pos && end < text.len() { return last }
+    end
+}

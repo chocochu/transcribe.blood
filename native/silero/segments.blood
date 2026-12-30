@@ -1,0 +1,103 @@
+namespace silero
+
+/// Silero 6.2.3 defaults. A negative end threshold selects automatic hysteresis.
+@derive(Copy)
+pub struct Options {
+    pub threshold: f64 = 0.5
+    pub neg_threshold: f64 = -1.0
+    pub min_speech_ms: u32 = 250
+    pub min_silence_ms: u32 = 100
+    pub speech_pad_ms: u32 = 30
+    pub max_speech_ms: u32 = 0
+}
+
+@derive(Copy, Eq, Show)
+pub struct Segment {
+    pub start: u64
+    pub end: u64
+}
+
+priv const PER_MS: u64 = transcribe.SAMPLE_RATE / 1000
+
+priv fn validate(p: Options) fails { transcribe.Error } {
+    if !p.threshold.is_finite() || p.threshold < 0.0 || p.threshold > 1.0 ||
+        !p.neg_threshold.is_finite() || p.neg_threshold > p.threshold {
+        fail transcribe.Error { kind: .InvalidInput, message: "invalid Silero thresholds" }
+    }
+}
+
+@derive(Copy)
+priv struct Tracker {
+    active: bool = false
+    start: u64 = 0
+    low: u64 = 0
+    pause: u64 = 0
+    duration: u64 = 0
+}
+
+priv fn long_enough(t: Tracker, p: Options, end: u64) -> bool {
+    t.active && end - t.start > PER_MS * p.min_speech_ms.to_u64()
+}
+
+// Segment boundaries are in original samples. A low frame starts a possible
+// ending. Scores between the two thresholds neither start nor end a segment.
+priv fn track(mut t: Tracker, p: Options, at: u64, prob: f64) -> Option<Segment> {
+    if !t.active {
+        if prob >= p.threshold { t = Tracker { active: true, start: at } }
+        return .None
+    }
+    if prob >= p.threshold && t.low != 0 {
+        // Remember the first longest qualifying pause for a forced split.
+        let gap = at - t.low
+        if gap > 98 * PER_MS && gap > t.duration {
+            t.pause = t.low
+            t.duration = gap
+        }
+        t.low = 0
+    }
+    let split: Option<Segment> = .None
+    if p.max_speech_ms != 0 {
+        let max_len = transcribe.SAMPLE_RATE.to_f64() * (p.max_speech_ms.to_f64() / 1000.0) -
+            (FRAME + 2 * PER_MS * p.speech_pad_ms.to_u64()).to_f64()
+        if (at - t.start).to_f64() > max_len {
+            if t.duration == 0 {
+                let s = Segment { start: t.start, end: at }
+                t = Tracker {}
+                return .Some(s)
+            }
+            split = .Some(Segment { start: t.start, end: t.pause })
+            t = Tracker { active: true, start: t.pause + t.duration }
+        }
+    }
+    let neg = if p.neg_threshold < 0.0 { std.num.max(0.01, p.threshold - 0.15) } else { p.neg_threshold }
+    if prob < neg {
+        if t.low == 0 { t.low = at }
+        if at - t.low >= PER_MS * p.min_silence_ms.to_u64() {
+            if long_enough(t, p, t.low) { split = .Some(Segment { start: t.start, end: t.low }) }
+            t = Tracker {}
+        }
+    }
+    split
+}
+
+priv fn segments(probs: [f32], samples: u64, p: Options) -> Vec<Segment> {
+    let t = Tracker {}
+    let out: Vec<Segment> = []
+    for i in 0..probs.len() {
+        if track(mut t, p, i * FRAME, probs[i].to_f64()) is .Some(s) { out.push(s) }
+    }
+    // An unconfirmed pause at EOF still belongs to the active segment.
+    if long_enough(t, p, samples) { out.push(Segment { start: t.start, end: samples }) }
+    let pad = PER_MS * p.speech_pad_ms.to_u64()
+    if !out.is_empty() {
+        out[0].start = out[0].start.saturating_sub(pad)
+        for i in 1..out.len() {
+            let half = std.num.min(pad, (out[i].start - out[i - 1].end) / 2)
+            out[i - 1].end += half
+            out[i].start -= half
+        }
+        let last = out.len() - 1
+        out[last].end = std.num.min(out[last].end + pad, samples)
+    }
+    out
+}

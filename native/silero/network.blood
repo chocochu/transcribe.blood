@@ -1,0 +1,172 @@
+namespace silero
+
+// Add adjacent pairs as in the CPU reference on Apple Silicon. Pair the
+// four independent results before the last reduction to keep them in SIMD.
+@inline
+priv fn sum4(a: simd<f32, 4>, b: simd<f32, 4>, c: simd<f32, 4>, d: simd<f32, 4>) -> simd<f32, 4> {
+    let ab = pairs(a, b)
+    let cd = pairs(c, d)
+    pairs(ab, cd)
+}
+
+@inline
+priv fn pairs(a: simd<f32, 4>, b: simd<f32, 4>) -> simd<f32, 4> {
+    std.simd.f32x4.from_array([a.lane(0), a.lane(2), b.lane(0), b.lane(2)]) +
+        std.simd.f32x4.from_array([a.lane(1), a.lane(3), b.lane(1), b.lane(3)])
+}
+
+// Compute all four overlapping windows together, sharing the GGUF basis
+// across them. The 64 samples on the left come from the previous frame.
+// Only the right edge is reflected, without repeating its last sample.
+priv fn spectrum(basis: [f32], mut x: [f32], mut mag: [f32]) {
+    for i in 0..CONTEXT { x[576 + i] = x[574 - i] }
+    for bin in 0..129 {
+        let start = bin * 256
+        let real = basis[start..start + 256]
+        let imag = basis[start + 129 * 256..start + 130 * 256]
+        let re = [std.simd.f32x4.splat(0.0); 4]
+        let im = re
+        for j in 0..64 {
+            let r = std.simd.f32x4.load_slice(real, j * 4)
+            let q = std.simd.f32x4.load_slice(imag, j * 4)
+            for t in 0..4 {
+                let v = std.simd.f32x4.load_slice(x, j * 4 + t * 128)
+                re[t] = std.simd.f32x4.fma(v, r, re[t])
+                im[t] = std.simd.f32x4.fma(v, q, im[t])
+            }
+        }
+        let r = sum4(re[0], re[1], re[2], re[3])
+        let q = sum4(im[0], im[1], im[2], im[3])
+        let m = std.simd.f32x4.sqrt(r * r + q * q)
+        for j in 0..4 { mag[j * 132 + bin] = m.lane(j) }
+    }
+    for i in 0..CONTEXT { x[i] = x[512 + i] }
+}
+
+// Accumulate one vector per output row, retaining the reference reduction order.
+priv fn project(w: [f32], row: u64, x: [f32], bias: [f32], mut y: [f32], relu: bool) {
+    for tile in 0..bias.len() / PROJ_TILE {
+        let r = tile * PROJ_TILE
+        let k = r * row
+        let weights = w[k..k + x.len() * PROJ_TILE]
+        let a = [std.simd.f32x4.splat(0.0); 8]
+        for j in 0..x.len() / 4 {
+            let v = std.simd.f32x4.load_slice(x, j * 4)
+            for i in 0..PROJ_TILE {
+                let q = std.simd.f32x4.load_slice(weights, (j * PROJ_TILE + i) * 4)
+                a[i] = std.simd.f32x4.fma(q, v, a[i])
+            }
+        }
+        for g in 0..PROJ_TILE / 4 {
+            let i = g * 4
+            let z = sum4(a[i], a[i + 1], a[i + 2], a[i + 3]) + std.simd.f32x4.load_slice(bias, r + i)
+            let v = if relu { std.simd.f32x4.max(z, std.simd.f32x4.splat(0.0)) } else { z }
+            std.simd.f32x4.store_slice(v, mut y, r + i)
+        }
+    }
+}
+
+priv fn conv(layer: Conv, x: [f32], stride: u64, mut y: [f32]) {
+    let rows = layer.bias.len()
+    let width = layer.weight.len() / (3 * rows)
+    for t in 0..y.len() / rows {
+        let center = t * stride * width
+        let start = if center == 0 { 0 } else { center - width }
+        let end = std.num.min(center + 2 * width, x.len())
+        let skip = if center == 0 { width } else { 0 }
+        project(layer.weight[skip * PROJ_TILE..], 3 * width, x[start..end], layer.bias, mut y[t * rows..(t + 1) * rows], true)
+    }
+}
+
+priv fn encode(m: Model, mut frame: [f32], mut gates: [f32]) {
+    let mag: [f32; 528] = [0.0; 528]
+    let first: [f32; 512] = [0.0; 512]
+    let second: [f32; 128] = [0.0; 128]
+    let third: [f32; 64] = [0.0; 64]
+    let last: [f32; 128] = [0.0; 128]
+    spectrum(m.basis, mut frame, mut mag)
+    conv(m.encoder[0], mag, 1, mut first)
+    conv(m.encoder[1], first, 2, mut second)
+    conv(m.encoder[2], second, 2, mut third)
+    conv(m.encoder[3], third, 1, mut last)
+    project(m.input, HIDDEN, last, m.bias, mut gates, false)
+}
+
+@inline
+priv fn splat(x: f32) -> simd<f32, 4> { std.simd.f32x4.splat(x) }
+
+// The reference's degree-seven exp approximation, evaluated four gates
+// at a time. At 1.5 * 2^23 the f32 spacing is exactly one, so adding and
+// subtracting that constant rounds the bounded exponent to nearest even.
+@inline
+priv fn gate_exp(value: simd<f32, 4>) -> simd<f32, 4> {
+    let x = std.simd.f32x4.clamp(value, -87.0, 88.0)
+    let shift = splat(12_582_912.0)
+    let n = (x * splat(1.44269504) + shift) - shift
+    let r = std.simd.f32x4.fma(n, splat(-0.693359375), x)
+    r = std.simd.f32x4.fma(n, splat(2.12194440e-4), r)
+    let p = splat(1.98756915e-4)
+    p = std.simd.f32x4.fma(p, r, splat(1.39819995e-3))
+    p = std.simd.f32x4.fma(p, r, splat(8.33345191e-3))
+    p = std.simd.f32x4.fma(p, r, splat(4.16657959e-2))
+    p = std.simd.f32x4.fma(p, r, splat(1.66666655e-1))
+    p = std.simd.f32x4.fma(p, r, splat(0.5))
+    p = std.simd.f32x4.fma(p * r, r, r) + splat(1.0)
+    let power = std.simd.f32x4.to_u32(n + splat(127.0))
+    let scale: [f32; 4] = [0.0; 4]
+    for j in 0..4 { scale[j] = std.f32.from_bits(power.lane(j) << 23) }
+    p * std.simd.f32x4.from_array(scale)
+}
+
+@inline
+priv fn sigmoid(x: simd<f32, 4>) -> simd<f32, 4> {
+    splat(1.0) / (splat(1.0) + gate_exp(std.simd.f32x4.neg(x)))
+}
+
+@inline
+priv fn tanh(x: simd<f32, 4>) -> simd<f32, 4> {
+    let e = gate_exp(splat(-2.0) * std.simd.f32x4.abs(x))
+    let mag = (splat(1.0) - e) / (splat(1.0) + e)
+    let out: [f32; 4] = [0.0; 4]
+    for j in 0..4 { out[j] = std.f32.copysign(mag.lane(j), x.lane(j)) }
+    std.simd.f32x4.from_array(out)
+}
+
+priv fn decode(m: Model, mut gates: [f32], mut h: [f32], mut cell: [f32]) -> f32 {
+    // W_ih x + (b_ih + b_hh) is already in gates. Stream through W_hh
+    // once, keeping 16 adjacent gate values in registers.
+    for tile in 0..32 {
+        let base = tile * 16
+        let a = std.simd.f32x4.load_slice(gates, base)
+        let b = std.simd.f32x4.load_slice(gates, base + 4)
+        let c = std.simd.f32x4.load_slice(gates, base + 8)
+        let d = std.simd.f32x4.load_slice(gates, base + 12)
+        for j in 0..HIDDEN {
+            let k = base * HIDDEN + 16 * j
+            let w = m.recurrent[k..k + 16]
+            let x = std.simd.f32x4.splat(h[j])
+            a = std.simd.f32x4.fma(std.simd.f32x4.load_slice(w, 0), x, a)
+            b = std.simd.f32x4.fma(std.simd.f32x4.load_slice(w, 4), x, b)
+            c = std.simd.f32x4.fma(std.simd.f32x4.load_slice(w, 8), x, c)
+            d = std.simd.f32x4.fma(std.simd.f32x4.load_slice(w, 12), x, d)
+        }
+        std.simd.f32x4.store_slice(a, mut gates, base)
+        std.simd.f32x4.store_slice(b, mut gates, base + 4)
+        std.simd.f32x4.store_slice(c, mut gates, base + 8)
+        std.simd.f32x4.store_slice(d, mut gates, base + 12)
+    }
+    for group in 0..HIDDEN / 4 {
+        let j = 4 * group
+        let i = sigmoid(std.simd.f32x4.load_slice(gates, j))
+        let f = sigmoid(std.simd.f32x4.load_slice(gates, j + HIDDEN))
+        let g = tanh(std.simd.f32x4.load_slice(gates, j + HIDDEN * 2))
+        let o = sigmoid(std.simd.f32x4.load_slice(gates, j + HIDDEN * 3))
+        let c = std.simd.f32x4.fma(f, std.simd.f32x4.load_slice(cell, j), i * g)
+        std.simd.f32x4.store_slice(c, mut cell, j)
+        std.simd.f32x4.store_slice(o * tanh(c), mut h, j)
+    }
+    // The reference multiplies in f32, then sums in channel order.
+    let logit: f32 = 0.0
+    for j in 0..HIDDEN { logit += m.head[j] * std.num.max(0.0, h[j]) }
+    sigmoid(splat(logit + m.offset)).lane(0)
+}

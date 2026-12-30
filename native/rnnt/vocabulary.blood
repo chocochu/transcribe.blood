@@ -1,0 +1,134 @@
+namespace rnnt
+
+/// Reject control literals before the caller discards a previous result.
+/// Both supported vocabularies mark only <blank> as control. TDT also has
+/// ordinary pieces of the form <|...|> which v0.6.0 reserves in prompts.
+pub fn validate_vocabulary(model: weights.Parakeet, terms: [str]) fails { transcribe.Error } {
+    for term in terms {
+        if !term.contains("<") { continue }
+        for piece in model.tokens {
+            if (piece == "<blank>" || (piece.starts_with("<|") && piece.ends_with("|>"))) &&
+                piece.len() <= 48 && term.contains(piece) {
+                fail transcribe.Error { kind: .InvalidInput, message: "invalid Parakeet vocabulary control token '$piece'" }
+            }
+        }
+    }
+}
+
+// Match the tokenizer's small set of compatibility mappings and its
+// leading word marker. A ligature or ellipsis expands before BPE merging.
+priv fn normalize(term: str) -> str {
+    let text = ""
+    let space = true
+    for c in term.chars() {
+        if c == 32 || c == 9 || c == 10 || c == 13 || c == 0xa0 || c == 0x3000 {
+            space = true
+            continue
+        }
+        if space {
+            text.push("▁")
+            space = false
+        }
+        if c == 0x2026 { text.push("...") }
+        else if c >= 0xff01 && c <= 0xff5e { text.push(std.text.from_scalar(c - 0xfee0)) }
+        else if c >= 0xfb00 && c <= 0xfb04 { text.push(["ff", "fi", "fl", "ffi", "ffl"][c - 0xfb00]) }
+        else { text.push(std.text.from_scalar(c)) }
+    }
+    text
+}
+
+// Each symbol is a slice of one normalized string. A merge just removes
+// its internal boundary. Lower token IDs win, then the leftmost pair.
+priv fn phrase(pieces: Map<str, u32>, term: str) -> Option<Vec<u32>> {
+    let text = normalize(term)
+    let cuts: Vec<u64> = []
+    for i in 0..text.len() {
+        if text.byte(i) & 0xc0 != 0x80 { cuts.push(i) }
+    }
+    cuts.push(text.len())
+    while cuts.len() > 2 {
+        let best = std.u32.MAX
+        let split: u64 = 0
+        for i in 1..cuts.len() - 1 {
+            if pieces.lookup(text[cuts[i - 1]..cuts[i + 1]]) is .Some(id) && id < best {
+                best = id
+                split = i
+            }
+        }
+        if split == 0 { break }
+        let _ = cuts.remove(split) ?? return .None
+    }
+    let ids: Vec<u32> = []
+    for i in 1..cuts.len() { ids.push(pieces.lookup(text[cuts[i - 1]..cuts[i]])?) }
+    .Some(move ids)
+}
+
+/// Token IDs are private so no caller can inject out-of-range classes.
+pub struct Vocabulary {
+    priv phrases: Vec<Vec<u32>> = []
+    pub skipped: Vec<str> = []
+}
+
+/// An unwriteable symbol drops the entire term. The alternate spelling
+/// flips only an initial ASCII letter, after trimming ASCII whitespace.
+pub fn vocabulary(model: weights.Parakeet, terms: [str]) -> Vocabulary fails { transcribe.Error } {
+    if terms.is_empty() { return Vocabulary {} }
+    validate_vocabulary(model, terms)?
+    let pieces: Map<str, u32> = Map.with_capacity(model.tokens.len())
+    for i in 1..model.tokens.len() - 1 { pieces.insert(model.tokens[i].clone(), i.to_u32()) }
+    let hints = Vocabulary {}
+    for term in terms {
+        let .Some(ids) = phrase(pieces, term) else {
+            hints.skipped.push(term.clone())
+            continue
+        }
+        if ids.is_empty() { continue }
+        hints.phrases.push(move ids)
+        let i = term.skip_bytes(0, { b => b == ' ' || (b >= 9 && b <= 13) })
+        if i == term.len() { continue }
+        let c = term.byte(i)
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') {
+            let flipped = std.text.from_scalar((c ^ 32).to_u32())
+            if phrase(pieces, "$flipped${term[i + 1..]}") is .Some(other) { hints.phrases.push(move other) }
+        }
+    }
+    hints
+}
+
+// For one greedy history, the matching suffixes are exactly the active
+// phrase prefix and its failure chain. Keep the longest match per token.
+// Duplicate and overlapping terms must never add their bonuses together.
+priv fn boosted(logits: [f32], best: u32, history: [u32], phrases: [Vec<u32>], mut next: [u64]) -> u32 {
+    let depth: u64 = 0
+    for term in phrases {
+        for n in 1..=std.num.min(term.len(), history.len()) {
+            if !history[history.len() - n..].eq(term[..n]) { continue }
+            depth = std.num.max(depth, n)
+            if n < term.len() { next[term[n]] = std.num.max(next[term[n]], n) }
+        }
+    }
+    if depth == 0 { return best }
+    // A completed prefix keeps its reward. An interrupted prefix gives
+    // back the rest. The first piece of every term earns zero.
+    let prefix = history[history.len() - depth..]
+    let kept: u64 = 0
+    for term in phrases {
+        if term.len() <= depth && prefix[..term.len()].eq(term) {
+            kept = std.num.max(kept, term.len() - 1)
+        }
+    }
+    let base = -3.0f32 * (depth - 1 - kept).to_f32()
+    let id: u32 = 0
+    let peak = -std.f32.MAX
+    for i in 0..logits.len() {
+        let n = next[i]
+        let extra = if n == depth { n - kept } else { n }
+        let value = logits[i] + base + 3.0f32 * extra.to_f32()
+        if value > peak {
+            peak = value
+            id = i.to_u32()
+        }
+        next[i] = 0
+    }
+    id
+}

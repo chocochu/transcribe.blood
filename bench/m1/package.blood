@@ -1,0 +1,8 @@
+Package {
+    name: "replay"
+    caps: [.Env, .Stdio, .Fs, .Clock, .Scheduler]
+    deps: [
+        Dep { name: "transcribe" }
+        Dep { name: "audio", source: .Blood }
+    ]
+}

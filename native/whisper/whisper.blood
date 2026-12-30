@@ -1,0 +1,90 @@
+namespace whisper
+
+/// Immutable, validated base multilingual checkpoint. Every run owns its
+/// prompt, RNG and caches, so a cancelled utterance leaves no decoder state.
+pub linear struct Engine {
+    pub gpu: metal.Gpu
+    pub file: metal.Buf
+    pub model: whisperenc.Model
+    priv net: Network
+    priv language_ids: Vec<u32>
+}
+
+pub fn Engine.init(gpu: metal.Gpu, file: metal.Buf, move model: whisperenc.Model)
+    -> Engine fails { transcribe.Error } {
+    let net = network(file, model)?
+    let language_ids: Vec<u32> = []
+    if model.hp.cap_lang_detect {
+        for code in model.languages { language_ids.push(model.bpe.id("<|$code|>")?) }
+    }
+    Engine { gpu, file, model: move model, net, language_ids }
+}
+
+pub fn Engine.close(move e: Engine) needs { metal.Api } {
+    let Engine { gpu, file, model: _model, net: _net, language_ids: _ids } = move e
+    file.free()
+    gpu.close()
+}
+
+pub fn Engine.capabilities(e: Engine) -> transcribe.Capabilities {
+    transcribe.Capabilities {
+        variant: e.model.variant.clone()
+        preview: .Disabled
+        languages: e.model.languages.clone()
+        detect_language: e.model.hp.cap_lang_detect
+        max_samples: std.i32.MAX.to_u64()
+    }
+}
+
+pub fn Engine.tokenize(e: Engine, text: str) -> Vec<u32> fails { transcribe.Error } {
+    e.model.bpe.tokenize(text)?
+}
+
+/// Segment timestamps and translation are opt-in. Other defaults follow
+/// transcribe_whisper_run_ext_init in v0.6.0.
+pub struct Options {
+    pub timestamps: bool = false
+    pub translate: bool = false
+    pub vocabulary: Vec<str> = []
+    pub prompt: str = ""
+    pub prefix: str = ""
+    pub initial_prompt: str = ""
+    pub prompt_tokens: Vec<u32> = []
+    pub prompt_all_segments: bool = false
+    pub condition_on_prev_tokens: bool = false
+    pub max_prev_context_tokens: i32 = 223
+    pub temperature: f32 = 0.0
+    pub temperature_inc: f32 = 0.2
+    pub compression_ratio_thold: f32 = 2.4
+    pub logprob_thold: f32 = -1.0
+    pub no_speech_thold: f32 = 0.6
+    pub seed: u32 = 0
+    pub max_initial_timestamp: f32 = 1.0
+}
+
+@derive(Eq, std.Json)
+pub struct Segment {
+    pub text: str
+    pub t0_ms: i64 = 0
+    pub t1_ms: i64 = 0
+}
+
+@derive(Copy, std.Json)
+pub struct Chunk {
+    pub t0_ms: i64
+    pub t1_ms: i64
+    pub temperature_used: f32
+    pub compression_ratio: f32
+    pub avg_logprob: f32
+    pub no_speech_prob: f32
+    pub no_speech_triggered: bool
+    pub n_fallbacks: i32
+}
+
+pub struct Output {
+    pub transcript: transcribe.Transcript = transcribe.Transcript { text: "", language: "" }
+    pub raw: str = ""
+    pub generated: Vec<u32> = []
+    pub segments: Vec<Segment> = []
+    pub chunks: Vec<Chunk> = []
+}

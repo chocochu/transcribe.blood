@@ -1,0 +1,48 @@
+namespace rnnt
+
+// SentencePiece byte fallback. An invalid hex pair is an ordinary piece.
+pub fn byte_piece(piece: str) -> Option<u8> {
+    if piece.len() != 6 || !piece.starts_with("<0x") || piece.byte(5) != '>' { return .None }
+    let hi = std.enc.hex_nibble(piece.byte(3))?
+    let lo = std.enc.hex_nibble(piece.byte(4))?
+    .Some((hi << 4) | lo)
+}
+
+priv fn detokenize(vocab: [str], ids: [u32], raw: bool) -> str fails { transcribe.Error } {
+    let bytes: Vec<u8> = []
+    for id in ids {
+        if id >= vocab.len() { fail transcribe.Error { message: "token ID out of range" } }
+        if !raw && (vocab[id] == "<unk>" || vocab[id] == "<blank>") { continue }
+        if byte_piece(vocab[id]) is .Some(b) {
+            bytes.push(b)
+        } else {
+            bytes.push_str(vocab[id].replace("▁", " "))
+        }
+    }
+    if !raw {
+        // Collapse ASCII spaces only, including runs across token boundaries.
+        let n: u64 = 0
+        let space = false
+        for i in 0..bytes.len() {
+            let b = bytes[i]
+            if b == ' ' {
+                space = n > 0
+                continue
+            }
+            if space {
+                bytes[n] = ' '
+                n += 1
+                space = false
+            }
+            bytes[n] = b
+            n += 1
+        }
+        bytes.truncate(n)
+    }
+    Vec.into_str(move bytes) ?? fail transcribe.Error { message: "invalid UTF-8 in generated transcript" }
+}
+
+/// Raw output retains the leading word boundary and special pieces.
+pub fn text(model: weights.Parakeet, ids: [u32], raw: bool = false) -> str fails { transcribe.Error } {
+    detokenize(model.tokens, ids, raw)?
+}

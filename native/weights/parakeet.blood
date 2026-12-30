@@ -1,0 +1,65 @@
+namespace weights
+
+/// The two supported Parakeet heads share the same per-frame limit.
+pub const PARAKEET_MAX_SYMBOLS: u32 = 10
+
+/// FastConformer and transducer dimensions taken from the GGUF.
+pub struct ParakeetConfig {
+    pub enc_n_layers: u32
+    pub enc_d_model: u32
+    pub enc_n_heads: u32
+    pub enc_d_ff: u32
+    pub enc_conv_kernel: u32
+    pub enc_subsampling_factor: u32
+    pub enc_subsampling_channels: u32
+    pub enc_pos_emb_max_len: u32
+    pub enc_xscaling: bool
+    pub enc_use_bias: bool = true
+    pub pred_hidden: u32
+    pub pred_n_layers: u32
+    pub pred_vocab: u32
+    pub joint_hidden: u32
+    pub blank_id: u32
+    pub fe_num_mels: u32
+    pub fe_sample_rate: u32
+    pub fe_n_fft: u32
+    pub fe_win_length: u32
+    pub fe_hop_length: u32
+    pub fe_pre_emphasis: f32
+}
+
+pub struct Parakeet {
+    pub hp: ParakeetConfig
+    pub variant: str
+    pub tensors: Map<str, Tensor>
+    pub tokens: Vec<str>
+    pub languages: Vec<str>
+    // Empty for RNN-T. TDT appends one logit per entry after the blank.
+    pub durations: Vec<u32> = []
+    pub streaming: bool = false
+    pub detect_language: bool = false
+    // Symmetric local attention radius for offline runs (u32.MAX = full attention).
+    pub att_radius: u32 = std.u32.MAX
+}
+
+pub fn Parakeet.is_tdt(m: Parakeet) -> bool { !m.durations.is_empty() }
+
+pub fn Parakeet.supports_streaming(m: Parakeet) -> bool { m.streaming }
+
+pub fn Parakeet.tensor(m: Parakeet, name: str) -> Tensor fails { transcribe.Error } {
+    m.tensors.lookup(name) ?? fail transcribe.Error { message: "missing tensor $name" }
+}
+
+/// Mask dimensions in subsampled frames. A zero chunk selects offline attention.
+@derive(Copy)
+pub struct Window {
+    pub left: u32 = 0
+    pub chunk: u32 = 0
+    pub right: u32 = 0
+    pub valid: u32 = 0
+    // Regular local attention limits both sides of each query.
+    pub radius: u32 = std.u32.MAX
+}
+
+/// Unified's buffered preset in 80 ms encoder frames.
+pub fn Window.buffered() -> Window { Window { left: 70, chunk: 2, right: 2 } }

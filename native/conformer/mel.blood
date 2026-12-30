@@ -1,0 +1,171 @@
+namespace conformer
+
+// Hex DSP's real FFT packs even/odd samples into one 256-point complex
+// transform. Use two fp64 lanes for two adjacent frames so power rounds
+// to fp32 at the same boundary as the reference's double-precision vDSP FFT.
+priv fn power512(input: [f64], hop: u64, window: [f64], cos: [f64], sin: [f64],
+                 mut power: [simd<f64, 2>]) {
+    let zero = std.simd.f64x2.splat(0.0)
+    let re = [zero; 256]
+    let im = [zero; 256]
+    for i in 0..256 {
+        let j = i.reverse_bits() >> 56
+        let k = 2 * i
+        re[j] = std.simd.f64x2.from_array([input[k], input[k + hop]]) * std.simd.f64x2.splat(window[k])
+        im[j] = std.simd.f64x2.from_array([input[k + 1], input[k + hop + 1]]) * std.simd.f64x2.splat(window[k + 1])
+    }
+    let half: u64 = 1
+    while half < 256 {
+        let stride = 256 / half
+        for k in 0..half {
+            let c = std.simd.f64x2.splat(cos[k * stride])
+            let s = std.simd.f64x2.splat(sin[k * stride])
+            let a = k
+            while a < 256 {
+                let b = a + half
+                let r = c * re[b] + s * im[b]
+                let v = c * im[b] - s * re[b]
+                re[b] = re[a] - r
+                im[b] = im[a] - v
+                re[a] += r
+                im[a] += v
+                a += half * 2
+            }
+        }
+        half *= 2
+    }
+    let dc = re[0] + im[0]
+    let ny = re[0] - im[0]
+    power[0] = dc * dc
+    power[256] = ny * ny
+    power[128] = re[128] * re[128] + im[128] * im[128]
+    let scale = std.simd.f64x2.splat(0.25)
+    for k in 1..128 {
+        let j = 256 - k
+        let c = std.simd.f64x2.splat(cos[k])
+        let s = std.simd.f64x2.splat(sin[k])
+        let ar = re[k] + re[j]
+        let ai = im[k] - im[j]
+        let br = im[k] + im[j]
+        let bi = re[j] - re[k]
+        let tr = c * br + s * bi
+        let ti = c * bi - s * br
+        let kr = ar + tr
+        let ki = ai + ti
+        let jr = ar - tr
+        let ji = ai - ti
+        power[k] = (kr * kr + ki * ki) * scale
+        power[j] = (jr * jr + ji * ji) * scale
+    }
+}
+
+// Only store the nonzero band of each Slaney area-normalized triangle.
+priv struct Filters {
+    priv bands: Vec<(u64, u64, u64)> = []
+    priv weights: Vec<f32> = []
+}
+
+priv fn slaney(bins: u64, rate: u32) -> Filters {
+    let step = std.f64.ln(6.4) / 27.0
+    let top = 15.0 + std.f64.ln(rate.to_f64() / 2000.0) / step
+    let hz = rate.to_f64() / 512.0
+    let edges: Vec<f64> = Vec.with_capacity(bins + 2)
+    for i in 0..bins + 2 {
+        let mel = top * i.to_f64() / (bins + 1).to_f64()
+        edges.push(if mel < 15.0 { mel * (200.0 / 3.0) } else { 1000.0 * std.f64.exp(step * (mel - 15.0)) })
+    }
+    let bank = Filters {}
+    for m in 0..bins {
+        let lo = edges[m]
+        let mid = edges[m + 1]
+        let hi = edges[m + 2]
+        let scale = 2.0 / (hi - lo)
+        let start = (lo / hz).to_u64() + 1
+        let end = std.num.min((hi / hz).ceil().to_u64(), 257)
+        let off = bank.weights.len()
+        for k in start..end {
+            let f = k.to_f64() * hz
+            let w = std.f64.min((f - lo) / (mid - lo), (hi - f) / (hi - mid))
+            bank.weights.push((w * scale).to_f32())
+        }
+        bank.bands.push((start, end, off))
+    }
+    bank
+}
+
+priv fn normalize_mel(mut row: [f32]) {
+    let sum: f64 = 0.0
+    for v in row { sum += v.to_f64() }
+    let mean = sum / row.len().to_f64()
+    let squares: f64 = 0.0
+    for v in row {
+        let d = v.to_f64() - mean
+        squares = std.f64.fma(d, d, squares)
+    }
+    let eps: f32 = 1.0e-5
+    let scale = 1.0 / (std.f64.sqrt(squares / (row.len() - 1).to_f64()) + eps.to_f64())
+    for v in mut row { v = ((v.to_f64() - mean) * scale).to_f32() }
+}
+
+// NeMo centers the symmetric Hann window against zero-padded audio. Keep
+// the trailing zero frame in [mel, time] for tracing and buffered inference,
+// excluding it from the per-feature sample mean and variance in both modes.
+priv fn log_mel(pcm: [f32], hp: weights.ParakeetConfig, shape: Layout, stop: Atomic<u32>) -> Vec<f32>
+    needs { metal.Api } fails { transcribe.Error } {
+    transcribe.check_cancelled(stop)?
+    let hop = hp.fe_hop_length.to_u64()
+    let stride = shape.stride.to_u64()
+    let valid = stride - 1
+    let padded = Vec.filled<f64>(pcm.len() + 512, 0.0)
+    let alpha = hp.fe_pre_emphasis.to_f64()
+    padded[256] = pcm[0].to_f64()
+    for i in 1..pcm.len() {
+        if i % 16384 == 0 { transcribe.check_cancelled(stop)? }
+        padded[i + 256] = pcm[i].to_f64() - alpha * pcm[i - 1].to_f64()
+    }
+    let window: [f64; 512] = [0.0; 512]
+    let win = hp.fe_win_length.to_u64()
+    for k in 0..win {
+        window[(512 - win) / 2 + k] = 0.5 - 0.5 * std.f64.cos(std.f64.TAU * k.to_f64() / (win - 1).to_f64())
+    }
+    let cos: [f64; 256] = [0.0; 256]
+    let sin: [f64; 256] = [0.0; 256]
+    for k in 0..256 {
+        let (s, c) = std.f64.sin_cos(std.f64.TAU * k.to_f64() / 512.0)
+        sin[k] = s
+        cos[k] = c
+    }
+    let bins = hp.fe_num_mels.to_u64()
+    let bank = slaney(bins, hp.fe_sample_rate)
+    let mel = Vec.filled<f32>(bins * stride, 0.0)
+    let power = [std.simd.f64x2.splat(0.0); 257]
+    let t: u64 = 0
+    while t < valid {
+        transcribe.check_cancelled(stop)?
+        power512(padded[t * hop..], hop, window, cos, sin, mut power)
+        for m in 0..bins {
+            let (lo, hi, off) = bank.bands[m]
+            // Keep both frames together through the filter, rounding each
+            // power to fp32 before the same ordered FMAs in each lane.
+            let sum = std.simd.f32x2.splat(0.0)
+            for k in lo..hi {
+                let p = power[k]
+                let pair = std.simd.f32x2.from_array([p.lane(0).to_f32(), p.lane(1).to_f32()])
+                let w = std.simd.f32x2.splat(bank.weights[off + k - lo])
+                sum = std.simd.f32x2.fma(pair, w, sum)
+            }
+            // NeMo adds 2^-24 before the single-precision log.
+            let energy = sum + std.simd.f32x2.splat(5.9604644775390625e-8)
+            let at = m * stride + t
+            mel[at] = metal.Api.logf(energy.lane(0))
+            if t + 1 < valid { mel[at + 1] = metal.Api.logf(energy.lane(1)) }
+        }
+        t += 2
+    }
+    for m in 0..bins {
+        transcribe.check_cancelled(stop)?
+        let off = m * stride
+        normalize_mel(mut mel.items.slice_mut(off, off + valid))
+    }
+    mel
+}

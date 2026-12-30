@@ -1,0 +1,34 @@
+namespace whisper
+
+priv fn decode(tokens: [str], ids: [u32], text_limit: u32) -> str {
+    let bytes = std.bytes.Bytes.new()
+    for id in ids {
+        if id >= text_limit || id >= tokens.len() { continue }
+        for c in tokens[id].chars() {
+            if c <= 255 { bytes.push_byte(c.to_u8()) }
+            else if c <= 288 { bytes.push_byte((c - 256).to_u8()) }
+            else if c <= 322 { bytes.push_byte((c - 162).to_u8()) }
+            else if c == 323 { bytes.push_byte(173) }
+            else { bytes.push_str(std.text.from_scalar(c)) }
+        }
+    }
+    std.text.from_utf8_lossy(bytes)
+}
+
+priv fn trim(text: str) -> str {
+    text.trim_bytes({ b => b == ' ' || b == '\t' || b == '\n' || b == '\r' })
+}
+
+priv fn raw_text(tokens: [str], ids: [u32], start: u32) -> str {
+    let out = ""
+    let first: u64 = 0
+    for i in 0..ids.len() {
+        if ids[i] < start { continue }
+        out.push(decode(tokens, ids[first..i], start))
+        let centis = (ids[i] - start) * 2
+        out.push("<|${centis / 100}.${centis / 10 % 10}${centis % 10}|>")
+        first = i + 1
+    }
+    out.push(decode(tokens, ids[first..], start))
+    out
+}

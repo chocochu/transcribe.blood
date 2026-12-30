@@ -1,0 +1,64 @@
+namespace whisper
+
+// Only closed segments condition the next prompt. Trim before storing so
+// the carried state stays bounded on recordings of arbitrary duration.
+priv fn remember(mut c: Context, ids: [u32], start: u32) {
+    let n = ids.len()
+    if n > 2 && ids[n - 2] >= start { n -= 1 }
+    for id in ids[..n] { c.history.push(id) }
+    if c.history.len() > c.cap {
+        c.history.copy_within(0, c.history.len() - c.cap, c.cap)
+        c.history.truncate(c.cap)
+    }
+}
+
+priv fn segment(mut out: Vec<Segment>, tokens: [str], ids: [u32], eos: u32, t0: i64, t1: i64) {
+    let text = trim(decode(tokens, ids, eos))
+    if !text.is_empty() { out.push(Segment { text, t0_ms: t0, t1_ms: std.num.max(t0, t1) }) }
+}
+
+// Timestamps use 20 ms units. Seek and window sizes use 10 ms mel frames.
+// Consecutive timestamps close one segment and open the next at a boundary.
+// With no final close, decode again from the last complete segment.
+priv fn retrieve(ids: [u32], tokens: [str], start: u32, eos: u32, seek: u64, frames: u64,
+                 o: Options, mut c: Context, mut out: Vec<Segment>) -> u64 {
+    let n = ids.len()
+    if n == 0 { return frames }
+    let base = seek.to_i64() * 10
+    let cuts: Vec<u64> = []
+    for i in 1..n {
+        if ids[i - 1] >= start && ids[i] >= start { cuts.push(i) }
+    }
+    if cuts.is_empty() {
+        if o.timestamps {
+            let end = frames.to_i64() / 2
+            for id in ids { if id > start { end = (id - start).to_i64() } }
+            segment(mut out, tokens, ids, eos, base, base + 20 * end)
+        }
+        if o.condition_on_prev_tokens { remember(mut c, ids, start) }
+        return frames
+    }
+    let closed = ids[n - 2] < start && ids[n - 1] >= start
+    if closed { cuts.push(n) }
+    let begin: u64 = 0
+    let advance = frames
+    for i in 0..cuts.len() {
+        let end = cuts[i]
+        let reopen = !closed && i + 1 == cuts.len()
+        let past = if reopen { end + 1 } else { end }
+        if reopen {
+            let offset = (ids[end - 1] - start).to_u64() * 2
+            if offset > 0 { advance = offset }
+        }
+        if begin < end && ids[begin] >= start && ids[end - 1] >= start {
+            if o.timestamps {
+                let t0 = base + (ids[begin] - start).to_i64() * 20
+                let t1 = base + (ids[end - 1] - start).to_i64() * 20
+                segment(mut out, tokens, ids[begin..past], eos, t0, t1)
+            }
+            if o.condition_on_prev_tokens { remember(mut c, ids[begin..past], start) }
+        }
+        begin = past
+    }
+    advance
+}

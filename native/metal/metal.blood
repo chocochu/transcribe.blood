@@ -1,0 +1,212 @@
+/// Handles are borrowed by copies. Release each original once, after its last use.
+namespace metal
+
+pub shareable extern service Api {
+    // Match the single-precision macOS frontend, positions and activations.
+    // Rounding a double-precision result can change the carried state.
+    pub fn logf(x: f32) -> f32 = "logf";
+    pub fn expf(x: f32) -> f32 = "expf";
+    pub fn tanhf(x: f32) -> f32 = "tanhf";
+    pub fn sincosf(x: f32) -> SinCos = "__sincosf_stret";
+    pub fn random_seed() -> u32 = "arc4random";
+    priv fn last_error(mut dst: [u8], mut kind: u32) -> u64 = "asr_last_error";
+    priv fn open() -> u64 = "asr_open";
+    priv fn prepare(raw: u64) = "asr_prepare";
+    priv fn release(raw: u64) = "asr_release";
+    priv fn map_file(g: u64, path: [u8], mut file_len: u64, no_mmap: i32) -> u64 = "asr_map_file";
+    priv fn buffer(g: u64, bytes: u64, scratch: i32) -> u64 = "asr_buffer";
+    priv fn read(b: u64, off: u64, mut dst: [u8]) -> i32 = "asr_read";
+    priv fn write(b: u64, off: u64, src: [u8]) -> i32 = "asr_write";
+    priv fn read_f32(b: u64, off: u64, mut dst: [f32]) -> i32 = "asr_read_f32";
+    priv fn write_f32(b: u64, off: u64, src: [f32]) -> i32 = "asr_write_f32";
+    priv fn overlap(g: u64) -> u64 = "asr_overlap";
+    priv fn independent(e: u64) = "asr_independent";
+    priv fn begin(g: u64) -> u64 = "asr_begin";
+    priv fn dispatch(e: u64, name: [u8], bindings: [View], args: [u32], @ptr groups: [u32], @ptr threads: [u32]) -> i32 = "asr_dispatch";
+    priv fn matmul(e: u64, w: View, kind: u32, x: View, y: View, k: u32, n: u32, m: u32) -> i32 = "asr_matmul";
+    priv fn commit(e: u64) -> u64 = "asr_commit";
+    priv fn wait(pending: u64, mut span: Span) -> i32 = "asr_wait";
+}
+
+// The two floats returned by Darwin's paired sin/cos operation in <math.h>.
+@repr(C) @derive(Copy)
+pub struct SinCos { pub sin: f32, pub cos: f32 }
+
+@derive(Copy)
+pub struct Gpu { priv raw: u64 }
+
+@derive(Copy)
+pub struct Buf { priv raw: u64 }
+
+@derive(Copy)
+pub struct Enc { priv raw: u64 }
+
+@repr(C) @derive(Copy)
+pub struct View {
+    priv raw: u64
+    priv off: u64
+}
+
+@repr(C) @derive(Copy)
+pub struct Span {
+    pub start_ns: u64
+    pub end_ns: u64
+}
+
+priv fn last_error() -> transcribe.Error needs { Api } {
+    let raw: [u8; 2048] = [0; 2048]
+    let code: u32 = 0
+    let n = Api.last_error(mut raw, mut code)
+    // ASRError in bridge.m. Keep diagnostics independent of error handling.
+    let kind: transcribe.ErrorKind = match code {
+        1 => .OutOfMemory
+        2 => .Cancelled
+        _ => .Backend
+    }
+    transcribe.Error { kind, message: std.text.from_utf8_lossy(raw[0..n]) }
+}
+
+priv fn handle(raw: u64) -> u64 needs { Api } fails { transcribe.Error } {
+    if raw == 0 { fail last_error() }
+    raw
+}
+
+priv fn check(status: i32) needs { Api } fails { transcribe.Error } {
+    if status != 0 { fail last_error() }
+}
+
+pub fn Gpu.open() -> Gpu needs { Api } fails { transcribe.Error } {
+    Gpu { raw: handle(Api.open())? }
+}
+
+pub fn Gpu.close(g: Gpu) needs { Api } { Api.release(g.raw) }
+
+/// By default the read-only buffer borrows the file until the last submission.
+/// With no_mmap the device owns an independent copy before this call returns.
+pub fn Gpu.map_file(g: Gpu, path: str, mut file_len: u64, no_mmap: bool = false)
+    -> Buf needs { Api } fails { transcribe.Error } {
+    Buf { raw: handle(Api.map_file(g.raw, path, mut file_len, if no_mmap { 1 } else { 0 }))? }
+}
+
+pub fn Gpu.buffer(g: Gpu, bytes: u64) -> Buf needs { Api } fails { transcribe.Error } {
+    Buf { raw: handle(Api.buffer(g.raw, bytes, 0))? }
+}
+
+/// Borrow write-before-read storage. Free only after the last submission
+/// using it has completed, or after abandoning the unsubmitted encoder.
+pub fn Gpu.scratch(g: Gpu, bytes: u64) -> Buf needs { Api } fails { transcribe.Error } {
+    Buf { raw: handle(Api.buffer(g.raw, bytes, 1))? }
+}
+
+/// Request availability of a mapped checkpoint before the next submission.
+pub fn Buf.prepare(b: Buf) needs { Api } { Api.prepare(b.raw) }
+
+pub fn Buf.free(b: Buf) needs { Api } { Api.release(b.raw) }
+
+/// All offsets are in bytes, including offsets into arrays of floats.
+pub fn Buf.view(b: Buf, off: u64 = 0) -> View { View { raw: b.raw, off } }
+
+pub fn Buf.read(b: Buf, off: u64, mut dst: [u8]) needs { Api } fails { transcribe.Error } {
+    check(Api.read(b.raw, off, mut dst))?
+}
+
+pub fn Buf.write(b: Buf, off: u64, src: [u8]) needs { Api } fails { transcribe.Error } {
+    check(Api.write(b.raw, off, src))?
+}
+
+pub fn Buf.read_f32(b: Buf, off: u64, mut dst: [f32]) needs { Api } fails { transcribe.Error } {
+    check(Api.read_f32(b.raw, off, mut dst))?
+}
+
+pub fn Buf.write_f32(b: Buf, off: u64, src: [f32]) needs { Api } fails { transcribe.Error } {
+    check(Api.write_f32(b.raw, off, src))?
+}
+
+/// The next dispatch can run alongside the preceding group. Only use for
+/// disjoint writes whose inputs were ready before the group started.
+pub fn Enc.independent(e: Enc) needs { Api } { Api.independent(e.raw) }
+
+pub fn Gpu.overlap(g: Gpu) -> Enc needs { Api } fails { transcribe.Error } {
+    Enc { raw: handle(Api.overlap(g.raw))? }
+}
+
+/// Always defer e.discard(), including after successful submission.
+pub fn Gpu.begin(g: Gpu) -> Enc needs { Api } fails { transcribe.Error } {
+    Enc { raw: handle(Api.begin(g.raw))? }
+}
+
+pub fn Enc.discard(e: Enc) needs { Api } { Api.release(e.raw) }
+
+/// Dispatch in order. Kernels receive the views followed by one optional constant array.
+/// The caller supplies the kernel-specific grid, argument layout and buffer extents.
+pub fn Enc.dispatch(e: Enc, name: str, bindings: [View], args: [u32], groups: [u32; 3], threads: [u32; 3]) needs { Api } fails { transcribe.Error } {
+    check(Api.dispatch(e.raw, name, bindings, args, groups, threads))?
+}
+
+/// Reserve eight rows of halves per tile. Small matrices use split-K.
+/// Bound temporary storage for unusually long custom prompts.
+pub fn Gpu.pack_buffer(g: Gpu, m: u64, width: u64, kind: u32) -> Option<Buf> needs { Api } fails { transcribe.Error } {
+    if m <= 16 || m > 512 || kind != 8 { return .None }
+    .Some(g.buffer(((m + 7) / 8) * width * 16)?)
+}
+
+/// A packed activation can be shared until the next write to scratch.
+pub fn Enc.pack(e: Enc, scratch: Option<Buf>, x: View, k: u32, m: u32)
+    -> Option<View> needs { Api } fails { transcribe.Error } {
+    let .Some(b) = scratch else { return .None }
+    if m <= 16 || k % 32 != 0 { return .None }
+    let groups = (k * ((m + 7) / 8) + 127) / 128
+    e.dispatch("mm_pack", [x, b.view()], [k, 0, m], [groups, 1, 1], [128, 1, 1])?
+    .Some(b.view())
+}
+
+/// Y[m,n] = X[m,k] * W[n,k]^T. X and Y are f32, kind is the GGML type of W.
+pub fn Enc.matmul(e: Enc, w: View, kind: u32, x: View, y: View, k: u32, n: u32, m: u32, packed: Option<View> = .None)
+    needs { Api } fails { transcribe.Error } {
+    // The packed kernel indexes the input tiles and Q8_0 blocks with uint.
+    if kind == 8 && n % 16 == 0 && packed is .Some(data) && n.to_u64() * (k / 32).to_u64() <= std.u32.MAX {
+        e.dispatch("mm_packed_q8", [w, data, y], [k, n, m], [(m + 15) / 16, n / 16, 1], [32, 1, 1])?
+    } else {
+        check(Api.matmul(e.raw, w, kind, x, y, k, n, m))?
+    }
+}
+
+priv fn wait(pending: u64) -> Span needs { Api } fails { transcribe.Error } {
+    let span = Span { start_ns: 0, end_ns: 0 }
+    if pending != 0 { check(Api.wait(pending, mut span))? }
+    span
+}
+
+/// Wait for all encoded kernels. Times are the GPU's start and finish in nanoseconds.
+pub fn Enc.submit(e: Enc) -> Span needs { Api } fails { transcribe.Error } {
+    wait(handle(Api.commit(e.raw))?)?
+}
+
+/// Keep one batch running while the worker encodes its successor on the same
+/// serial queue. Drain before reading results or returning scratch storage.
+pub linear struct Pipeline { priv pending: u64 }
+
+pub fn Pipeline.new() -> Pipeline { Pipeline { pending: 0 } }
+
+/// Commit before waiting on the previous batch. At most two are in flight.
+/// Drain also waits on this batch. Return completed GPU time in nanoseconds.
+pub fn Pipeline.submit(mut p: Pipeline, e: Enc, drain: bool) -> u64 needs { Api } fails { transcribe.Error } {
+    let next = handle(Api.commit(e.raw))?
+    let prev = wait(std.mem.replace(mut p.pending, next))?
+    let elapsed = prev.end_ns - prev.start_ns
+    if drain {
+        let tail = wait(std.mem.take(mut p.pending))?
+        elapsed += tail.end_ns - tail.start_ns
+    }
+    elapsed
+}
+
+pub fn Pipeline.close(move p: Pipeline) needs { Api } {
+    let Pipeline { pending } = move p
+    // Only early exits leave pending work. Drain it without masking the
+    // cancellation or earlier error that caused the worker to unwind.
+    if pending != 0 {
+        let ignored = Span { start_ns: 0, end_ns: 0 }
+        let _ = Api.wait(pending, mut ignored)
+    }
+}

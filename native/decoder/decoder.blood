@@ -1,0 +1,501 @@
+namespace decoder
+
+/// Resolve names once per utterance, outside the autoregressive loop.
+priv struct Block {
+    priv attn_norm: metal.View
+    priv ffn_norm: metal.View
+    priv q_norm: metal.View
+    priv k_norm: metal.View
+    priv q: weights.Tensor
+    priv k: weights.Tensor
+    priv v: weights.Tensor
+    priv o: weights.Tensor
+    priv gate: weights.Tensor
+    priv up: weights.Tensor
+    priv down: weights.Tensor
+}
+
+priv fn block(model: weights.Model, file: metal.Buf, index: u32) -> Block fails { transcribe.Error } {
+    let p = "dec.blocks.$index"
+    Block {
+        attn_norm: file.view(model.tensor("$p.norm_attn.weight")?.off),
+        ffn_norm: file.view(model.tensor("$p.norm_ffn.weight")?.off),
+        q_norm: file.view(model.tensor("$p.attn.q_norm.weight")?.off),
+        k_norm: file.view(model.tensor("$p.attn.k_norm.weight")?.off),
+        q: model.tensor("$p.attn.q.weight")?,
+        k: model.tensor("$p.attn.k.weight")?,
+        v: model.tensor("$p.attn.v.weight")?,
+        o: model.tensor("$p.attn.o.weight")?,
+        gate: model.tensor("$p.ffn.gate.weight")?,
+        up: model.tensor("$p.ffn.up.weight")?,
+        down: model.tensor("$p.ffn.down.weight")?,
+    }
+}
+
+priv struct Graph {
+    priv file: metal.Buf
+    priv hp: weights.Config
+    priv embedding: weights.Tensor
+    priv blocks: Vec<Block>
+    priv output_norm: metal.View
+    priv ids: metal.Buf
+    priv x: metal.Buf
+    priv norm: metal.Buf
+    priv residual: metal.Buf
+    priv qkv: metal.Buf
+    priv attention: metal.Buf
+    priv gate: metal.Buf
+    priv up: metal.Buf
+    priv packed: Option<metal.Buf>
+    priv logits: metal.Buf
+    priv cache: metal.Buf
+    priv cache_stride: u64
+    priv window: u64
+}
+
+priv fn allocate(g: metal.Gpu, mut owned: Vec<metal.Buf>, bytes: u64) -> metal.Buf needs { metal.Api } fails { transcribe.Error } {
+    let b = g.buffer(bytes)?
+    owned.push(b)
+    b
+}
+
+priv fn release(owned: [metal.Buf]) needs { metal.Api } {
+    for b in owned { b.free() }
+}
+
+priv fn prepare(g: metal.Gpu, file: metal.Buf, model: weights.Model, prompt: u64, draft: u64, limit: u32, capture: bool,
+                mut owned: Vec<metal.Buf>) -> Graph needs { metal.Api } fails { transcribe.Error } {
+    let hp = model.hp
+    let blocks = Vec.with_capacity<Block>(hp.dec_n_layers.to_u64())
+    for i in 0..hp.dec_n_layers { blocks.push(block(model, file, i)?) }
+    let embedding = model.tensor("dec.token_embd.weight")?
+    let output_norm = file.view(model.tensor("dec.output_norm.weight")?.off)
+    let query_width = hp.dec_n_heads.to_u64() * hp.dec_head_dim.to_u64()
+    let kv_width = hp.dec_n_kv_heads.to_u64() * hp.dec_head_dim.to_u64()
+    // The prompt predicts the first token. Only limit - 1 more tokens enter the cache.
+    // Attention loads eight rows at a time, including the partially filled final tile.
+    let rows = prompt + draft
+    let window = prompt + limit.to_u64()
+    let capacity = (window - 1 + 7) / 8 * 8
+    // Metal indexes each activation and each layer's KV rows with uint.
+    let width = std.num.max(query_width, std.num.max(hp.dec_hidden, hp.dec_intermediate).to_u64())
+    if rows > std.u32.MAX.to_u64() / width || capacity > std.u32.MAX.to_u64() / kv_width {
+        fail transcribe.Error { message: "decoder tensor too large" }
+    }
+    let packed = g.pack_buffer(prompt, width, embedding.ggml_type)?
+    if packed is .Some(b) { owned.push(b) }
+    let hidden = hp.dec_hidden.to_u64() * rows * 4
+    let ffn = hp.dec_intermediate.to_u64() * rows * 4
+    let cache_stride = capacity * kv_width * 2
+    // Subsampling has finished. Prefill overwrites each live KV row and
+    // zeroes the final tile before attention reads it.
+    let cache = g.scratch(hp.dec_n_layers.to_u64() * 2 * cache_stride)?
+    owned.push(cache)
+    Graph {
+        file, hp, embedding, packed, blocks: move blocks, output_norm, cache_stride, window,
+        ids: allocate(g, mut owned, rows * 4)?,
+        x: allocate(g, mut owned, if capture { 4 * hidden } else { hidden })?,
+        norm: allocate(g, mut owned, hidden)?,
+        residual: allocate(g, mut owned, hidden)?,
+        qkv: allocate(g, mut owned, rows * (query_width + 2 * kv_width) * 4)?,
+        attention: allocate(g, mut owned, rows * query_width * 4)?,
+        gate: allocate(g, mut owned, ffn)?,
+        up: allocate(g, mut owned, ffn)?,
+        logits: allocate(g, mut owned, (1 + draft) * hp.dec_vocab_size.to_u64() * 4)?,
+        cache,
+    }
+}
+
+// The prompt uses the stock tiled product. Draft rows need the single-token
+// reduction. The last FFN and head also use it for the prompt's last row.
+@derive(Copy)
+priv struct Input {
+    raw: metal.Buf
+    offset: u64
+    packed: Option<metal.View>
+    prompt: u32
+    steps: u32
+}
+
+priv fn input_rows(e: metal.Enc, scratch: Option<metal.Buf>, x: metal.Buf, k: u32, rows: u32, draft: u32,
+                   offset: u64 = 0) -> Input needs { metal.Api } fails { transcribe.Error } {
+    let prompt = if draft > 0 && rows == draft + 1 { 0 } else { rows - draft }
+    let packed = e.pack(scratch, x.view(offset), k, prompt)?
+    Input { raw: x, offset, packed, prompt, steps: rows - prompt }
+}
+
+priv fn project(e: metal.Enc, file: metal.Buf, w: weights.Tensor, x: Input, y: metal.Buf, output: u64 = 0)
+    needs { metal.Api } fails { transcribe.Error } {
+    let k = w.dims[0]
+    let n = w.dims[1]
+    let weight = file.view(w.off)
+    if x.prompt != 0 {
+        e.matmul(weight, w.ggml_type, x.raw.view(x.offset), y.view(output), k, n, x.prompt, x.packed)?
+    }
+    if x.steps == 0 { return }
+    let src = x.raw.view(x.offset + x.prompt.to_u64() * k.to_u64() * 4)
+    let dst = y.view(output + x.prompt.to_u64() * n.to_u64() * 4)
+    if x.prompt != 0 { e.independent() }
+    step_project(e, weight, w.ggml_type, src, dst, k, n, x.steps)?
+}
+
+priv fn step_project(e: metal.Enc, weight: metal.View, kind: u32, x: metal.View, y: metal.View, k: u32, n: u32, rows: u32)
+    needs { metal.Api } fails { transcribe.Error } {
+    let batch = kind == 8 && rows > 1
+    let kernel = if batch { "dec_batch_q8" } else if kind == 8 { "mv_q8" } else if kind == 1 { "mv_f16" } else { "mv_f32" }
+    let groups = if batch { (rows + 7) / 8 } else { rows }
+    let columns = if batch { (n + 7) / 8 } else { (n + 1) / 2 }
+    e.dispatch(kernel, [weight, x, y], [k, n, rows], [columns, groups, 1], [128, 1, 1])?
+}
+
+priv fn Graph.rms(s: Graph, e: metal.Enc, weight: metal.View, rows: u32, offset: u64, add: bool)
+    needs { metal.Api } fails { transcribe.Error } {
+    let h = s.hp.dec_hidden
+    let flags: u32 = if add { 1 } else { 0 }
+    e.dispatch("dec_rms", [s.x.view(offset), s.residual.view(offset), weight, s.norm.view(offset)],
+               [h, s.hp.dec_rms_norm_eps.to_bits(), flags], [rows, 1, 1], [h / 4, 1, 1])?
+}
+
+priv fn attention(e: metal.Enc, buffers: [metal.View], heads: u32, kv_heads: u32, rows: u32, past: u32, window: u64, steps: bool = false)
+    needs { metal.Api } fails { transcribe.Error } {
+    // The stock Metal reduction order depends on the query count and the
+    // step graph's full KV window, even when most positions are still masked.
+    if steps || rows < 20 {
+        let streams: u32 = if past == 0 || window <= 2048 { 1 } else if window <= 4096 { 2 } else { 4 }
+        let chunk = 32 * streams
+        let parts = std.num.min(32, (past + rows + chunk - 1) / chunk)
+        let kernel = if rows == 1 { "dec_step_one" } else { "dec_step" }
+        e.dispatch(kernel, buffers, [heads, kv_heads, streams, past], [heads, rows, 1], [32 * parts, 1, 1])?
+    } else {
+        e.dispatch("dec_attention", buffers, [heads, kv_heads, rows, past], [heads, (rows + 7) / 8, 1], [128, 1, 1])?
+    }
+}
+
+// GGUF permits reordering and padding between tensors. Join projections only
+// when the next matrix starts at the next row of the same Q8_0 layout.
+priv fn adjacent_q8(a: weights.Tensor, b: weights.Tensor) -> bool {
+    a.ggml_type == 8 && b.ggml_type == 8 && a.dims[0] == b.dims[0] && a.off + a.byte_len == b.off
+}
+
+priv fn Graph.attend(s: Graph, e: metal.Enc, b: Block, i: u32, rows: u32, draft: u32, past: u32)
+    needs { metal.Api } fails { transcribe.Error } {
+    let hp = s.hp
+    let q_width = b.q.dims[1].to_u64()
+    let kv_width = b.k.dims[1].to_u64()
+    let width = q_width + 2 * kv_width
+    let stride = rows.to_u64() * 4
+    let input = s.norm.view()
+    let q = s.qkv.view()
+    let k = s.qkv.view(q_width * stride)
+    let v = s.qkv.view((q_width + kv_width) * stride)
+    if rows == 1 && width <= std.u32.MAX && adjacent_q8(b.q, b.k) && adjacent_q8(b.k, b.v) {
+        e.matmul(s.file.view(b.q.off), b.q.ggml_type, input, q, hp.dec_hidden, width.to_u32(), 1)?
+    } else {
+        let data = input_rows(e, s.packed, s.norm, hp.dec_hidden, rows, draft)?
+        project(e, s.file, b.q, data, s.qkv)?
+        e.independent()
+        project(e, s.file, b.k, data, s.qkv, q_width * stride)?
+        e.independent()
+        project(e, s.file, b.v, data, s.qkv, (q_width + kv_width) * stride)?
+    }
+
+    let start = i.to_u64() * 2 * s.cache_stride
+    let keys = s.cache.view(start)
+    let values = s.cache.view(start + s.cache_stride)
+    let heads = hp.dec_n_heads
+    let kv_heads = hp.dec_n_kv_heads
+    e.dispatch("dec_heads", [q, k, v, b.q_norm, b.k_norm, keys, values],
+               [heads, kv_heads, rows, past, hp.dec_rms_norm_eps.to_bits(), hp.dec_rope_theta.to_bits()],
+               [heads + kv_heads, rows, 1], [32, 1, 1])?
+    // A cached header shifts the prompt's absolute positions. Proposed
+    // tokens still use the single-step reduction regardless of batch size.
+    let prompt = rows - draft
+    attention(e, [q, keys, values, s.attention.view()], heads, kv_heads, prompt, past, s.window)?
+    if draft != 0 {
+        let off = prompt.to_u64() * heads.to_u64() * hp.dec_head_dim.to_u64() * 4
+        e.independent()
+        attention(e, [s.qkv.view(off), keys, values, s.attention.view(off)], heads, kv_heads, draft, past + prompt, s.window, true)?
+    }
+    let combined = input_rows(e, s.packed, s.attention, b.o.dims[0], rows, draft)?
+    project(e, s.file, b.o, combined, s.residual)?
+}
+
+priv fn Graph.ffn(s: Graph, e: metal.Enc, b: Block, next_norm: metal.View, rows: u32, draft: u32, offset: u64)
+    needs { metal.Api } fails { transcribe.Error } {
+    s.rms(e, b.ffn_norm, rows, offset, true)?
+    let n = s.hp.dec_intermediate
+    if rows == 1 && b.gate.ggml_type == 8 && b.up.ggml_type == 8 {
+        e.dispatch("dec_gate_pair", [s.file.view(b.gate.off), s.file.view(b.up.off), s.norm.view(offset), s.gate.view()],
+                   [s.hp.dec_hidden, n], [n / 2, 1, 1], [128, 1, 1])?
+    } else {
+        let norm = input_rows(e, s.packed, s.norm, s.hp.dec_hidden, rows, draft, offset)?
+        project(e, s.file, b.gate, norm, s.gate)?
+        e.independent()
+        project(e, s.file, b.up, norm, s.up)?
+        let count = rows * n / 4
+        e.dispatch("dec_swiglu", [s.gate.view(), s.up.view()], [count], [(count + 255) / 256, 1, 1], [256, 1, 1])?
+    }
+    let gated = input_rows(e, s.packed, s.gate, n, rows, draft)?
+    project(e, s.file, b.down, gated, s.residual, offset)?
+    s.rms(e, next_norm, rows, offset, true)?
+}
+
+priv fn copy_rows(e: metal.Enc, src: metal.View, dst: metal.View, elements: u32)
+    needs { metal.Api } fails { transcribe.Error } {
+    let n = elements / 4
+    e.dispatch("dec_copy", [src, dst], [n], [(n + 255) / 256, 1, 1], [256, 1, 1])?
+}
+
+/// The last prompt row predicts the first token. Each appended draft row
+/// predicts the next token, including a bonus prediction after a full match.
+priv fn Graph.forward(s: Graph, g: metal.Gpu, rows: u32, draft: u32, past: u32, prefix: u32, audio_len: u32, capture: bool,
+                       stop: std.sync.Atomic<u32>) -> u64 needs { metal.Api } fails { transcribe.Error } {
+    let h = s.hp.dec_hidden
+    let elements = rows * h
+    let bytes = elements.to_u64() * 4
+    let outputs = draft + 1
+    let last = (rows - outputs).to_u64() * h.to_u64() * 4
+    let layers = s.hp.dec_n_layers
+    let first: u32 = 0
+    let gpu_ns: u64 = 0
+    let pipeline = metal.Pipeline.new()
+    defer metal.Pipeline.close(move pipeline)
+    while first < layers {
+        // At most four prompt blocks or a single token can outlive a stop.
+        let end = if rows == 1 { layers } else { std.num.min(first + 2, layers) }
+        let e = if rows > 1 { g.overlap()? } else { g.begin()? }
+        defer e.discard()
+        if first == 0 {
+            e.dispatch("dec_embed", [s.ids.view(), s.file.view(s.embedding.off), s.x.view()],
+                       [h, s.embedding.ggml_type], [(h + 255) / 256, rows, 1], [256, 1, 1])?
+            if audio_len != 0 {
+                if capture { copy_rows(e, s.x.view(), s.x.view(bytes), elements)? }
+                // Before the first norm its buffer holds the encoder's contiguous output.
+                copy_rows(e, s.norm.view(), s.x.view(prefix.to_u64() * h.to_u64() * 4), audio_len)?
+                if capture { copy_rows(e, s.x.view(), s.x.view(2 * bytes), elements)? }
+            }
+            s.rms(e, s.blocks[0].attn_norm, rows, 0, false)?
+        }
+        for i in first..end {
+            s.attend(e, s.blocks[i], i, rows, draft, past)?
+            let final_block = i + 1 == s.hp.dec_n_layers
+            let w = if final_block { s.output_norm } else { s.blocks[i + 1].attn_norm }
+            // Skip the prompt rows before the first prediction except for dumps.
+            if final_block && !capture {
+                s.ffn(e, s.blocks[i], w, outputs, draft, last)?
+            } else {
+                s.ffn(e, s.blocks[i], w, rows, draft, 0)?
+            }
+            if capture && i == 0 { copy_rows(e, s.x.view(), s.x.view(3 * bytes), elements)? }
+        }
+        if end == layers {
+            let state = input_rows(e, s.packed, s.norm, h, outputs, draft, last)?
+            project(e, s.file, s.embedding, state, s.logits)?
+            e.dispatch("dec_argmax", [s.logits.view(), s.ids.view()], [s.hp.dec_vocab_size], [outputs, 1, 1], [1024, 1, 1])?
+        }
+        transcribe.check_cancelled(stop)?
+        gpu_ns += pipeline.submit(e, end == layers)?
+        transcribe.check_cancelled(stop)?
+        first = end
+    }
+    gpu_ns
+}
+
+priv fn snapshot(mut trace: weights.Trace, name: str, b: metal.Buf, off: u64, n: u64)
+    needs { metal.Api } fails { transcribe.Error } {
+    let data = Vec.filled<f32>(n, 0.0)
+    b.read_f32(off, mut data)?
+    trace.add(name, move data)
+}
+
+priv fn Graph.capture(s: Graph, mut trace: weights.Trace, prompt: u64, rows: u64) needs { metal.Api } fails { transcribe.Error } {
+    let n = s.hp.dec_hidden.to_u64() * prompt
+    let bytes = s.hp.dec_hidden.to_u64() * rows * 4
+    snapshot(mut trace, "dec.token_emb", s.x, bytes, n)?
+    snapshot(mut trace, "dec.audio_injected", s.x, 2 * bytes, n)?
+    snapshot(mut trace, "dec.block.0.out", s.x, 3 * bytes, n)?
+    snapshot(mut trace, "dec.block.${s.hp.dec_n_layers - 1}.out", s.x, 0, n)?
+    snapshot(mut trace, "dec.out_before_head", s.norm, 0, n)?
+}
+
+priv fn audio_prefix(prompt: [u32], pad: u32, vocab: u32, count: u64) -> u32 fails { transcribe.Error } {
+    let start = prompt.len()
+    let found: u64 = 0
+    for i in 0..prompt.len() {
+        if prompt[i] >= vocab { fail transcribe.Error { message: "decoder token out of range" } }
+        if prompt[i] == pad {
+            if found == 0 { start = i }
+            if i != start + found { fail transcribe.Error { message: "noncontiguous audio placeholders" } }
+            found += 1
+        }
+    }
+    if count == 0 || count != found { fail transcribe.Error { message: "audio placeholder count mismatch" } }
+    start.to_u32()
+}
+
+// Preserve the one-token reduction for every proposal and leave room for a bonus prediction.
+// A stale EOS or invalid ID ends the proposal without entering the embedding table.
+priv fn draft_rows(draft: [u32], limit: u32, eos: u32, vocab: u32) -> u64 {
+    let count = std.num.min(draft.len(), limit.to_u64() - 1)
+    for i in 0..count {
+        if draft[i] == eos || draft[i] >= vocab { return i }
+    }
+    count
+}
+
+// A substitution, insertion or deletion can leave the last token within
+// one position of its old index. Require a pair for larger shifts so a
+// common token alone cannot skip to a distant part of the preview.
+priv fn continuation(draft: [u32], cursor: u64, generated: [u32], remaining: u64) -> (u64, u64) {
+    let n = generated.len()
+    if n < 2 || cursor >= draft.len() || remaining <= 1 { return (0, 0) }
+    for i in std.num.max(cursor, 1)..draft.len() {
+        let nearby = n - 2 <= i && i <= n
+        if draft[i] == generated[n - 1] && (nearby || draft[i - 1] == generated[n - 2]) {
+            let after = i + 1
+            return (after, std.num.min(weights.CONTINUATION, std.num.min(draft.len() - after, remaining - 1)))
+        }
+    }
+    (0, 0)
+}
+
+// A repeated phrase can verify far ahead of the actual edit. Keep that
+// position only if the target's bonus token also follows the preview.
+priv fn next_cursor(draft: [u32], after: u64, generated: [u32]) -> u64 {
+    let n = generated.len()
+    if after < draft.len() && draft[after] == generated[n - 1] { return after }
+    std.num.min(after, n)
+}
+
+// Commit target decisions only. Once a row disagrees, all following logits
+// are conditioned on a rejected token. The first disagreement itself is valid.
+priv fn commit(mut ids: Vec<u32>, predictions: [u8], draft: [u32], eos: u32, vocab: u32)
+    -> bool fails { transcribe.Error } {
+    for i in 0..draft.len() + 1 {
+        let next = std.bytes.load_u32_le(predictions, i * 4)
+        if next >= vocab { fail transcribe.Error { message: "invalid decoder argmax" } }
+        ids.push(next)
+        if next == eos || repeating(ids) { return true }
+        if i == draft.len() || next != draft[i] { break }
+    }
+    false
+}
+
+// One complete causal tile before the audio is independent of all
+// later positions. Never carry audio-dependent rows across previews.
+pub struct Header {
+    priv model: u64
+    priv tokens: Vec<u32>
+    priv kv: Vec<u8>
+}
+
+priv const HEADER_ROWS: u64 = 8
+
+priv fn header_matches(p: Header, model: u64, prompt: [u32]) -> bool {
+    p.model == model && prompt.len() >= HEADER_ROWS && p.tokens == prompt[..HEADER_ROWS]
+}
+
+/// Greedy generation from a prompt with one contiguous run of audio placeholders.
+/// The limit includes the first token from prefill and any terminal EOS.
+/// A draft may include preview EOS. Profiling counts forward passes, so a
+/// verified prefix and the following target token share one timing entry.
+pub fn decode(g: metal.Gpu, file: metal.Buf, model: weights.Model, prompt: [u32], audio: [f32], limit: u32,
+              stop: std.sync.Atomic<u32>, mut trace: weights.Trace, mut header: Option<Header>, draft: [u32], is_final: bool)
+    -> (Vec<u32>, Option<transcribe.ErrorKind>) needs { metal.Api } fails { transcribe.Error } {
+    transcribe.check_cancelled(stop)?
+    if limit == 0 { return ([], .Some(.OutputTruncated)) }
+    let hp = model.hp
+    let n = prompt.len()
+    if n == 0 || n + limit.to_u64() - 1 > hp.dec_max_position_embeddings.to_u64() {
+        fail transcribe.Error { message: "decoder context exceeded" }
+    }
+    if hp.dec_head_dim != 128 || hp.dec_hidden == 0 || hp.dec_hidden % 128 != 0 || hp.dec_hidden > 4096 ||
+       hp.dec_intermediate % 4 != 0 || hp.dec_n_layers == 0 || hp.dec_n_kv_heads == 0 ||
+       hp.dec_n_heads == 0 || hp.dec_n_heads % hp.dec_n_kv_heads != 0 {
+        fail transcribe.Error { kind: .UnsupportedVariant, message: "unsupported Qwen decoder shape" }
+    }
+    let h = hp.dec_hidden.to_u64()
+    if audio.len() % h != 0 || audio.len() > std.u32.MAX.to_u64() {
+        fail transcribe.Error { message: "invalid projected audio length" }
+    }
+    let prefix = audio_prefix(prompt, hp.audio_token_id, hp.dec_vocab_size, audio.len() / h)?
+    let owned: Vec<metal.Buf> = []
+    defer release(owned)
+    // Keep the whole valid preview on the CPU. Only the first batch
+    // enters prefill or sizes the GPU buffers used by later batches.
+    let proposals = draft[..draft_rows(draft, limit, hp.eos_token_id, hp.dec_vocab_size)]
+    let proposed = std.num.min(weights.MAX_DRAFT, proposals.len())
+    let s = prepare(g, file, model, n, proposed, limit, trace.enabled, mut owned)?
+    let ids = Vec.with_capacity<u8>((n + proposals.len()) * 4)
+    for id in prompt { ids.push_u32_le(id) }
+    for id in proposals { ids.push_u32_le(id) }
+    // Reuse a complete text-only tile only when the remaining prompt
+    // still takes the same attention path. A full dump needs every row.
+    let bytes = HEADER_ROWS * hp.dec_n_kv_heads.to_u64() * hp.dec_head_dim.to_u64() * 2
+    let planes = 2 * hp.dec_n_layers.to_u64()
+    let cacheable = !trace.enabled && prefix >= HEADER_ROWS && n >= HEADER_ROWS + 20 && bytes * planes <= 1024 * 1024
+    let skip: u64 = 0
+    if cacheable && header is .Some(p) && header_matches(p, model.id, prompt) {
+        for j in 0..planes {
+            s.cache.write(j * s.cache_stride, p.kv[j * bytes..(j + 1) * bytes])?
+        }
+        skip = HEADER_ROWS
+    }
+    s.ids.write(0, ids[skip * 4..(n + proposed) * 4])?
+    s.norm.write_f32(0, audio)?
+
+    let generated: Vec<u32> = []
+    let raw = Vec.filled<u8>((proposed + 1) * 4, 0)
+    let cursor: u64 = 0
+    while generated.len() < limit {
+        transcribe.check_cancelled(stop)?
+        let start = if trace.profile { std.perf.now_ns() } else { 0 }
+        let step = generated.len()
+        let (begin, count) = if step == 0 {
+            (0u64, proposed)
+        } else {
+            continuation(proposals, cursor, generated, limit.to_u64() - step)
+        }
+        if step != 0 && count != 0 {
+            s.ids.write(4, ids[(n + begin) * 4..(n + begin + count) * 4])?
+        }
+        let rows = ((if step == 0 { n - skip } else { 1u64 }) + count).to_u32()
+        // The last emitted token has not been consumed. Its KV updates
+        // overwrite the first rejected row, with the rest masked by past.
+        let past = if step == 0 { skip.to_u32() } else { (n + step - 1).to_u32() }
+        let capture = trace.enabled && step == 0
+        let span = if step == 0 { audio.len().to_u32() } else { 0 }
+        let gpu_ns = s.forward(g, rows, count.to_u32(), past, prefix - skip.to_u32(), span, capture, stop)?
+        s.ids.read(0, mut raw)?
+        let done = commit(mut generated, raw, proposals[begin..begin + count], hp.eos_token_id, hp.dec_vocab_size)?
+        if capture { s.capture(mut trace, n, rows.to_u64())? }
+        if trace.enabled || trace.capture_logits {
+            let vocab = hp.dec_vocab_size.to_u64()
+            for i in step..generated.len() {
+                let key = if i == 0 { "dec.logits_raw" } else { "dec.step.$i" }
+                snapshot(mut trace, key, s.logits, (i - step) * vocab * 4, vocab)?
+            }
+        }
+        let accepted = generated.len() - step - 1
+        if accepted != 0 && !done {
+            cursor = next_cursor(proposals, begin + accepted, generated)
+            s.ids.write(0, raw[accepted * 4..accepted * 4 + 4])?
+        }
+        if trace.profile {
+            trace.steps.push(weights.Step {
+                wall_ns: std.perf.now_ns() - start
+                gpu_ns
+            })
+        }
+        if done { break }
+    }
+    if cacheable && skip == 0 && !is_final {
+        let kv = Vec.filled<u8>(bytes * planes, 0)
+        for j in 0..planes {
+            s.cache.read(j * s.cache_stride, mut kv[j * bytes..(j + 1) * bytes])?
+        }
+        header = .Some(Header { model: model.id, tokens: prompt[..HEADER_ROWS].to_vec(), kv })
+    }
+    let reason = finish(mut generated, hp.eos_token_id)
+    (move generated, reason)
+}

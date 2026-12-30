@@ -1,0 +1,158 @@
+namespace nativebench.drafts
+
+// Run on a long 16 kHz mono WAV. Score each proposal against one-token
+// decoding of the same encoder output, including the prediction of EOS.
+priv struct Draft {
+    name: str
+    ids: Vec<u32>
+}
+
+priv fn edit(ids: Vec<u32>, at: u64, remove: u64, insert: [u32]) -> Vec<u32> {
+    let result = ids.slice(0, at)
+    for id in insert { result.push(id) }
+    for id in ids[at + remove..] { result.push(id) }
+    result
+}
+
+// Prefill contributes a bonus prediction after MAX_DRAFT guesses. The first
+// guess in the next pass therefore has zero-based index MAX_DRAFT + 1.
+priv const FIRST: u64 = weights.MAX_DRAFT + 1
+priv const CUT: u64 = FIRST + 3
+
+priv fn other(id: u32) -> u32 { if id == 0 { 1 } else { 0 } }
+
+priv fn drafts(ids: Vec<u32>, move preview: Vec<u32>, eos: u32, vocab: u32) -> Vec<Draft> {
+    let last = weights.MAX_DRAFT - 1
+    [
+        Draft { name: "preview", ids: move preview }
+        Draft { name: "correct", ids: ids.clone() }
+        Draft { name: "wrong-prefill", ids: edit(ids, last, 1, [other(ids[last])]) }
+        Draft { name: "wrong-continuation", ids: edit(ids, FIRST, 1, [other(ids[FIRST])]) }
+        Draft { name: "insert", ids: edit(ids, FIRST, 0, [other(ids[FIRST])]) }
+        Draft { name: "delete", ids: edit(ids, CUT, 1, []) }
+        Draft { name: "repeat", ids: edit(ids, CUT, 0, ids[CUT - 3..CUT]) }
+        Draft { name: "truncated", ids: ids.slice(0, CUT) }
+        // A matching suffix after either terminator must be ignored.
+        Draft { name: "eos", ids: edit(ids, CUT, 0, [eos]) }
+        Draft { name: "invalid", ids: edit(ids, CUT, 0, [vocab]) }
+    ]
+}
+
+// Each pass emits one target token plus any verified guesses. Through CUT
+// only the prefill bonus can consume a matching ID without accepting it.
+// A stale draft may or may not rejoin. A terminated draft cannot rejoin.
+priv fn covered(ids: [u32], draft: [u32], passes: u64, eos: u32, vocab: u32) -> bool {
+    if ids.len() <= CUT || passes == 0 || passes > ids.len() { return false }
+    let matched: u64 = 0
+    while matched < CUT && matched < draft.len() && draft[matched] == ids[matched] { matched += 1 }
+    let required = if matched > weights.MAX_DRAFT { matched - 1 } else { matched }
+    let accepted = ids.len() - passes
+    if matched == draft.len() || draft[matched] == eos || draft[matched] >= vocab {
+        return accepted == required
+    }
+    accepted >= required
+}
+
+priv fn same_output(label: str, expected: qwen.Output, got: qwen.Output) fails { transcribe.Error } {
+    if got.prompt != expected.prompt { fail transcribe.Error { message: "$label changed the prompt" } }
+    if got.generated != expected.generated { fail transcribe.Error { message: "$label changed the token IDs" } }
+    if got.raw != expected.raw || got.transcript.text != expected.transcript.text {
+        fail transcribe.Error { message: "$label changed the text" }
+    }
+    if got.transcript.language != expected.transcript.language {
+        fail transcribe.Error { message: "$label changed the detected language" }
+    }
+}
+
+priv fn compare_logits(label: str, greedy: weights.Trace, trace: weights.Trace, ids: [u32], vocab: u32)
+    fails { transcribe.Error } {
+    if greedy.values.len() != ids.len() || trace.values.len() != ids.len() {
+        fail transcribe.Error { message: "$label changed the number of captured tensors" }
+    }
+    for step in 0..ids.len() {
+        let key = if step == 0 { "dec.logits_raw" } else { "dec.step.$step" }
+        let .Some(a) = greedy.values.get_view(key) else { fail transcribe.Error { message: "greedy missing $key" } }
+        let .Some(b) = trace.values.get_view(key) else { fail transcribe.Error { message: "$label missing $key" } }
+        if a.len() != vocab || b.len() != vocab {
+            fail transcribe.Error { message: "$label wrong width for $key" }
+        }
+        let best: u64 = 0
+        for j in 0..a.len() {
+            if !a[j].is_finite() || a[j].to_bits() != b[j].to_bits() {
+                fail transcribe.Error { message: "$label invalid or different logit at $key[$j]" }
+            }
+            if a[j] > a[best] { best = j }
+        }
+        if best != ids[step] { fail transcribe.Error { message: "greedy argmax mismatch at $key" } }
+    }
+}
+
+priv fn run(e: qwen.Engine, path: str, language: str) needs { std.sys.Fs, std.sys.Stdio, metal.Api }
+    fails { transcribe.Error, std.sys.IoError, audio.Error } {
+    let wav = audio.decode_wav_mono(std.sys.Fs.read(path)?)?
+    let period = 400 * transcribe.SAMPLE_RATE / 1000
+    if wav.sample_rate != transcribe.SAMPLE_RATE || wav.source_channels != 1 || wav.samples.len() <= period * 2 {
+        fail transcribe.Error { message: "$path needs a long mono 16 kHz recording" }
+    }
+    let stop = std.sync.Atomic.new(0u32)
+    let empty = weights.Trace {}
+    let prefix: Option<encoder.Prefix> = .None
+    let audio = encoder.encode(e.gpu, e.file, e.model, wav.samples, stop, mut empty, mut prefix)?
+    let reference = weights.Trace { capture_logits: true, profile: true }
+    let greedy = e.decode(audio, language, stop, mut reference)?
+    let n = greedy.generated.len()
+    let hp = e.model.hp
+    // Leave enough text for a changed draft to rejoin and verify a suffix.
+    if n < CUT + 5 {
+        fail transcribe.Error { message: "$path needs at least ${CUT + 5} greedy steps through EOS, got $n" }
+    }
+    if reference.steps.len() != n || greedy.generated[n - 1] != hp.eos_token_id {
+        fail transcribe.Error { message: "$path expected a one-token pass per greedy prediction through EOS" }
+    }
+    // Use the previous completed 400 ms boundary, leaving 400–800 ms unheard.
+    let frames = ((wav.samples.len() - 1) / period - 1) * period
+    let previous = qwen.Preview.new()
+    let preview = e.run(wav.samples[..frames], language, stop, mut empty, mut previous, false)?
+    let cases = drafts(greedy.generated, preview.generated, hp.eos_token_id, hp.dec_vocab_size)
+    let scores = n * hp.dec_vocab_size.to_u64()
+    for c in cases {
+        let label = "$path ${c.name}"
+        let trace = weights.Trace { capture_logits: true, profile: true }
+        // Exercise the real acoustic and prompt caches on the preview.
+        // Isolate synthetic edits by holding the encoder output fixed.
+        let out = if c.name == "preview" {
+            e.run(wav.samples, language, stop, mut trace, mut previous)?
+        } else {
+            e.decode(audio, language, stop, mut trace, c.ids)?
+        }
+        same_output(label, greedy, out)?
+        compare_logits(label, reference, trace, greedy.generated, hp.dec_vocab_size)?
+        let passes = trace.steps.len()
+        if !covered(greedy.generated, c.ids, passes, hp.eos_token_id, hp.dec_vocab_size) {
+            fail transcribe.Error { message: "$label unexpected $passes passes for $n tokens" }
+        }
+        let counts = "tokens=$n passes=$passes accepted=${n - passes} logits=$scores"
+        std.sys.Stdio.write_out("$label $counts language='${out.transcript.language}'\n")?
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, metal.Api } {
+        let problem = try {
+            let args = std.os.args()
+            if args.len() < 3 { fail transcribe.Error { message: "expected MODEL LANGUAGE|auto WAV..." } }
+            let checkpoint = engine.Checkpoint.open(args[0])?
+            defer engine.Checkpoint.close(move checkpoint)
+            let e = checkpoint.as_qwen()?
+            let language = if args[1] == "auto" { "" } else { args[1].clone() }
+            for path in args[2..] { run(e, path, language)? }
+            return 0
+        } catch {
+            transcribe.Error { message, .. } => message
+            std.sys.IoError { path, kind } => "$path: ${kind.message()}"
+            audio.Error { detail } => detail
+        }
+        std.sys.Stdio.eprintln("drafts: $problem")
+        1
+    }
+}

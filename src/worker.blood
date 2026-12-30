@@ -1,0 +1,218 @@
+namespace transcribe
+
+priv linear struct Worker {
+    state: std.sync.Shared<std.sync.Mutex<State>>
+    decoder: std.sync.Shared<Decoder>
+    wake: std.sync.Sink<u8>
+    done: std.sync.Channel<u8>
+    thread: std.sys.Thread<()>
+}
+
+priv linear struct Loop {
+    state: std.sync.Shared<std.sync.Mutex<State>>
+    decoder: std.sync.Shared<Decoder>
+    wake: std.sync.Channel<u8>
+    done: std.sync.Sink<u8>
+}
+
+priv struct Job {
+    id: u64
+    queued: u64
+    samples: u64
+    language: str
+    pcm: Vec<f32>
+    listening: bool
+    stream: bool
+    first: bool
+    is_final: bool
+}
+
+/// Called under the session lock. Take only new samples for the streaming
+/// decoder. An offline final takes ownership of the entire recording.
+priv fn take_job(mut st: State) -> Option<Job> {
+    let .Some(queued) = std.mem.take(mut st.queued) else { return .None }
+    let is_final = st.phase == .Released
+    let stream = st.buffered && (!is_final || st.mode == .Stream)
+    let samples = received(st)
+    let first = st.sent == 0
+    // A detector or a buffered preview needs only the new samples, but
+    // the recognizer must still see the whole recording when it starts.
+    let pcm = if st.mode == .Stream || (is_final && !st.listening) {
+        std.mem.take(mut st.pcm)
+    } else if st.listening || stream {
+        st.pcm.slice(st.sent, samples)
+    } else {
+        st.pcm.clone()
+    }
+    st.sent = samples
+    st.busy = true
+    .Some(Job { id: st.id, queued, samples, language: st.language.clone(), pcm, listening: st.listening,
+                stream, first, is_final })
+}
+
+priv fn signal(decoder: std.sync.Shared<Decoder>, stop: bool) needs { Backend } {
+    decoder.with { d =>
+        d.stop.store(if stop { 1 } else { 0 }, .Release)
+        Backend.interrupt(d.handle, stop)
+    }
+}
+
+priv fn infer(decoder: Decoder, job: Job) -> Transcript needs { Backend } fails { Error } {
+    if job.stream {
+        Backend.stream(decoder, job.pcm, job.language, job.first, job.is_final)?
+    } else {
+        Backend.run(decoder, job.pcm, job.language, job.first, job.is_final)?
+    }
+}
+
+priv fn deliver(mut st: State, move value: Transcript, samples: u64, queued: u64, started: u64) -> bool {
+    let is_final = st.phase == .Released
+    st.revision += 1
+    let snapshot = Snapshot {
+        utterance: st.id
+        revision: st.revision
+        is_final
+        text: value.text
+        language: value.language
+        samples
+        queued_ns: queued
+        started_ns: started
+        ready_ns: std.perf.now_ns()
+        preview_in_flight: st.preview_in_flight
+    }
+    if is_final { st = State { phase: .Ready } }
+    st.latest = .Some(move snapshot)
+    is_final
+}
+
+/// A late completion cannot affect a newer recording, even after cancellation
+/// and immediate reuse. Direct flush still depends on every prior stream step.
+priv fn publish(mut st: State, job: Job, started: u64, move outcome: Result<Transcript, Error>) -> bool {
+    if st.phase == .Idle || st.id != job.id { return false }
+    st.busy = false
+    if st.phase == .Released && !job.is_final && st.mode != .Stream {
+        // The queued final remains the fallback if the running preview fails.
+        if !exact_preview(st, job.samples) { return false }
+        let .Some(released) = st.queued else { return false }
+        let .Ok(value) = move outcome else { return false }
+        return deliver(mut st, move value, job.samples, released, std.num.max(started, released))
+    }
+    match move outcome {
+        .Err(err) => {
+            // Incomplete audio can repeat or exhaust its decode budget. The
+            // next periodic preview and final both start from the full PCM.
+            if !job.is_final && !job.stream && err.kind.incomplete_output() { return false }
+            st = State { phase: .Ready, failure: .Some(move err) }
+            true
+        }
+        .Ok(value) => {
+            if !job.is_final {
+                if st.phase != .Recording || st.queued is .Some { return false }
+                if st.reuse_preview {
+                    st.recognized = job.samples
+                    st.last.language = value.language.clone()
+                }
+                if st.last.text == value.text { return false }
+                st.last.text = value.text.clone()
+            }
+            deliver(mut st, move value, job.samples, job.queued, started)
+        }
+    }
+}
+
+// Speech detection runs outside the lock on the same worker as inference.
+// Release can arrive during the check. Give the newest request priority,
+// and replay *all* audio when starting the recognizer for the first time.
+priv fn after_check(mut st: State, job: Job, started: u64, decision: Result<bool, Error>) -> Option<Job> {
+    if st.phase == .Idle || st.id != job.id { return .None }
+    st.busy = false
+    if decision is .Err(err) {
+        st = State { phase: .Ready, failure: .Some(err.clone()) }
+        return .None
+    }
+    if decision is .Ok(false) {
+        if job.is_final {
+            let _ = deliver(mut st, Transcript { text: "", language: "" }, job.samples, job.queued, started)
+        }
+        return .None
+    }
+    st.listening = false
+    st.sent = 0
+    if st.queued is .None { st.queued = .Some(job.queued) }
+    take_job(mut st)
+}
+
+priv fn dispose(move inputs: Loop) {
+    let Loop { state, wake, done, decoder } = move inputs
+    std.sync.Shared.release(move decoder)
+    std.sync.Shared.release_mutex(move state)
+    std.sync.Channel.release(move wake)
+    std.sync.Sink.release(move done)
+}
+
+priv fn run_worker(move inputs: Loop) needs { Backend } {
+    defer dispose(move inputs)
+    while (try inputs.wake.recv()) is .Ok {
+        let work = std.sync.Shared.with_mutex(inputs.state) { mut st =>
+            let job = take_job(mut st)
+            if job is .Some { signal(inputs.decoder, false) }
+            (job, st.phase == .Recording && st.mode == .Offline)
+        }
+        let (pending, prepare) = work
+        let .Some(job) = pending else {
+            if prepare { inputs.decoder.with { d => Backend.prepare(d.handle) } }
+            continue
+        }
+        let started = std.perf.now_ns()
+        if job.listening {
+            let decision = inputs.decoder.with { d => try Backend.speech(d, job.pcm, job.first, job.is_final) }
+            let (next, done) = std.sync.Shared.with_mutex(inputs.state) { mut st =>
+                let next = after_check(mut st, job, started, decision)
+                (next, st.phase == .Ready)
+            }
+            if done { let _ = inputs.done.try_send(1u8) }
+            let .Some(recognize) = next else { continue }
+            // A feed can extend the prefix while the detector is running.
+            // Never timestamp the longer decode before its audio arrived.
+            if recognize.samples > job.samples { started = std.perf.now_ns() }
+            job = move recognize
+            started = std.num.max(started, job.queued)
+        }
+        let outcome = inputs.decoder.with { d => try infer(d, job) }
+        let terminal = std.sync.Shared.with_mutex(inputs.state) { mut st =>
+            publish(mut st, job, started, move outcome)
+        }
+        if terminal { let _ = inputs.done.try_send(1u8) }
+    }
+}
+
+priv fn start_worker(handle: u64) -> Worker needs { Backend, std.sys.Threads } fails { Error } {
+    let decoder = std.sync.Shared.new(Decoder { handle })
+    let state = std.sync.Shared.new_mutex(State {})
+    let wake = std.sync.Channel.new<u8>(1)
+    let tx = wake.sink()
+    let done = std.sync.Channel.new<u8>(1)
+    let inputs = Loop { state: state.share(), decoder: decoder.share(), wake: move wake, done: done.sink() }
+    let opts = std.sys.Thread.Options { name: .Some("transcribe") }
+    match std.sys.Thread.spawn(move inputs, opts, { move arg => run_worker(move arg) }) {
+        .Ok(thread) => Worker { state: move state, decoder: move decoder, wake: move tx, done: move done, thread: move thread }
+        .Err(e) => {
+            dispose(move e.arg)
+            std.sync.Shared.release(move decoder)
+            std.sync.Shared.release_mutex(move state)
+            std.sync.Sink.release(move tx)
+            std.sync.Channel.release(move done)
+            fail Error { message: "could not start recognition worker" }
+        }
+    }
+}
+
+priv fn stop_worker(move worker: Worker) needs { Backend } {
+    let Worker { state, decoder, wake, done, thread } = move worker
+    wake.close()
+    std.sync.Sink.release(move wake)
+    std.sys.Thread.join(move thread)
+    std.sync.Channel.release(move done)
+    std.sync.Shared.release_mutex(move state)
+    std.sync.Shared.release_with(move decoder) { move d => Backend.close(d.handle) }
+}

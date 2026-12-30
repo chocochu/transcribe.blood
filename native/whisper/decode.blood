@@ -1,0 +1,172 @@
+namespace whisper
+
+priv fn hint(e: Engine, language: str) -> u32 fails { transcribe.Error } {
+    if language.is_empty() { return std.u32.MAX }
+    if !e.model.hp.cap_lang_detect {
+        if language == "en" { return std.u32.MAX }
+        fail transcribe.Error { kind: .UnsupportedLanguage, message: "invalid Whisper language '$language'" }
+    }
+    for i in 0..e.model.languages.len() {
+        if e.model.languages[i] == language { return e.language_ids[i] }
+    }
+    fail transcribe.Error { kind: .UnsupportedLanguage, message: "invalid Whisper language '$language'" }
+}
+
+// Language logits are unfiltered and restricted to the codes advertised by
+// this checkpoint. Detection runs once, before the first transcription prompt.
+priv fn detect(e: Engine, s: Graph, audio: metal.Buf, stop: Atomic<u32>) -> (u32, str)
+    needs { metal.Api } fails { transcribe.Error } {
+    let _ = forward(s, e.net, [e.model.hp.decoder_start_token_id], 0, 0, stop, false, .Some(audio))?
+    let logits = Vec.filled<f32>(e.model.hp.dec_vocab_size.to_u64(), 0.0)
+    s.logits.read_f32(0, mut logits)?
+    let best = std.f32.NEG_INFINITY
+    let index = e.language_ids.len()
+    for i in 0..e.language_ids.len() {
+        let value = logits[e.language_ids[i]]
+        if value > best {
+            best = value
+            index = i
+        }
+    }
+    if index == e.language_ids.len() { fail transcribe.Error { message: "Whisper language detection failed" } }
+    (e.language_ids[index], e.model.languages[index].clone())
+}
+
+priv fn generate(e: Engine, s: Graph, initial: Vec<f32>, past: u32, o: Options, temperature: f32,
+                 mut rng: Sampler, stop: Atomic<u32>, capture: bool, mut trace: weights.Trace)
+    -> (Vec<u32>, f32) needs { metal.Api } fails { transcribe.Error } {
+    let hp = e.model.hp
+    let logits = initial.clone()
+    let ids: Vec<u32> = []
+    let (next, lp) = choose(mut logits, hp, ids, o, temperature, mut rng)?
+    let total = lp.to_f64()
+    let samples: u32 = 1
+    for step in 0..256u32 {
+        ids.push(next)
+        if next == hp.eos_token_id || past + step >= e.net.window { break }
+        let _ = forward(s, e.net, [next], past + step, 0, stop)?
+        s.logits.read_f32(0, mut logits)?
+        if capture && (step == 0 || step == 19) {
+            trace.add("dec.logits_raw.gen${step + 1}", logits.clone())
+        }
+        let (token, score) = choose(mut logits, hp, ids, o, temperature, mut rng)?
+        next = token
+        total += score.to_f64()
+        samples += 1
+    }
+    (move ids, (total / samples.to_f64()).to_f32())
+}
+
+priv fn decode_window(e: Engine, s: Graph, audio: Option<metal.Buf>, ids: [u32], sot: u32,
+                      seek: u64, frames: u64, o: Options, mut rng: Sampler, stop: Atomic<u32>, mut trace: weights.Trace)
+    -> (Vec<u32>, Chunk) needs { metal.Api } fails { transcribe.Error } {
+    let hp = e.model.hp
+    let capture = trace.enabled && seek == 0
+    let (start, last) = forward(s, e.net, ids, 0, sot, stop, capture, audio)?
+    if capture { capture_prompt(s, e.net, ids.len().to_u32(), mut trace)? }
+    let initial = Vec.filled<f32>(hp.dec_vocab_size.to_u64(), 0.0)
+    let stride = hp.dec_vocab_size.to_u64() * 4
+    s.logits.read_f32(start.to_u64() * stride, mut initial)?
+    let no_speech_prob = probability(initial, hp.no_timestamps_token_id - 1)
+    s.logits.read_f32(last.to_u64() * stride, mut initial)?
+    // The prefix is read-only after prefill. Retries overwrite generated
+    // rows in place and never attend to stale rows beyond the new position.
+    let temperature = o.temperature
+    let tier: i32 = 0
+    loop {
+        transcribe.check_cancelled(stop)?
+        let (tail, avg_logprob) = generate(e, s, initial, ids.len().to_u32(), o, temperature,
+                                          mut rng, stop, capture && tier == 0, mut trace)?
+        let ratio = compression_ratio(tail)
+        let result = decide(o, temperature, ratio, avg_logprob, no_speech_prob)
+        if result is .Retry(next) {
+            temperature = next
+            tier += 1
+            continue
+        }
+        let skip = result is .Silence
+        let metrics = Chunk {
+            t0_ms: seek.to_i64() * 10
+            t1_ms: (seek + frames).to_i64() * 10
+            temperature_used: temperature
+            compression_ratio: ratio
+            avg_logprob, no_speech_prob
+            no_speech_triggered: skip
+            n_fallbacks: tier
+        }
+        if skip { tail.clear() }
+        else if !tail.is_empty() && tail[tail.len() - 1] == hp.eos_token_id { tail.truncate(tail.len() - 1) }
+        return (move tail, metrics)
+    }
+}
+
+/// Transcribe complete mono PCM at 16 kHz. A hint conditions generation but
+/// only an automatic detection populates the detected-language result.
+pub fn Engine.run(e: Engine, pcm: [f32], language: str, stop: Atomic<u32>, mut trace: weights.Trace,
+                  options: Options = Options {}) -> Output needs { metal.Api } fails { transcribe.Error } {
+    let out = Output {}
+    e.run_into(pcm, language, stop, mut trace, mut out, options)?
+    out
+}
+
+priv fn finish(tokens: [str], eos: u32, start: u32, prefix: [u32], timed: bool, mut out: Output) {
+    out.transcript.text = trim(decode(tokens, out.generated, eos))
+    if !timed { out.segments.push(Segment { text: out.transcript.text.clone() }) }
+    out.raw = decode(tokens, prefix, eos)
+    out.raw.push(raw_text(tokens, out.generated, start))
+}
+
+/// The C session must retain completed windows after a mid-run cancellation.
+/// Expose the same result as run(), with the partial result also available on
+/// failure. Never publish an unfinished window or a rejected fallback tier.
+pub fn Engine.run_into(e: Engine, pcm: [f32], language: str, stop: Atomic<u32>, mut trace: weights.Trace,
+                       mut out: Output, options: Options = Options {}) needs { metal.Api } fails { transcribe.Error } {
+    transcribe.check_cancelled(stop)?
+    let hp = e.model.hp
+    let lang = hint(e, language)?
+    let c = context(e.model, options)?
+    out = Output {}
+    let rng = sampler(if options.seed == 0 { metal.Api.random_seed() } else { options.seed })
+    let begin = std.perf.now_ns()
+    let mel = whisperenc.mel(e.file, e.model, pcm, stop)?
+    trace.mel_ns += std.perf.now_ns() - begin
+    let bins = hp.fe_num_mels.to_u64()
+    let frames = mel.len() / bins
+    let start = hp.no_timestamps_token_id + 1
+    defer finish(e.model.tokens, hp.eos_token_id, start, c.prefix, options.timestamps, mut out)
+    let seek: u64 = 0
+    while seek < frames {
+        transcribe.check_cancelled(stop)?
+        let first = seek == 0
+        let (ids, sot) = prompt(hp, c, options, first, lang)?
+        let count = std.num.min(hp.fe_nb_max_frames.to_u64(), frames - seek)
+        let window = mel[seek * bins..(seek + count) * bins]
+        let encoding = std.perf.now_ns()
+        let audio = if first && trace.enabled {
+            whisperenc.encode_traced(e.gpu, e.file, e.model, window, stop, mut trace)?
+        } else {
+            whisperenc.encode(e.gpu, e.file, e.model, window, stop)?
+        }
+        defer audio.free()
+        let decoding = std.perf.now_ns()
+        trace.encode_ns += decoding - encoding
+        let owned: Vec<metal.Buf> = []
+        defer release(owned)
+        let s = graph(e.gpu, e.net, ids.len(), first && trace.enabled, mut owned)?
+        let input: Option<metal.Buf> = .Some(audio)
+        if hp.cap_lang_detect && first && language.is_empty() {
+            let (id, code) = detect(e, s, audio, stop)?
+            input = .None
+            lang = id
+            out.transcript.language = move code
+            ids[sot + 1] = id
+        }
+        let (tail, chunk) = decode_window(e, s, input, ids, sot, seek, count, options, mut rng, stop, mut trace)?
+        c.carry = options.condition_on_prev_tokens && chunk.temperature_used < 0.5
+        let advance = retrieve(tail, e.model.tokens, start, hp.eos_token_id, seek, count, options, mut c, mut out.segments)
+        out.generated.append_move(move tail)
+        out.chunks.push(chunk)
+        trace.decode_ns += std.perf.now_ns() - decoding
+        seek += advance
+    }
+}

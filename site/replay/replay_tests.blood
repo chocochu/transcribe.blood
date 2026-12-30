@@ -1,0 +1,109 @@
+namespace replay
+
+priv fn step(mut s: State, ms: f64, mut cmds: web.Cmds<Msg>) {
+    let _ = notice(mut s, .Frame(REQ_FRAME, web.FrameEvent { now_ms: 0.0, dt_ms: ms, dpr: 1.0, vw: 0.0, vh: 0.0, scroll_y: 0.0 }), mut cmds)
+}
+
+test "recorded runs are in order and fit their columns" {
+    for i in 0u32..2u32 {
+        let t = Take.get(i)
+        let last: u32 = 0
+        for g in t.guesses {
+            assert g.at > last && g.heard < g.at && g.heard <= RELEASE
+            last = g.at
+        }
+        assert last < RELEASE && RELEASE < t.done && t.done < RELEASE + TAIL_MS
+        for c in 0..LEVELS.len() { assert LEVELS.byte(c) >= '1' && LEVELS.byte(c) <= '9' }
+    }
+}
+
+test "a run plays once and stops" {
+    let s = State.new("0")
+    let cmds = web.Cmds.new<Msg>()
+    assert !notice(mut s, .Media(REQ_MOTION, false), mut cmds)
+    assert notice(mut s, .Timeout(REQ_START), mut cmds) && s.playing
+    let frames: u64 = 0
+    while s.playing {
+        step(mut s, 16.0, mut cmds)
+        frames += 1
+    }
+    assert frames * 16 >= 3718 && frames * 16 < 3734
+    assert !notice(mut s, .Timeout(REQ_START), mut cmds) && !s.playing
+}
+
+test "reduced motion shows results without playing until asked" {
+    let s = State.new("0")
+    let cmds = web.Cmds.new<Msg>()
+    let _ = notice(mut s, .Media(REQ_MOTION, true), mut cmds)
+    assert !notice(mut s, .Timeout(REQ_START), mut cmds)
+    let _ = on(mut s, .Pick(1), web.Event.empty(), mut cmds)
+    assert s.take == 1 && !s.playing
+    let _ = on(mut s, .Tap, web.Event.empty(), mut cmds)
+    assert s.playing
+}
+
+test "holding past the end waits for the visitor to let go" {
+    let s = State.new("sample.mp3")
+    let cmds = web.Cmds.new<Msg>()
+    let _ = on(mut s, .Press, web.Event.empty(), mut cmds)
+    for _ in 0..100 { step(mut s, 100.0, mut cmds) }
+    assert s.playing && s.held && s.clock == 3312.0
+    let _ = on(mut s, .Lift, web.Event.empty(), mut cmds)
+    // The click that ends a press doesn't start another run.
+    assert !on(mut s, .Tap, web.Event.empty(), mut cmds)
+    while s.playing { step(mut s, 16.0, mut cmds) }
+    assert s.clock >= 3718.0
+}
+
+test "letting go early plays on to the end" {
+    let s = State.new("sample.mp3")
+    let cmds = web.Cmds.new<Msg>()
+    let _ = on(mut s, .Press, web.Event.empty(), mut cmds)
+    step(mut s, 100.0, mut cmds)
+    let _ = on(mut s, .Lift, web.Event.empty(), mut cmds)
+    while s.playing { step(mut s, 16.0, mut cmds) }
+    assert s.clock >= 3718.0
+}
+
+test "words fill the sound they came from" {
+    assert pieces("呢個email先啦").len() == 5 && pieces("I told Conseil.").len() == 3
+    for i in 0u32..2u32 {
+        let t = Take.get(i)
+        assert pieces(t.text).len() == ENDS.len()
+        for g in t.guesses {
+            let at: u32 = 0
+            for slot in lay_out(g.text, g.at) {
+                assert slot.from >= at && slot.to >= slot.from && slot.to <= LEVELS.len().to_u32()
+                at = slot.to
+            }
+        }
+    }
+}
+
+test "scrubbing is silent and stays within the measured interval" {
+    let s = State.new("revisions")
+    let cmds = web.Cmds.new<Msg>()
+    init(mut s, mut cmds)
+    assert s.scrub && !s.playing && s.clock == qwen().done.to_f64() && s.clip.is_empty()
+    assert on(mut s, .Seek, web.Event.text(web.EVENT_INPUT, "2522.8"), mut cmds)
+    assert s.clock == 2523.0
+    assert on(mut s, .Jump(RELEASE), web.Event.empty(), mut cmds)
+    assert s.clock == 3312.0
+    assert on(mut s, .Seek, web.Event.text(web.EVENT_INPUT, "9000"), mut cmds)
+    assert s.clock == 3372.0
+    assert on(mut s, .Seek, web.Event.text(web.EVENT_INPUT, "-1"), mut cmds)
+    assert s.clock == 0.0 && !s.playing
+}
+
+test "both models share one clip and keep their recorded results" {
+    let s = State.new("english.mp3")
+    let cmds = web.Cmds.new<Msg>()
+    assert Take.get(s.take).tab == "Parakeet Unified"
+    assert on(mut s, .Pick(1), web.Event.empty(), mut cmds)
+    let t = Take.get(s.take)
+    assert t.tab == "Qwen3-ASR" && s.clip == "english.mp3"
+    assert t.done - RELEASE == 60 && unified().done - RELEASE == 56
+    assert t.guesses[2].text == "Will be quite comfortable."
+    assert t.guesses[3].at == 2165 && t.guesses[3].text == "We'll be quite comfortable here."
+    assert t.guesses[6].text == t.text
+}

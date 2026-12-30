@@ -1,0 +1,8 @@
+Package {
+    name: "dictate"
+    caps: [.Env, .Stdio, .Fs, .Clock, .Scheduler, .Process]
+    deps: [
+        Dep { name: "transcribe" }
+        Dep { name: "audio", source: .Blood }
+    ]
+}

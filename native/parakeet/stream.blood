@@ -1,0 +1,120 @@
+namespace parakeet
+
+/// The decoder owns the committed tokens. PCM storage is bounded by the
+/// window size and spare capacity for incoming samples.
+pub struct Stream {
+    pub state: rnnt.State
+    pub chunks: u32 = 0
+    priv audio: AudioWindow = AudioWindow {}
+    priv preview: str = ""
+}
+
+pub fn Stream.new(net: rnnt.Network, window: weights.Window = weights.Window.buffered()) -> Stream {
+    Stream { state: rnnt.new_state(net), audio: AudioWindow { window } }
+}
+
+priv struct AudioWindow {
+    window: weights.Window = weights.Window.buffered()
+    pcm: Vec<f32> = []
+    // Undecoded real samples, including the previous chunk's lookahead.
+    pending: u64 = 0
+}
+
+@derive(Copy)
+priv struct Chunk {
+    mask: weights.Window
+    pcm_start: u64
+    skip: u64
+    last: bool
+}
+
+// Take at most one boundary. The first step needs a central chunk plus
+// right context. Later steps carry the undelivered lookahead forward.
+priv fn next_chunk(mut audio: AudioWindow, pcm: [f32], mut at: u64, flush: bool, stride: u64) -> Option<Chunk> {
+    let mask = audio.window
+    let right = mask.right.to_u64() * stride
+    let need = mask.chunk.to_u64() * stride + right
+    let limit = mask.left.to_u64() * stride + need
+    let end = at + std.num.min(pcm.len() - at, need - audio.pending)
+    for x in pcm[at..end] { audio.pcm.push(x) }
+    audio.pending += end - at
+    at = end
+    let last = audio.pending < need
+    if last && (!flush || audio.pending == 0) { return .None }
+
+    // Slide a view until the next step or final padding would need a
+    // larger allocation. Compact the retained window only then.
+    if audio.pcm.len() > limit && audio.pcm.cap() - audio.pcm.len() < need {
+        let drop = audio.pcm.len() - limit
+        audio.pcm.copy_within(0, drop, limit)
+        audio.pcm.truncate(limit)
+    }
+    // Trim real audio before padding. At an exact boundary the final
+    // window can have 72 rows of history even though the mask uses 70.
+    let real = std.num.min(audio.pcm.len(), limit)
+    let pcm_start = audio.pcm.len() - real
+    let skip = (real - audio.pending) / stride
+    if last {
+        for _ in 0..right { audio.pcm.push(0.0) }
+    }
+    audio.pending = if last { 0 } else { right }
+    mask.valid = ((audio.pcm.len() - pcm_start) / stride).to_u32()
+    .Some(Chunk { mask, pcm_start, skip, last })
+}
+
+// Decode only the central chunk during preview. The final decode consumes
+// every remaining encoder row, including the convolution overhang.
+priv fn decode_span(chunk: Chunk, len: u64, width: u64) -> (u64, u64) fails { transcribe.Error } {
+    if width == 0 || len % width != 0 || len / width < chunk.mask.valid {
+        fail transcribe.Error { message: "invalid Parakeet stream encoder output" }
+    }
+    let start = chunk.skip * width
+    let end = if chunk.last { len } else { start + chunk.mask.chunk.to_u64() * width }
+    (start, end)
+}
+
+/// Append new samples and return the whole hypothesis. Flush also decodes
+/// retained lookahead when the final feed itself is empty.
+pub fn Stream.feed(mut s: Stream, g: metal.Gpu, file: metal.Buf, model: weights.Parakeet,
+    net: rnnt.Network, pcm: [f32], flush: bool, stop: std.sync.Atomic<u32>, mut trace: weights.Trace) -> str
+    needs { metal.Api } fails { transcribe.Error } {
+    let stride = model.hp.fe_hop_length.to_u64() * model.hp.enc_subsampling_factor.to_u64()
+    let mask = s.audio.window
+    if mask.chunk == 0 || (mask.chunk.to_u64() + mask.right.to_u64()) * stride > conformer.max_samples(model.hp) {
+        fail transcribe.Error { message: "invalid Parakeet stream window" }
+    }
+    let before = s.state.ids.len()
+    let at: u64 = 0
+    loop {
+        transcribe.check_cancelled(stop)?
+        let .Some(chunk) = next_chunk(mut s.audio, pcm, mut at, flush, stride) else { break }
+        let local = weights.Trace { enabled: trace.enabled, profile: trace.profile }
+        let input = s.audio.pcm[chunk.pcm_start..]
+        let encoded = conformer.encode(g, file, model, input, chunk.mask, stop, mut local)?
+        transcribe.check_cancelled(stop)?
+        let (start, end) = decode_span(chunk, encoded.len(), model.hp.enc_d_model.to_u64())?
+        trace.mel_ns += local.mel_ns
+        trace.encode_ns += local.encode_ns
+        if trace.profile { trace.steps.append_move(move local.steps) }
+        let prefix = if trace.enabled { "stream.chunk.${s.chunks}." } else { "" }
+        if trace.enabled {
+            trace.add("${prefix}audio_in", input.to_vec())
+            Vec.drain_with(Map.into_entries(move local.values)) { move entry =>
+                let (name, data) = move entry
+                trace.add("$prefix$name", move data)
+            }
+            trace.add("${prefix}enc_out", encoded.slice(start, encoded.len()))
+            trace.add("${prefix}state.in", rnnt.carry(s.state))
+        }
+        let silent = weights.Trace {}
+        rnnt.decode(net, mut s.state, encoded[start..end], stop, mut silent)?
+        trace.decode_ns += silent.decode_ns
+        if trace.enabled { trace.add("${prefix}state.out", rnnt.carry(s.state)) }
+        s.chunks += 1
+        if chunk.last { s.audio.pcm.clear() }
+        continue
+    }
+    // Sub-chunk feeds and blank-only steps leave the hypothesis unchanged.
+    if s.state.ids.len() != before { s.preview = rnnt.text(model, s.state.ids)? }
+    s.preview.clone()
+}

@@ -1,0 +1,170 @@
+namespace encoder
+
+test "subsampling rounds each chunk separately and drops only the padded tail" {
+    assert timing(1, 100).rows == 1
+    assert timing(8, 100).rows == 1
+    assert timing(9, 100).rows == 2
+    let full = timing(300, 100)
+    assert full.chunks == 3 && full.per_chunk == 13 && full.rows == 39
+    let partial = timing(138, 100)
+    assert partial.chunks * partial.per_chunk == 26 && partial.rows == 18
+    assert timing(101, 100).rows == 14
+    assert timing(401, 100).rows == 53
+    assert timing(201, 80).rows == 26
+}
+
+test "position table places sine and cosine in separate halves" {
+    let table = positions(4, 2)
+    assert table.len() == 8
+    assert table[0] == 0.0 && table[1] == 0.0 && table[2] == 1.0 && table[3] == 1.0
+    assert (table[4] - 0.84147098).abs() < 0.000001
+    assert (table[5] - 0.0001).abs() < 0.000001
+    assert (table[6] - 0.54030231).abs() < 0.000001
+    assert (table[7] - 1.0).abs() < 0.000001
+}
+
+test "a centered 400-sample tone lands on its exact bin including the reflected first frame" {
+    let stop: Atomic<u32> = Atomic.new(0)
+    let pcm: Vec<f32> = []
+    for i in 0..840 {
+        pcm.push(std.f64.cos(std.f64.TAU * i.to_f64() / 20.0).to_f32())
+    }
+    let bank: [f32; 402] = [0.0; 402]
+    bank[20] = 1.0
+    bank[201 + 21] = 1.0
+    let mel = log_mel(pcm, 160, [1.0; 400], bank, stop)?
+    assert mel.len() == 10
+    for i in 0..5 {
+        assert (mel[i] - 2.150515).abs() < 0.000001
+        assert (mel[i + 5] - 0.150515).abs() < 0.000001
+    }
+}
+
+test "all four frame lanes preserve the spectrum from DC through Nyquist" {
+    let stop: Atomic<u32> = Atomic.new(0)
+    let pcm: [f32; 640] = [0.0; 640]
+    let window: [f32; 400] = [0.0; 400]
+    window[200] = 1.0
+    window[201] = 1.0
+    for lane in 0..4 {
+        pcm[lane * 160] = 1.0
+        pcm[lane * 160 + 1] = (lane + 2).to_f32()
+    }
+    let bank = Vec.filled<f32>(201 * 201, 0.0)
+    for k in 0..201 { bank[k * 201 + k] = 1.0 }
+    let mel = log_mel(pcm, 160, window, bank, stop)?
+    for k in 0..201 {
+        let c = std.f64.cos(std.f64.TAU * k.to_f64() / 400.0)
+        for lane in 0..4 {
+            // For adjacent impulses of amplitudes 1 and b, |X|² = 1 + b² + 2b cos(w).
+            let b = (lane + 2).to_f64()
+            let expected = 1.0 + std.f64.log10(1.0 + b * b + 2.0 * b * c) / 4.0
+            assert (mel[k * 4 + lane].to_f64() - expected).abs() < 0.000001
+        }
+    }
+}
+
+test "reflect the right edge and exclude the trailing frame from normalization" {
+    let stop: Atomic<u32> = Atomic.new(0)
+    let pcm: [f32; 320] = [0.0; 320]
+    pcm[318] = 1.0
+    let window: [f32; 400] = [0.0; 400]
+    // The second frame sees sample 318 twice. The dropped third frame
+    // would amplify it and change the first frame's relative floor.
+    window[358] = 1.0
+    window[360] = 1.0
+    window[198] = 10.0
+    let bank: [f32; 201] = [0.0; 201]
+    bank[0] = 1.0
+    let mel = log_mel(pcm, 160, window, bank, stop)?
+    assert mel.len() == 2
+    assert (mel[0] + 0.849485).abs() < 0.000001
+    assert (mel[1] - 1.150515).abs() < 0.000001
+}
+
+test "silence uses the absolute log floor and cancellation interrupts the frontend" {
+    let stop: Atomic<u32> = Atomic.new(0)
+    let pcm: [f32; 201] = [0.0; 201]
+    let mel = log_mel(pcm, 160, [1.0; 400], [1.0; 201], stop)?
+    assert mel.len() == 1 && mel[0] == -1.5
+    stop.store(1, .Release)
+    let err = try log_mel(pcm, 160, [1.0; 400], [1.0; 201], stop)
+    assert err is .Err(e) && e.message == "cancelled"
+}
+
+test "the first convolution pads each chunk independently on both axes" {
+    provide { metal.Api } {
+        let g = metal.Gpu.open()?
+        defer g.close()
+        // Three mel bins, four frames in the first chunk, one in the last.
+        let image: [f32; 15] = [0.0; 15]
+        for i in 0..15 { image[i] = 10.0 * (i + 1).to_f32() }
+        let mel = upload(g, image)?
+        defer mel.free()
+        let kernel = upload(g, [1.0; 9])?
+        defer kernel.free()
+        let bias = upload(g, [0.0])?
+        defer bias.free()
+        let out = g.buffer(8 * 4)?
+        defer out.free()
+        let e = g.begin()?
+        defer e.discard()
+        e.dispatch("enc_conv0", [mel.view(), kernel.view(), bias.view(), out.view()],
+                   [1, 4, 3, 5, 0], [1, 2, 4], [128, 1, 1])?
+        let _ = e.submit()?
+        let actual = floats(out, 0, 8)?
+        assert actual.view_of().eq([160.0, 330.0, 360.0, 630.0, 150.0, 0.0, 250.0, 0.0])
+    }
+}
+
+test "all queries attend to the last valid row across the short and tiled paths" {
+    provide { metal.Api } {
+        let g = metal.Gpu.open()?
+        defer g.close()
+        for rows in [1u32, 19, 20, 64, 65] {
+            let n = rows.to_u64() * 128
+            let queries = Vec.filled<f32>(n, 0.0)
+            for t in 0..rows.to_u64() {
+                queries[t * 128] = 1.0
+                queries[t * 128 + 64] = -1.0
+            }
+            // Only the last key has a nonzero score, +1 or -1 by head.
+            let keys = Vec.filled<f32>(n, 0.0)
+            keys[n - 128] = 8.0
+            keys[n - 64] = 8.0
+            let values = Vec.filled<f32>(n, 0.0)
+            for j in 0..128 { values[n - 128 + j] = (j + 1).to_f32() }
+            let q = upload(g, queries)?
+            defer q.free()
+            let k = upload(g, keys)?
+            defer k.free()
+            let v = upload(g, values)?
+            defer v.free()
+            let out = g.buffer(n * 4)?
+            defer out.free()
+            let e = g.begin()?
+            defer e.discard()
+            attention(e, [q.view(), k.view(), v.view(), out.view()], rows, 128, 2)?
+            let _ = e.submit()?
+            let actual = floats(out, 0, n)?
+            for i in 0..n {
+                let w = std.f64.exp(if i % 128 < 64 { 1.0 } else { -1.0 })
+                let expected = (i % 128 + 1).to_f64() * w / ((rows - 1).to_f64() + w)
+                assert (actual[i].to_f64() - expected).abs() < 0.0001
+            }
+        }
+    }
+}
+
+test "reuse compares all bands at their own stride and stops at the first changed chunk" {
+    let p = Prefix { model: 1, frames: 5, mel: [1.0, 2.0, 3.0, 4.0, 5.0, 0.0, 1.0, 2.0, 3.0, 4.0], projected: [] }
+    let t = timing(6, 2)
+    let input: Vec<f32> = [1.0, 2.0, 3.0, 4.0, 7.0, 8.0, 0.0, 1.0, 2.0, 3.0, 7.0, 8.0]
+    assert common_chunks(p, 1, input, t) == 2
+    assert common_chunks(p, 2, input, t) == 0
+    input[9] = 6.0
+    assert common_chunks(p, 1, input, t) == 1
+    input[6] = std.f32.from_bits(0x80000000)
+    assert common_chunks(p, 1, input, t) == 0
+    assert common_chunks(p, 1, [1.0, 2.0, 0.0, 1.0], timing(2, 2)) == 1
+}

@@ -1,0 +1,91 @@
+namespace nativebench.unified
+
+@derive(std.Json)
+priv struct Boundary {
+    samples: u64
+    offset: u32
+    frames: u32
+    last_token: i32
+    emitted: u64
+    text: str
+}
+
+@derive(std.Json)
+priv struct Record {
+    id: str
+    mode: str
+    text: str
+    raw: str
+    language: str
+    ids: Vec<u32>
+    boundaries: Vec<Boundary> = []
+}
+
+priv fn offline(e: parakeet.Engine, id: str, mode: str, input: [f32], mut trace: weights.Trace)
+    -> Record needs { metal.Api } fails { transcribe.Error } {
+    let stop = std.sync.Atomic.new(0u32)
+    let out = if mode == "decoder" {
+        let state = rnnt.new_state(e.net)
+        rnnt.decode(e.net, mut state, input, stop, mut trace)?
+        let text = rnnt.text(e.model, state.ids)?
+        parakeet.Output { ids: state.ids, emissions: state.emissions, transcript: transcribe.Transcript { text, language: "" } }
+    } else {
+        e.run(input, stop, mut trace)?
+    }
+    let raw = rnnt.text(e.model, out.ids, true)?
+    Record { id: id.clone(), mode: mode.clone(), text: out.transcript.text, raw, language: out.transcript.language, ids: out.ids }
+}
+
+// The stock observer feeds 20 ms frames, then flushes separately. Sending
+// everything at once must give the same final even when previews coalesce.
+priv fn stream(e: parakeet.Engine, id: str, mode: str, pcm: [f32], mut trace: weights.Trace)
+    -> Record needs { metal.Api } fails { transcribe.Error } {
+    let stop = std.sync.Atomic.new(0u32)
+    let s = e.start()
+    let boundaries: Vec<Boundary> = []
+    let pos: u64 = 0
+    let output = loop {
+        let last = pos == pcm.len() || mode == "joined"
+        let end = if last { pcm.len() } else { std.num.min(pos + 320, pcm.len()) }
+        let before = s.chunks
+        let offset = s.state.frame
+        let update = e.feed(mut s, pcm[pos..end], last, stop, mut trace)?
+        if s.chunks > before && mode != "joined" {
+            assert s.chunks == before + 1
+            boundaries.push(Boundary {
+                samples: end, offset, frames: s.state.frame - offset
+                last_token: s.state.last, emitted: s.state.ids.len(), text: update.text.clone()
+            })
+        }
+        if last { break update }
+        pos = end
+        continue
+    }
+    let raw = rnnt.text(e.model, s.state.ids, true)?
+    Record { id: id.clone(), mode: mode.clone(), text: output.text, raw, language: output.language, ids: s.state.ids, boundaries }
+}
+
+pub fn main() fails { transcribe.Error, std.sys.IoError, std.json.Bad } {
+    provide { std.sys.Host, metal.Api } {
+        let args = std.os.args()
+        if args.len() != 4 { fail transcribe.Error { message: "expected MODEL INPUT_TRACE OUTPUT MODE" } }
+        let checkpoint = engine.Checkpoint.open(args[0])?
+        defer engine.Checkpoint.close(move checkpoint)
+        let e = checkpoint.as_unified()?
+        let plan = std.json.decode_bytes<Vec<str>>(std.sys.Fs.read("${args[2]}/plan.json")?)?
+        let mode = args[3]
+        for id in plan {
+            let dir = "${args[2]}/$id"
+            let trace = weights.Trace { enabled: mode != "joined" }
+            let input = if mode == "decoder" { "${args[1]}/$id/dec.enc_out.f32" } else { "$dir/input.f32" }
+            let data = nativebench.read_f32(input)?
+            let row = match mode {
+                "decoder" | "offline" => offline(e, id, mode, data, mut trace)?
+                "stream" | "joined" => stream(e, id, mode, data, mut trace)?
+                _ => fail transcribe.Error { message: "unexpected mode $mode" }
+            }
+            nativebench.dump("$dir/$mode", trace)?
+            std.sys.Stdio.write_out("${std.json.encode(row)}\n")?
+        }
+    }
+}

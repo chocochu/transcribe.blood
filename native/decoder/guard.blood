@@ -1,0 +1,64 @@
+namespace decoder
+
+/// Match transcribe.cpp's early stop rule. Allow short emphatic repeats, but
+/// reject a loop before the decoder exhausts its context on the same phrase.
+priv fn repeat_length(ids: [u32], budget: bool) -> u64 {
+    let n = ids.len()
+    let minimum: u64 = if budget { 32 } else { 64 }
+    if n < minimum { return 0 }
+    let max_block = if budget { std.num.min(256, n / 3) } else { std.num.min(128, n / 4) }
+    for block in 1..max_block + 1 {
+        let copies = if budget {
+            std.num.max(3, (minimum + block - 1) / block)
+        } else {
+            let span = std.num.clamp(8 * block, minimum, 192)
+            std.num.max(4, (span + block - 1) / block)
+        }
+        if block * copies > n { continue }
+        let start = n - block * (copies - 1)
+        let i = n
+        while i > start && ids[i - 1] == ids[i - 1 - block] { i -= 1 }
+        if i == start { return block }
+    }
+    0
+}
+
+pub fn repeating(ids: [u32]) -> bool { repeat_length(ids, false) != 0 }
+
+// A client may read the useful prefix even when generation did not finish.
+// At the token limit a shorter loop is sufficient reason to trim the tail.
+priv fn finish(mut ids: Vec<u32>, eos: u32) -> Option<transcribe.ErrorKind> {
+    if !ids.is_empty() && ids[ids.len() - 1] == eos { return .None }
+    let block = repeat_length(ids, false)
+    let reason: transcribe.ErrorKind = if block != 0 { .OutputRepetition } else { .OutputTruncated }
+    if block == 0 { block = repeat_length(ids, true) }
+    let n = ids.len()
+    while block != 0 && n >= 2 * block && ids[n - block..n] == ids[n - 2 * block..n - block] { n -= block }
+    ids.truncate(n)
+    .Some(reason)
+}
+
+test "a budget stop keeps a single copy and preserves the termination reason" {
+    let ids: Vec<u32> = [9, 7]
+    for _ in 0..12 { ids.append_copy([1, 2, 3]) }
+    assert finish(mut ids, 0) is .Some(.OutputTruncated)
+    assert ids == [9, 7, 1, 2, 3]
+    ids.push(0)
+    assert finish(mut ids, 0) is .None
+    assert ids == [9, 7, 1, 2, 3, 0]
+}
+
+test "the repetition cutoff depends on both length and number of copies" {
+    let ids: Vec<u32> = Vec.filled(64, 9)
+    assert !repeating(ids[..63])
+    assert repeating(ids)
+    ids.push(10)
+    assert !repeating(ids)
+    let phrase: Vec<u32> = [(i % 48).to_u32() for i in 0..192]
+    assert !repeating(phrase[..191])
+    assert repeating(phrase)
+    phrase[0] = 42
+    assert !repeating(phrase)
+    let long: Vec<u32> = [(i % 129).to_u32() for i in 0..516]
+    assert !repeating(long)
+}

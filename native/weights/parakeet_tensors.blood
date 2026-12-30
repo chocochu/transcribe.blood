@@ -1,0 +1,74 @@
+namespace weights
+
+// TDT omits the block linear and convolution biases. The subsampler,
+// layer norms, positional biases, batch norms and joint still have them.
+priv fn block_linear(tensors: Map<str, Tensor>, name: str, input: u32, output: u32, bias: bool,
+                     alignment: u64 = 1) fails { transcribe.Error } {
+    require_tensor(tensors, "$name.weight", [input, output], true)?
+    if bias { require_tensor(tensors, "$name.bias", [output], false, alignment)? }
+}
+
+priv fn check_conformer(tensors: Map<str, Tensor>, hp: ParakeetConfig) fails { transcribe.Error } {
+    let c = hp.enc_subsampling_channels
+    let d = hp.enc_d_model
+    let f = hp.enc_d_ff
+    let heads = hp.enc_n_heads
+    for i in [0u32, 2, 5] {
+        require_tensor(tensors, "enc.pre_encode.conv.$i.weight", [3, 3, 1, c])?
+        require_tensor(tensors, "enc.pre_encode.conv.$i.bias", [c])?
+    }
+    for i in [3u32, 6] {
+        require_tensor(tensors, "enc.pre_encode.conv.$i.weight", [1, 1, c, c])?
+        require_tensor(tensors, "enc.pre_encode.conv.$i.bias", [c])?
+    }
+    let freq = hp.fe_num_mels / hp.enc_subsampling_factor
+    let width = c.checked_mul(freq) ?? fail invalid("enc.pre_encode.out.weight")
+    affine(tensors, "enc.pre_encode.out", width, d)?
+    for i in 0..hp.enc_n_layers {
+        let p = "enc.blocks.$i"
+        // enc_norm and pk_qkv read mapped float4 values directly.
+        for norm in ["norm_ff1", "norm_attn", "norm_conv", "norm_ff2", "norm_out"] {
+            require_tensor(tensors, "$p.$norm.weight", [d], false, 16)?
+            require_tensor(tensors, "$p.$norm.bias", [d], false, 16)?
+        }
+        for ff in ["ff1", "ff2"] {
+            block_linear(tensors, "$p.$ff.linear1", d, f, hp.enc_use_bias)?
+            block_linear(tensors, "$p.$ff.linear2", f, d, hp.enc_use_bias)?
+        }
+        for op in ["q", "k", "v"] { block_linear(tensors, "$p.attn.linear_$op", d, d, hp.enc_use_bias, 16)? }
+        block_linear(tensors, "$p.attn.linear_out", d, d, hp.enc_use_bias)?
+        require_tensor(tensors, "$p.attn.linear_pos.weight", [d, d], true)?
+        for bias in ["u", "v"] { require_tensor(tensors, "$p.attn.pos_bias_$bias", [d / heads, heads], false, 16)? }
+        // The reference accepts both a matrix and its Conv1d form with a
+        // leading singleton kernel axis. The shipped Q8_0 uses the latter in F16.
+        for i in 1..=2 {
+            let name = "$p.conv.pointwise$i"
+            let out = if i == 1 { 2 * d } else { d }
+            if tensors.lookup("$name.weight") is .Some(w) && w.rank == 2 {
+                block_linear(tensors, name, d, out, hp.enc_use_bias)?
+            } else {
+                require_tensor(tensors, "$name.weight", [1, d, out], true)?
+                if hp.enc_use_bias { require_tensor(tensors, "$name.bias", [out])? }
+            }
+        }
+        require_tensor(tensors, "$p.conv.depthwise.weight", [hp.enc_conv_kernel, 1, d])?
+        if hp.enc_use_bias { require_tensor(tensors, "$p.conv.depthwise.bias", [d])? }
+        for stat in ["weight", "bias", "running_mean", "running_var"] {
+            require_tensor(tensors, "$p.conv.bn.$stat", [d])?
+        }
+    }
+}
+
+priv fn check_rnnt(tensors: Map<str, Tensor>, hp: ParakeetConfig, extra: u32) fails { transcribe.Error } {
+    let h = hp.pred_hidden
+    let gates = h.checked_mul(4) ?? fail invalid("stt.parakeet.predictor.hidden")
+    require_tensor(tensors, "pred.embed.weight", [h, hp.pred_vocab], true)?
+    for i in 0..hp.pred_n_layers {
+        require_tensor(tensors, "pred.lstm.$i.Wx", [h, gates], true)?
+        require_tensor(tensors, "pred.lstm.$i.Wh", [h, gates], true)?
+        require_tensor(tensors, "pred.lstm.$i.bias", [gates])?
+    }
+    affine(tensors, "joint.enc", hp.enc_d_model, hp.joint_hidden)?
+    affine(tensors, "joint.pred", h, hp.joint_hidden)?
+    affine(tensors, "joint.out", hp.joint_hidden, hp.pred_vocab + extra)?
+}

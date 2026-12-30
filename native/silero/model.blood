@@ -1,0 +1,133 @@
+namespace silero
+
+pub const FRAME: u64 = 512
+priv const CONTEXT: u64 = 64
+priv const HIDDEN: u64 = 128
+priv const CHANNELS: [u32; 5] = [129, 128, 64, 64, 128]
+priv const STRIDES: [u32; 4] = [1, 2, 2, 1]
+
+/// One shared set of CPU weights. Context and recurrent state belong to a Stream.
+pub struct Model {
+    priv basis: Vec<f32>
+    priv encoder: Vec<Conv>
+    priv input: Vec<f32>
+    priv recurrent: Vec<f32>
+    priv bias: Vec<f32>
+    priv head: Vec<f32>
+    priv offset: f32
+}
+
+priv struct Conv {
+    weight: Vec<f32>
+    bias: Vec<f32>
+}
+
+priv fn layout(m: weights.Metadata, key: str, expected: [u32]) fails { transcribe.Error } {
+    let a = weights.read_array(m, key, .Int32, expected.len())?
+    for i in 0..expected.len() {
+        if std.bytes.load_u32_le(m.head, a.data_offset + i * 4) != expected[i] {
+            fail transcribe.Error { message: "invalid Silero $key" }
+        }
+    }
+}
+
+// Validate geometry rather than a filename. The upstream test checkpoint
+// uses the same layout with different weights and a different variant name.
+pub fn inspect(head: [u8], len: u64) -> Map<str, weights.Tensor> fails { transcribe.Error } {
+    let info = weights.inspect_header(head, len)?
+    let m = weights.metadata(head, info)?
+    weights.expect(m, "general.architecture", "silero_vad")?
+    if weights.dim(m, "stt.frontend.sample_rate")? != transcribe.SAMPLE_RATE ||
+        weights.dim(m, "stt.frontend.n_fft")? != 256 || weights.dim(m, "stt.frontend.hop_length")? != 128 ||
+        weights.dim(m, "stt.vad.frame_samples")? != FRAME || weights.dim(m, "stt.silero_vad.context_samples")? != CONTEXT ||
+        weights.dim(m, "stt.silero_vad.reflect_pad")? != CONTEXT || weights.dim(m, "stt.silero_vad.lstm_hidden")? != HIDDEN {
+        fail transcribe.Error { message: "expected 16 kHz Silero VAD with 512-sample frames" }
+    }
+    layout(m, "stt.silero_vad.encoder_channels", CHANNELS)?
+    layout(m, "stt.silero_vad.encoder_strides", STRIDES)?
+    if info.tensor_count != 15 { fail transcribe.Error { message: "expected 15 Silero VAD tensors" } }
+    let (tensors, kind) = weights.tensor_table(head, info)?
+    weights.check_preset(info, kind, "Silero VAD")?
+    weights.require_tensor(tensors, "frontend.stft_basis", [256, 258])?
+    for i in 0..4 {
+        weights.require_tensor(tensors, "enc.$i.conv.weight", [3, CHANNELS[i], CHANNELS[i + 1]])?
+        weights.require_tensor(tensors, "enc.$i.conv.bias", [CHANNELS[i + 1]])?
+    }
+    for suffix in ["ih", "hh"] {
+        weights.require_tensor(tensors, "lstm.weight_$suffix", [128, 512])?
+        weights.require_tensor(tensors, "lstm.bias_$suffix", [512])?
+    }
+    weights.require_tensor(tensors, "head.weight", [128])?
+    weights.require_tensor(tensors, "head.bias", [1])?
+    tensors
+}
+
+priv fn floats(bytes: [u8], table: Map<str, weights.Tensor>, key: str) -> Vec<f32> fails { transcribe.Error } {
+    let t = weights.tensor(table, key)?
+    let values: Vec<f32> = Vec.with_capacity(t.byte_len / 4)
+    for i in 0..t.byte_len / 4 {
+        let v = std.f32.from_bits(std.bytes.load_u32_le(bytes, t.off + i * 4))
+        if !v.is_finite() { fail transcribe.Error { message: "non-finite Silero weight in $key" } }
+        values.push(v)
+    }
+    values
+}
+
+// Interleave groups of four adjacent weights from each output row so
+// the projection can read a whole tile in order, with one input load.
+priv const PROJ_TILE: u64 = 8
+
+priv fn pack(w: [f32], width: u64) -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity(w.len())
+    for t in 0..w.len() / width / PROJ_TILE {
+        for j in 0..width / 4 {
+            for r in 0..PROJ_TILE {
+                let k = (t * PROJ_TILE + r) * width + 4 * j
+                for i in 0..4 { out.push(w[k + i]) }
+            }
+        }
+    }
+    out
+}
+
+/// Load the standard transcribe.cpp F32 GGUF. The file bytes can be
+/// released immediately. No GPU, external runtime or model conversion.
+pub fn Model.parse(bytes: [u8]) -> Model fails { transcribe.Error } {
+    let table = inspect(bytes, bytes.len())?
+    let encoder: Vec<Conv> = []
+    for i in 0..4 {
+        let w = floats(bytes, table, "enc.$i.conv.weight")?
+        let bias = floats(bytes, table, "enc.$i.conv.bias")?
+        let n = CHANNELS[i].to_u64()
+        // Time-major rows let each convolution read the valid taps in one
+        // contiguous dot product. Pad 129 channels to a whole SIMD vector.
+        let width = (n + 3) / 4 * 4
+        let weight: Vec<f32> = Vec.filled(bias.len() * 3 * width, 0.0)
+        for row in 0..bias.len() {
+            for tap in 0..3 {
+                for c in 0..n {
+                    weight[(3 * row + tap) * width + c] = w[(row * n + c) * 3 + tap]
+                }
+            }
+        }
+        encoder.push(Conv { weight: pack(weight, width * 3), bias })
+    }
+    let bias = floats(bytes, table, "lstm.bias_ih")?
+    let other = floats(bytes, table, "lstm.bias_hh")?
+    for i in 0..bias.len() { bias[i] += other[i] }
+    // Recurrent projection accumulates h[0..128] in order for each gate.
+    let hh = floats(bytes, table, "lstm.weight_hh")?
+    let recurrent: Vec<f32> = Vec.with_capacity(hh.len())
+    for tile in 0..32 {
+        for j in 0..HIDDEN {
+            for r in 0..16 { recurrent.push(hh[(tile * 16 + r) * HIDDEN + j]) }
+        }
+    }
+    Model {
+        basis: floats(bytes, table, "frontend.stft_basis")?
+        input: pack(floats(bytes, table, "lstm.weight_ih")?, HIDDEN)
+        encoder, recurrent, bias
+        head: floats(bytes, table, "head.weight")?
+        offset: floats(bytes, table, "head.bias")?[0]
+    }
+}

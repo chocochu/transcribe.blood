@@ -1,0 +1,130 @@
+namespace rnnt
+
+// vaddvq_f32 adds adjacent pairs before the final addition.
+@inline
+priv fn horizontal(a: simd<f32, 4>) -> f32 {
+    (a.lane(0) + a.lane(1)) + (a.lane(2) + a.lane(3))
+}
+
+// Hex DSP's row-major dot, sharing input loads across two output rows.
+// Keep the ARM reduction order within each row. A single input uses
+// four accumulators per row, an encoder batch uses one.
+@inline
+priv fn dot_pair(w0: [f32], w1: [f32], x: [f32], batch: bool = false) -> (f32, f32) {
+    let a = [std.simd.f32x4.splat(0.0); 4]
+    let b = a
+    let i: u64 = 0
+    if batch {
+        while i + 4 <= x.len() {
+            let v = std.simd.f32x4.load_slice(x, i)
+            a[0] = std.simd.f32x4.fma(std.simd.f32x4.load_slice(w0, i), v, a[0])
+            b[0] = std.simd.f32x4.fma(std.simd.f32x4.load_slice(w1, i), v, b[0])
+            i += 4
+        }
+    } else {
+        while i + 16 <= x.len() {
+            let p = w0[i..i + 16]
+            let q = w1[i..i + 16]
+            let src = x[i..i + 16]
+            for j in 0..4 {
+                let v = std.simd.f32x4.load_slice(src, j * 4)
+                a[j] = std.simd.f32x4.fma(std.simd.f32x4.load_slice(p, j * 4), v, a[j])
+                b[j] = std.simd.f32x4.fma(std.simd.f32x4.load_slice(q, j * 4), v, b[j])
+            }
+            i += 16
+        }
+        a[0] = (a[0] + a[2]) + (a[1] + a[3])
+        b[0] = (b[0] + b[2]) + (b[1] + b[3])
+    }
+    let first = horizontal(a[0])
+    let second = horizontal(b[0])
+    while i < x.len() {
+        first = std.f32.fma(w0[i], x[i], first)
+        second = std.f32.fma(w1[i], x[i], second)
+        i += 1
+    }
+    (first, second)
+}
+
+@inline
+priv fn dot(w: [f32], x: [f32], batch: bool = false) -> f32 {
+    let (sum, _) = dot_pair(w, w, x, batch)
+    sum
+}
+
+// Interleave four independent batch dots. Each weight vector feeds all
+// four frames while each accumulator keeps the original column order.
+priv fn project_four(p: Projection, frames: [f32], mut out: [f32]) requires frames.len() % 16 == 0 {
+    let n = frames.len() / 4
+    let x0 = frames[..n]
+    let x1 = frames[n..2 * n]
+    let x2 = frames[2 * n..3 * n]
+    let x3 = frames[3 * n..]
+    let rows = p.bias.len()
+    for r in 0..rows {
+        let w = p.weight[r * n..r * n + n]
+        let a = std.simd.f32x4.splat(0.0)
+        let b = a
+        let c = a
+        let d = a
+        for i in 0..n / 4 {
+            let k = 4 * i
+            let v = std.simd.f32x4.load_slice(w, k)
+            a = std.simd.f32x4.fma(v, std.simd.f32x4.load_slice(x0, k), a)
+            b = std.simd.f32x4.fma(v, std.simd.f32x4.load_slice(x1, k), b)
+            c = std.simd.f32x4.fma(v, std.simd.f32x4.load_slice(x2, k), c)
+            d = std.simd.f32x4.fma(v, std.simd.f32x4.load_slice(x3, k), d)
+        }
+        out[r] = horizontal(a) + p.bias[r]
+        out[rows + r] = horizontal(b) + p.bias[r]
+        out[2 * rows + r] = horizontal(c) + p.bias[r]
+        out[3 * rows + r] = horizontal(d) + p.bias[r]
+    }
+}
+
+priv fn project(p: Projection, x: [f32], mut out: [f32], batch: bool = false) {
+    let n = x.len()
+    let rows = p.bias.len()
+    for i in 0..rows / 2 {
+        let r = 2 * i
+        let off = r * n
+        let (a, b) = dot_pair(p.weight[off..off + n], p.weight[off + n..off + 2 * n], x, batch)
+        out[r] = a + p.bias[r]
+        out[r + 1] = b + p.bias[r + 1]
+    }
+    if rows % 2 != 0 {
+        let r = rows - 1
+        out[r] = dot(p.weight[r * n..r * n + n], x, batch) + p.bias[r]
+    }
+}
+
+// The gate count is four times the hidden width. Match the two
+// independent matrix products before adding the bias.
+priv fn gates(layer: Layer, x: [f32], h: [f32], mut out: [f32]) {
+    let n = h.len()
+    for i in 0..layer.bias.len() / 2 {
+        let r = 2 * i
+        let off = r * n
+        let (a, b) = dot_pair(layer.wx[off..off + n], layer.wx[off + n..off + 2 * n], x)
+        let (c, d) = dot_pair(layer.wh[off..off + n], layer.wh[off + n..off + 2 * n], h)
+        out[r] = (a + c) + layer.bias[r]
+        out[r + 1] = (b + d) + layer.bias[r + 1]
+    }
+}
+
+priv fn sigmoid(x: f32) -> f32 needs { metal.Api } {
+    1.0 / (1.0 + metal.Api.expf(-x))
+}
+
+// PyTorch gate order [input, forget, candidate, output]. The two cell
+// products round separately in the stock predictor.
+priv fn step(g: [f32], prev_c: [f32], mut next: [f32]) needs { metal.Api } {
+    let h = prev_c.len()
+    for i in 0..h {
+        let keep = sigmoid(g[h + i]) * prev_c[i]
+        let add = sigmoid(g[i]) * metal.Api.tanhf(g[2 * h + i])
+        let c = keep + add
+        next[h + i] = c
+        next[i] = sigmoid(g[3 * h + i]) * metal.Api.tanhf(c)
+    }
+}

@@ -1,0 +1,62 @@
+namespace nativebench.whispertrace
+
+@derive(std.Json)
+priv struct Case {
+    id: str
+    hint: str
+    timestamps: bool
+    translate: bool
+    prefix: str
+    seed: u32
+    logprob_thold: f32
+    dump: bool
+}
+
+@derive(std.Json)
+priv struct ResultRow {
+    id: str
+    generated: Vec<u32>
+    text: str
+    raw: str
+    language: str
+    segments: Vec<whisper.Segment>
+    chunks: Vec<whisper.Chunk>
+}
+
+priv fn observe(e: whisper.Engine, c: Case, dir: str) needs { std.sys.Fs, std.sys.Stdio, metal.Api }
+    fails { transcribe.Error, std.sys.IoError } {
+    let pcm = nativebench.read_f32("$dir/input.f32")?
+    let trace = weights.Trace { enabled: c.dump }
+    let options = whisper.Options {
+        timestamps: c.timestamps
+        translate: c.translate
+        prefix: c.prefix.clone()
+        seed: c.seed
+        logprob_thold: c.logprob_thold
+    }
+    let stop = Atomic.new(0u32)
+    let out = e.run(pcm, c.hint, stop, mut trace, options)?
+    if c.dump { nativebench.dump(dir, trace)? }
+    let row = ResultRow {
+        id: c.id.clone()
+        generated: out.generated
+        text: out.transcript.text
+        raw: out.raw
+        language: out.transcript.language
+        segments: out.segments
+        chunks: out.chunks
+    }
+    std.sys.Stdio.write_out("${std.json.encode(row)}\n")?
+}
+
+pub fn main() fails { transcribe.Error, std.sys.IoError, std.json.Bad } {
+    provide { std.sys.Host, metal.Api } {
+        let args = std.os.args()
+        if args.len() != 2 { fail transcribe.Error { message: "expected MODEL OUTPUT" } }
+        let checkpoint = engine.Checkpoint.open(args[0])?
+        defer engine.Checkpoint.close(move checkpoint)
+        let e = checkpoint.as_whisper()?
+        let plan = std.json.decode_bytes<Vec<Case>>(std.sys.Fs.read("${args[1]}/plan.json")?)?
+        for c in plan { observe(e, c, "${args[1]}/${c.id}")? }
+    }
+}

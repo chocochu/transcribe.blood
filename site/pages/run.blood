@@ -1,0 +1,34 @@
+namespace pages
+
+pub fn run(mut v: web.View<web.NoMsg>, links: Links) {
+    v.section { v =>
+        v.class("wrap run")
+        v.div { v =>
+            v.h2 { v => v.text("A live correction") }
+            v.p { v =>
+                v.class("change")
+                v.el("s") { v => v.text("Will be") }
+                v.span { v =>
+                    v.aria_hidden()
+                    v.text("→")
+                }
+                v.span { v =>
+                    v.class("sr")
+                    v.text(" changed to ")
+                }
+                v.text("We’ll be")
+            }
+            fold(mut v, "revisions", "What changed as Qwen listened?", { v =>
+                para(mut v, "Drag the slider past 2.165 seconds. As the speaker continues, Qwen changes “Will be” to “We’ll be”. You can use the arrows to step through each update.")
+                let t = replay.qwen()
+                let _ = replay.stage<web.NoMsg>(mut v, t, t.done)
+                note(mut v, "A [live session](${links.install}#live) sends the full text on each update. Replace the current draft and wait for the final result before inserting it into another app.")
+            })
+        }
+        v.island_of<web.NoMsg, replay.State, replay.Msg>(
+            web.IslandSpec { name: "revisions", src: links.wasm.clone(), state: "revisions", class_name: "revision" },
+            replay.State.new,
+            replay.draw,
+        )
+    }
+}

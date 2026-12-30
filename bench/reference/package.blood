@@ -1,0 +1,20 @@
+Package {
+    name: "reference"
+    caps: [.Scheduler, .Fs, .Stdio, .Env, .Clock, .Process]
+    deps: [
+        Dep { name: "transcribe" }
+        Dep { name: "dictate", caps: [.Env, .Stdio, .Fs, .Clock, .Scheduler, .Process] }
+        Dep { name: "replay", caps: [.Env, .Stdio, .Fs, .Clock, .Scheduler] }
+        Dep { name: "audio", source: .Blood }
+    ]
+    ffi: Ffi {
+        symbols: ["tb_*", "transcribe_*"]
+        macos: Link {
+            c_sources: ["bridge.c"]
+            c_flags: ["-std=c11", "-Wall", "-Wextra", "-Werror"]
+            include_dirs: ["vendor/include"]
+            lib_dirs: ["vendor/lib"]
+            libs: ["transcribe"]
+        }
+    }
+}

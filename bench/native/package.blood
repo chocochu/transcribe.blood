@@ -1,0 +1,19 @@
+Package {
+    name: "nativebench"
+    entry: "nativebench.main"
+    ffi: Ffi {}
+    caps: [.Env, .Stdio, .Fs, .Clock, .Scheduler]
+    deps: [
+        Dep { name: "transcribe" }
+        Dep { name: "metal", allow_ffi: true }
+        Dep { name: "engine", allow_ffi: true }
+        Dep { name: "qwen", allow_ffi: true }
+        Dep { name: "parakeet", allow_ffi: true }
+        Dep { name: "whisper", allow_ffi: true }
+        Dep { name: "rnnt", allow_ffi: true }
+        Dep { name: "weights" }
+        Dep { name: "encoder", allow_ffi: true }
+        Dep { name: "replay", caps: [.Env, .Stdio, .Fs, .Clock, .Scheduler] }
+        Dep { name: "audio", source: .Blood }
+    ]
+}

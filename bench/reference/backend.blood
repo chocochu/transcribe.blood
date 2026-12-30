@@ -1,0 +1,110 @@
+namespace reference
+
+@repr(C)
+@derive(Copy)
+pub struct Info {
+    handle: u64 = 0
+    max_samples: u64 = 0
+    languages: u64 = 0
+    streaming: bool = false
+    detect: bool = false
+}
+
+pub shareable extern service Api {
+    fn quiet() = "tb_quiet"
+    fn message(code: i32) -> Option<str> = "transcribe_status_string"
+    fn load(path: std.ffi.CStr, mut info: Info) -> i32 = "tb_load"
+    fn unload(model: u64) = "transcribe_model_free"
+    fn arch(model: u64) -> Option<str> = "transcribe_model_arch_string"
+    fn variant(model: u64) -> Option<str> = "transcribe_model_variant_string"
+    fn language(model: u64, i: u64) -> Option<str> = "tb_language"
+    fn open(model: u64, mut handle: u64) -> i32 = "tb_open"
+    fn close(decoder: u64) = "tb_close"
+    fn run(decoder: u64, pcm: [f32], language: std.ffi.CStr) -> i32 = "tb_run"
+    fn interrupt(decoder: u64, stop: bool) = "tb_interrupt"
+    fn begin(decoder: u64, language: std.ffi.CStr, chunk_ms: i32) -> i32 = "tb_begin"
+    fn feed(decoder: u64, pcm: [f32]) -> i32 = "tb_feed"
+    fn flush(decoder: u64) -> i32 = "tb_flush"
+    fn text(decoder: u64) -> Option<str> = "tb_text"
+    fn detected(decoder: u64) -> Option<str> = "tb_detected"
+}
+
+priv fn check(code: i32) needs { Api } fails { transcribe.Error } {
+    if code != 0 {
+        // TRANSCRIBE_ERR_OUTPUT_* in the pinned 0.6 C API.
+        let kind: transcribe.ErrorKind = match code {
+            18 => .OutputTruncated
+            19 => .OutputRepetition
+            _ => .Other
+        }
+        fail transcribe.Error { message: Api.message(code) ?? "reference error $code", kind }
+    }
+}
+
+priv fn string(s: str) -> std.ffi.CStr needs { std.mem.Arena } fails { transcribe.Error } {
+    std.ffi.CStr.from_str(s) ?? fail transcribe.Error { message: "unexpected NUL in argument" }
+}
+
+priv fn result(d: u64) -> transcribe.Transcript needs { Api } fails { transcribe.Error } {
+    let text = Api.text(d) ?? fail transcribe.Error { message: "invalid transcript" }
+    transcribe.Transcript { text, language: Api.detected(d) ?? "" }
+}
+
+pub layer Live: transcribe.Backend needs { Api } {
+    fn load(path: str) -> transcribe.Loaded fails { transcribe.Error } {
+        let info = Info {}
+        provide { std.mem.Arena } {
+            check(Api.load(string(path)?, mut info))?
+        }
+        let h = info.handle
+        errdefer Api.unload(h)
+        let arch = Api.arch(h) ?? ""
+        let variant = Api.variant(h) ?? ""
+        let preview: transcribe.Preview = if arch == "qwen3_asr" {
+            .Periodic
+        } else if arch == "parakeet" && variant == "unified-en-0.6b" && info.streaming {
+            .Buffered
+        } else {
+            fail transcribe.Error { message: "unsupported model $arch / $variant" }
+        }
+        let languages: Vec<str> = []
+        for i in 0..info.languages {
+            let lang = Api.language(h, i) ?? fail transcribe.Error { message: "invalid model language" }
+            languages.push(move lang)
+        }
+        transcribe.Loaded {
+            handle: h
+            caps: transcribe.Capabilities {
+                variant, preview, languages
+                detect_language: info.detect
+                max_samples: info.max_samples
+            }
+        }
+    }
+    fn unload(model: u64) { Api.unload(model) }
+    fn open(model: u64) -> u64 fails { transcribe.Error } {
+        let handle: u64 = 0
+        check(Api.open(model, mut handle))?
+        handle
+    }
+    fn close(decoder: u64) { Api.close(decoder) }
+    fn interrupt(decoder: u64, stop: bool) { Api.interrupt(decoder, stop) }
+    fn run(d: transcribe.Decoder, pcm: [f32], language: str, _first: bool, _is_final: bool) -> transcribe.Transcript fails { transcribe.Error } {
+        let decoder = d.handle
+        provide { std.mem.Arena } {
+            check(Api.run(decoder, pcm, string(language)?))?
+        }
+        result(decoder)?
+    }
+    fn stream(d: transcribe.Decoder, pcm: [f32], language: str, first: bool, flush: bool) -> transcribe.Transcript fails { transcribe.Error } {
+        let decoder = d.handle
+        if first {
+            provide { std.mem.Arena } {
+                check(Api.begin(decoder, string(language)?, transcribe.CHUNK_MS.to_i32()))?
+            }
+        }
+        if !pcm.is_empty() { check(Api.feed(decoder, pcm))? }
+        if flush { check(Api.flush(decoder))? }
+        result(decoder)?
+    }
+}

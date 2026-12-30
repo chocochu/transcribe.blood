@@ -1,0 +1,37 @@
+namespace qwen
+
+test "token boundaries may split UTF-8, the space glyph is a byte, and EOS is mandatory" {
+    let v: Vec<str> = ["æ", "Ī", "ĳ", "ĠMac", "Ċ", "Ω", "<|im_end|>"]
+    assert detokenize(v, [0, 1, 2, 3, 4, 5, 6], 6)? == "我 Mac\nΩ"
+    assert detokenize(v, [6], 6)? == ""
+    let literal = "${std.text.from_scalar(160)}${std.text.from_scalar(173)}"
+    assert detokenize([literal.clone(), "EOS"], [0, 1], 1)? == literal
+    assert (try detokenize(v, [7, 6], 6)) is .Err
+    assert (try detokenize(v, [0, 6], 6)) is .Err
+    assert (try detokenize(v, [3], 6)) is .Err
+    assert (try detokenize(v, [], 6)) is .Err
+    assert detokenize(v, [3, 0, 1], 6, true)? == " Mac"
+    assert detokenize(v, [3, 0, 1, 2], 6, true)? == " Mac我"
+}
+
+test "language is inferred only for an unforced response, preserving literal speech" {
+    let supported: Vec<str> = ["yue", "en"]
+    let raw = "language Cantonese \n<asr_text>試下 MacBook <asr_text> "
+    let auto = parse_text(raw, true, supported)
+    assert auto.language == "yue" && auto.text == "試下 MacBook <asr_text> "
+    let forced = parse_text(raw, false, supported)
+    assert forced.language == "" && forced.text == auto.text
+    let unknown = parse_text("language None<asr_text>", true, supported)
+    assert unknown.language == "" && unknown.text == ""
+    assert parse_text("language English\t\n<asr_text>hi", true, supported).language == "en"
+    assert parse_text("language English\r<asr_text>hi", true, supported).language == ""
+    let plain = parse_text("language English", true, supported)
+    assert plain.language == "" && plain.text == "language English"
+}
+
+test "reserve transcript space, scale the budget with duration and cap it at context" {
+    assert budget(300, 44, 25, 160)? == 256
+    assert (try budget(299, 44, 25, 160)) is .Err
+    assert budget(4096, 519, 500, 160)? == 480
+    assert budget(800, 519, 500, 160)? == 281
+}

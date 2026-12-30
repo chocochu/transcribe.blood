@@ -1,0 +1,136 @@
+namespace transcribe
+
+pub const SAMPLE_RATE: u64 = 16_000
+pub const CHUNK_MS: u64 = 160
+
+@derive(Copy, Eq, Show)
+pub enum ErrorKind {
+    Other
+    InvalidInput
+    InputTooLong
+    UnsupportedArchitecture
+    UnsupportedVariant
+    UnsupportedLanguage
+    OutOfMemory
+    Backend
+    Cancelled
+    OutputRepetition
+    OutputTruncated
+}
+
+pub fn ErrorKind.incomplete_output(kind: ErrorKind) -> bool {
+    kind == .OutputRepetition || kind == .OutputTruncated
+}
+
+@derive(Eq, Show)
+pub struct Error {
+    pub message: str
+    pub kind: ErrorKind = .Other
+}
+
+/// Model graphs poll this flag between interruptible units of work.
+pub fn check_cancelled(stop: std.sync.Atomic<u32>) fails { Error } {
+    if stop.load(.Acquire) != 0 { fail Error { kind: .Cancelled, message: "cancelled" } }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Preview {
+    Disabled
+    Periodic
+    Buffered
+}
+
+pub struct Capabilities {
+    pub variant: str
+    pub preview: Preview
+    /// A successful periodic decode can serve as the final for identical
+    /// audio. The worker may then omit the last Backend.run call.
+    pub exact_preview: bool = false
+    pub languages: Vec<str>
+    pub detect_language: bool
+    pub max_samples: u64
+}
+
+pub struct Transcript {
+    pub text: str
+    pub language: str
+}
+
+/// The adapter owns the OS and model resources behind each handle.
+pub struct Loaded {
+    pub handle: u64
+    pub caps: Capabilities
+}
+
+/// The session owns the handle. Its stop flag stays accessible while the
+/// worker exclusively borrows the model for a forward pass.
+pub struct Decoder {
+    pub handle: u64
+    pub stop: std.sync.Atomic<u32> = std.sync.Atomic.new(0)
+}
+
+/// Synchronous operations. A session has exclusive use of its decoder.
+pub shareable service Backend {
+    fn load(path: str) -> Loaded fails { Error }
+    fn unload(model: u64)
+    fn open(model: u64) -> u64 fails { Error }
+    fn close(decoder: u64)
+    /// Optional whole-utterance speech check. Each call receives only new audio.
+    fn enable_vad(_decoder: u64, _gguf: [u8]) fails { Error } {
+        fail Error { message: "this backend has no voice detector" }
+    }
+    fn speech(_d: Decoder, _pcm: [f32], _first: bool, _flush: bool) -> bool fails { Error } {
+        fail Error { message: "this backend has no voice detector" }
+    }
+    /// Best-effort preparation on the worker while PCM is arriving.
+    fn prepare(_decoder: u64) {}
+    /// Periodic previews and the final use the full PCM prefix. First
+    /// marks a fresh utterance, including a one-shot offline request.
+    fn run(decoder: Decoder, pcm: [f32], language: str, first: bool, is_final: bool) -> Transcript fails { Error }
+    fn stream(decoder: Decoder, pcm: [f32], language: str, first: bool, flush: bool) -> Transcript fails { Error }
+    /// Also signal an external runtime with its own cancellation mechanism.
+    fn interrupt(_decoder: u64, _stop: bool) {}
+}
+
+/// Sessions retain the weights even if the caller closes the original model.
+pub linear struct Model {
+    priv weights: std.sync.Shared<Loaded>
+}
+
+pub fn Model.open(path: str) -> Model needs { Backend } fails { Error } {
+    let loaded = Backend.load(path)?
+    Model { weights: std.sync.Shared.new(move loaded) }
+}
+
+pub fn Model.capabilities(m: Model) -> Capabilities {
+    m.weights.with { w => w.caps.clone() }
+}
+
+pub fn Model.close(move m: Model) needs { Backend } {
+    let Model { weights } = move m
+    std.sync.Shared.release_with(move weights) { move w => Backend.unload(w.handle) }
+}
+
+priv fn resolve(c: Capabilities, language: str) -> str fails { Error } {
+    if language == "auto" {
+        if c.detect_language { return "" }
+        if c.languages.len() == 1 { return c.languages[0].clone() }
+    } else if c.languages.contains(language) {
+        return language.clone()
+    }
+    fail Error { message: "unsupported language '$language' for ${c.variant}" }
+}
+
+/// A single worker owns the model's mutable decoder state. Supplying a
+/// Silero GGUF enables silence filtering for Live dictation only.
+pub fn Model.session(mut m: Model, vad: Option<[u8]> = .None) -> Session needs { Backend, std.sys.Threads } fails { Error } {
+    if m.weights.strong_count() != 1 {
+        fail Error { message: "model already has an open session" }
+    }
+    let handle = m.weights.with { w => w.handle }
+    let decoder = Backend.open(handle)?
+    errdefer Backend.close(decoder)
+    if vad is .Some(bytes) { Backend.enable_vad(decoder, bytes)? }
+    let worker = start_worker(decoder)?
+    Session { model: Model { weights: m.weights.share() }, worker, filtered: vad is .Some }
+}

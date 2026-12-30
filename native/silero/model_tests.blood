@@ -1,0 +1,26 @@
+namespace silero
+
+test "invalid Silero headers fail without reading tensors" {
+    assert (try Model.parse([])).is_err()
+    assert (try Model.parse(b"GGUF")).is_err()
+    assert (try inspect([0; 24], std.u64.MAX)).is_err()
+}
+
+test "F32 Silero GGUF and its header agree on tensor extents" {
+    provide { std.sys.SystemFs } {
+        let path = ".phase0/models/vad.gguf"
+        if std.sys.Fs.exists(path)? {
+            let bytes = std.sys.Fs.read(path)?
+            let end = gguf.inspect_strict(bytes, bytes.len()).header_end
+            let table = inspect(bytes[..end], bytes.len())?
+            assert table.len() == 15
+            let m = Model.parse(bytes)?
+            assert m.encoder.len() == 4 && m.recurrent.len() == 512 * 128
+            assert (try Model.parse(bytes[..end])).is_err()
+            let t = weights.tensor(table, "head.bias")?
+            bytes[t.off + 3] = 0x7f
+            bytes[t.off + 2] = 0xc0
+            assert (try Model.parse(bytes)).is_err()
+        }
+    }
+}

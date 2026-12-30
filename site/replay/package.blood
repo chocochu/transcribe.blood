@@ -1,0 +1,15 @@
+/// The recorded dictation on the home page, as a WASM island.
+Package {
+    name: "replay"
+    entry: "replay.root"
+    caps: []
+    deps: [
+        Dep {
+            name: "web"
+            source: .Git { url: "https://github.com/anomalyco/blood-web.git", rev: "49f7dca595840836a4edbdd2894113de9f5e3cd0", path: "pkg/web" }
+            caps: []
+        }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+    ]
+    ffi: Ffi { symbols: ["bw_*"] }
+}

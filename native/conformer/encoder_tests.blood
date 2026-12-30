@@ -1,0 +1,236 @@
+namespace conformer
+
+test "subsampling preserves frequency order and the left halo across time tiles" {
+    provide { metal.Api } {
+        let g = metal.Gpu.open()?
+        defer g.close()
+        let hp = unified_config()
+        hp.enc_subsampling_channels = 1
+        hp.enc_n_heads = 1
+        hp.enc_d_model = 128
+        let shape = layout(hp, (TILE.to_u64() * 8 + 1) * 160, weights.Window {})?
+        let mel = Vec.filled<f32>(shape.stride.to_u64() * 128, 0.0)
+        for bin in 0..128 {
+            for t in 0..shape.stride.to_u64() {
+                mel[bin * shape.stride.to_u64() + t] = (t + 1 + bin * 4).to_f32()
+            }
+        }
+        // Three kernels select (-1, +1) in time and frequency. The
+        // pointwise kernels and the projection just copy the channels.
+        let data = Vec.filled<f32>(9 + 128 + 128 * 16, 0.0)
+        data[2] = 1.0
+        for j in 0..128 { data[9 + 128 + 16 * j + j % 16] = 1.0 }
+        let taps = weights.Tensor { off: 0, byte_len: 36, ggml_type: 0, rank: 4, dims: [3, 3, 1, 1] }
+        let one = weights.Tensor { off: 8, byte_len: 4, ggml_type: 0, rank: 4, dims: [1, 1, 1, 1] }
+        let zero = weights.Tensor { off: 36, byte_len: 4, ggml_type: 0, rank: 1, dims: [1, 1, 1, 1] }
+        let tensors: Map<str, weights.Tensor> = Map.new()
+        for i in [0u32, 2, 3, 5, 6] {
+            let w = if i == 3 || i == 6 { one } else { taps }
+            tensors.insert("enc.pre_encode.conv.$i.weight", w)
+            tensors.insert("enc.pre_encode.conv.$i.bias", zero)
+        }
+        tensors.insert("enc.pre_encode.out.weight", weights.Tensor {
+            off: 4 * (9 + 128), byte_len: 4 * 128 * 16, ggml_type: 0, rank: 2, dims: [16, 128, 1, 1]
+        })
+        tensors.insert("enc.pre_encode.out.bias", weights.Tensor {
+            off: 36, byte_len: 4 * 128, ggml_type: 0, rank: 1, dims: [128, 1, 1, 1]
+        })
+        let m = weights.Parakeet { hp, variant: "test", tensors, tokens: [], languages: [] }
+        let file = upload(g, data)?
+        defer file.free()
+        let input = upload(g, mel)?
+        defer input.free()
+        let state = g.buffer(shape.rows.to_u64() * 128 * 4)?
+        defer state.free()
+        let trace = weights.Trace {}
+        subsample(g, file, m, input, shape, state, Atomic.new(0), mut trace)?
+        let out = read(state, shape.rows * 128)?
+        for t in 0..shape.rows.to_u64() {
+            for c in 0..128 {
+                let bin = 8 * (c % 16) + 7
+                let want = if t == 0 { 0.0 } else { mel[bin * shape.stride.to_u64() + 8 * t - 7] }
+                assert out[t * 128 + c] == want
+            }
+        }
+    }
+}
+
+test "the overhang is masked between GLU and temporal convolution" {
+    provide { metal.Api } {
+        let g = metal.Gpu.open()?
+        defer g.close()
+        let raw = upload(g, [2.0, 2.0, 2.0, 0.0, 0.0, 0.0, 4.0, 4.0, 4.0, 0.0, 0.0, 0.0,
+                             100.0, 100.0, 100.0, 0.0, 0.0, 0.0, 200.0, 200.0, 200.0, 0.0, 0.0, 0.0])?
+        defer raw.free()
+        let zero = upload(g, [0.0; 6])?
+        defer zero.free()
+        let taps = upload(g, [1.0, 2.0, 3.0, 1.0, 2.0, 3.0, 1.0, 2.0, 3.0])?
+        defer taps.free()
+        let b = upload(g, [1.0, -1.0, 0.0])?
+        defer b.free()
+        let scale = upload(g, [2.0, 1.0, 0.25])?
+        defer scale.free()
+        let x = g.buffer(12 * 4)?
+        defer x.free()
+        let e = g.begin()?
+        defer e.discard()
+        e.dispatch("pk_glu", [raw.view(), zero.view(), x.view()], [3, 2], [1, 4, 1], [128, 1, 1])?
+        e.dispatch("pk_temporal", [x.view(), taps.view(), b.view(), scale.view(), raw.view()],
+                   [3, 4, 3], [1, 4, 1], [128, 1, 1])?
+        let _ = e.submit()?
+        let out = read(raw, 12)?
+        assert out.view_of().eq([18.0, 7.0, 2.0, 12.0, 4.0, 1.25, 6.0, 1.0, 0.5, 2.0, -1.0, 0.0])
+    }
+}
+
+test "batched relative scores match per-head products at every reachable offset" {
+    provide { metal.Api } {
+        let g = metal.Gpu.open()?
+        defer g.close()
+        for rows in [17u32, 19, 20, 24, 32, 33, 45, 65, 75, 77, 111, 258, 299, 540] {
+            let radius = std.num.min(256, rows - 1)
+            let pitch = 2 * radius + 1
+            let cells = 2 * rows * pitch
+            // Use heads 1 and 2 of 3. Non-half inputs expose missing rounding.
+            let pos = upload(g, [((i * 73 % 997).to_f32() - 499.0) / 509.0 for i in 0..pitch.to_u64() * 384])?
+            defer pos.free()
+            let q = upload(g, [((i * 59 % 541).to_f32() - 270.0) / 103.0 for i in 0..rows.to_u64() * 384])?
+            defer q.free()
+            let transposed = g.buffer(pitch.to_u64() * 384 * 4)?
+            defer transposed.free()
+            let expected = g.buffer(cells.to_u64() * 4)?
+            defer expected.free()
+            let e = g.begin()?
+            defer e.discard()
+            e.dispatch("pk_positions", [pos.view(), transposed.view()], [pitch], [3, pitch, 1], [32, 1, 1])?
+            for j in 0..2 {
+                let r = transposed.view((j + 1) * pitch.to_u64() * 128 * 4)
+                let x = q.view((j + 1) * rows.to_u64() * 128 * 4)
+                e.matmul(r, 0, x, expected.view(j * rows.to_u64() * pitch.to_u64() * 4), 128, pitch, rows)?
+            }
+            let _ = e.submit()?
+            let want = read(expected, cells)?
+            let actual = g.buffer(cells.to_u64() * 4)?
+            defer actual.free()
+            let batch = g.begin()?
+            defer batch.discard()
+            batch.dispatch("pk_relative", [pos.view(), q.view(), actual.view()], [rows, 384, 1, pitch],
+                           [(pitch + 15) / 16, (rows + 15) / 16, 2], [32, 1, 1])?
+            let _ = batch.submit()?
+            let got = read(actual, cells)?
+            for i in 0..2 * rows {
+                let first = radius - std.num.min(radius, i % rows)
+                for c in first..std.num.min(radius + rows - i % rows, pitch) {
+                    let at = i * pitch + c
+                    assert got[at].to_bits() == want[at].to_bits()
+                }
+            }
+        }
+    }
+}
+
+test "only short attention fuses the content scale and position mask" {
+    provide { metal.Api } {
+        let g = metal.Gpu.open()?
+        defer g.close()
+        for rows in [2u32, 20] {
+            let t = rows.to_u64()
+            let plane = (t + 7) / 8 * 8 * 128
+            let qkv = Vec.filled<f32>(plane * 3, 0.0)
+            let rel = Vec.filled<f32>(t * (2 * t - 1), 0.0)
+            // 55 * 541 = 29755. Its scaled dot nearly cancels the
+            // half mask -2630, exposing the low bits of the product.
+            qkv[0] = 55.0
+            qkv[plane] = 541.0
+            qkv[2 * plane] = 64.0
+            rel[t - 1] = -29755.0
+            let packed = upload(g, qkv)?
+            defer packed.free()
+            let scores = upload(g, rel)?
+            defer scores.free()
+            let dst = g.buffer(4 * t * 128)?
+            defer dst.free()
+            let e = g.begin()?
+            defer e.discard()
+            let shape = Layout { stride: 0, frames: 0, rows, valid: 2, radius: rows - 1 }
+            attend(e, [packed.view(), scores.view(), dst.view()], shape, weights.Window.buffered(), 128, 0, 1)?
+            let _ = e.submit()?
+            let out = read(dst, 1)?
+            let scale = 1.0f32 / std.f32.sqrt(128.0)
+            let product = 29755.0 * scale.to_f64()
+            let score = if rows == 2 { product } else { product.to_f32().to_f64() }
+            let want = 64.0 / (1.0 + std.f64.exp(2630.0 - score))
+            assert (out[0].to_f64() - want).abs() < 0.0001
+        }
+    }
+}
+
+test "both attention paths apply the relative shift and mask padded queries and keys" {
+    provide { metal.Api } {
+        let g = metal.Gpu.open()?
+        defer g.close()
+        for rows in [1u32, 5, 13, 19, 20, 64, 65, 77, 141] {
+            let t = rows.to_u64()
+            let window = if rows == 13 || rows == 141 { weights.Window { radius: 3 } }
+                         else if rows == 1 || rows == 64 { weights.Window {} }
+                         else { weights.Window.buffered() }
+            let valid = if window.chunk == 0 { rows } else { rows - 1 }
+            let radius = std.num.min(rows - 1, window.radius)
+            let span = 2 * radius.to_u64() + 1
+            let shape = Layout { stride: 0, frames: 0, rows, valid, radius }
+            let plane = (t + 7) / 8 * 8 * 256
+            let qkv = Vec.filled<f32>(plane * 3, 0.0)
+            let rel = Vec.filled<f32>(2 * t * span, 0.0)
+            for h in 0..2 {
+                for r in 0..t {
+                    let i = r * 256 + h * 128
+                    qkv[i] = if h == 0 { 1.0 } else { -1.0 }
+                    qkv[plane + i] = (r % 3).to_f32()
+                    for c in 0..128 { qkv[2 * plane + i + c] = (r + h * 16 + 1).to_f32() }
+                    // Relative offset zero boosts each row's diagonal by one.
+                    rel[(h * t + r) * span + radius.to_u64()] = std.f32.sqrt(128.0)
+                }
+            }
+            let packed = upload(g, qkv)?
+            defer packed.free()
+            let scores = upload(g, rel)?
+            defer scores.free()
+            let dst = g.buffer(4 * t * 256)?
+            defer dst.free()
+            let e = g.begin()?
+            defer e.discard()
+            if rows == 77 {
+                // Long clips dispatch successive batches into one output.
+                for h in 0..2 {
+                    let offset = h * t * span * 4
+                    attend(e, [packed.view(), scores.view(offset), dst.view()], shape, window, 256, h.to_u32(), 1)?
+                }
+            } else {
+                attend(e, [packed.view(), scores.view(), dst.view()], shape, window, 256, 0, 2)?
+            }
+            let _ = e.submit()?
+            let out = read(dst, rows * 256)?
+            for r in 0..t {
+                for h in 0..2 {
+                    let sum: f64 = 0.0
+                    let total: f64 = 0.0
+                    if r < valid.to_u64() {
+                        for k in 0..valid.to_u64() {
+                            if k + radius.to_u64() < r || k > r + radius.to_u64() { continue }
+                            if window.chunk != 0 && (k + 70 < (r / 2) * 2 || k >= (r / 2) * 2 + 4) { continue }
+                            let content = (k % 3).to_f64() / std.f64.sqrt(128.0)
+                            let score = if h == 0 { content } else { -content }
+                            let weight = std.f64.exp(score + (if k == r { 1.0 } else { 0.0 }))
+                            sum += weight * (k + h * 16 + 1).to_f64()
+                            total += weight
+                        }
+                    }
+                    let want = if total > 0.0 { sum / total } else { 0.0 }
+                    for c in 0..128 {
+                        assert (out[r * 256 + h * 128 + c].to_f64() - want).abs() < 0.0001
+                    }
+                }
+            }
+        }
+    }
+}

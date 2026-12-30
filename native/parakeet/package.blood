@@ -1,0 +1,12 @@
+Package {
+    name: "parakeet"
+    caps: []
+    test_caps: [.Fs, .Stdio, .Env]
+    deps: [
+        Dep { name: "transcribe" }
+        Dep { name: "weights" }
+        Dep { name: "metal", allow_ffi: true }
+        Dep { name: "conformer", allow_ffi: true }
+        Dep { name: "rnnt", allow_ffi: true }
+    ]
+}

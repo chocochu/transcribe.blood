@@ -1,0 +1,359 @@
+namespace decoder
+
+// Fractional nonpowers of two distinguish different reductions even when
+// their argmaxes happen to agree. Include tail rows and an odd column.
+priv fn check_product(g: metal.Gpu, kind: u32, k: u32, draft: u32, prompt: u32 = 0)
+    needs { metal.Api } fails { transcribe.Error } {
+    let rows = prompt + draft
+    let n: u32 = if prompt == 0 { 9 } else { 48 }
+    let packed: Vec<u8> = []
+    for i in 0..k.to_u64() * n.to_u64() {
+        let q = (i * 31 + i / 23 * 47) % 255
+        let v = (q.to_f32() - 127.0) / 97.0
+        if kind == 8 {
+            if i % 32 == 0 { packed.push_u16_le((v / 113.0).to_f16().to_bits()) }
+            packed.push(q.to_u8())
+        } else if kind == 1 {
+            packed.push_u16_le(v.to_f16().to_bits())
+        } else {
+            packed.push_u32_le(v.to_bits())
+        }
+    }
+    let src: Vec<f32> = [((i * 17 + i / 29) % 137).to_f32() / 71.0 - 1.0 for i in 0..k.to_u64() * rows.to_u64()]
+    let size = n.to_u64() * rows.to_u64()
+    let w = g.buffer(packed.len())?
+    defer w.free()
+    let x = g.buffer(4 * src.len())?
+    defer x.free()
+    let scratch = g.buffer(((rows.to_u64() + 7) / 8) * k.to_u64() * 16)?
+    defer scratch.free()
+    let y = g.buffer(8 * size)?
+    defer y.free()
+    w.write(0, packed)?
+    x.write_f32(0, src)?
+    let e = g.begin()?
+    defer e.discard()
+    let t = weights.Tensor { off: 0, byte_len: packed.len(), ggml_type: kind, rank: 2, dims: [k, n, 1, 1] }
+    let input = input_rows(e, .Some(scratch), x, k, rows, draft)?
+    assert input.packed.is_some() == (prompt > 16 && k % 32 == 0)
+    project(e, w, t, input, y)?
+    if prompt > 0 { e.matmul(w.view(), kind, x.view(), y.view(size * 4), k, n, prompt)? }
+    for i in prompt.to_u64()..rows.to_u64() {
+        e.matmul(w.view(), kind, x.view(i * k.to_u64() * 4), y.view((size + i * n.to_u64()) * 4), k, n, 1)?
+    }
+    let _ = e.submit()?
+    let batch = Vec.filled<u8>(size * 4, 0)
+    let reference = Vec.filled<u8>(size * 4, 0)
+    y.read(0, mut batch)?
+    y.read(size * 4, mut reference)?
+    assert batch == reference
+}
+
+test "draft projections match the one-token reductions byte for byte" {
+    provide { metal.Api } {
+        let g = metal.Gpu.open()?
+        defer g.close()
+        check_product(g, 8, 96, 2)?
+        check_product(g, 8, 1024, 8)?
+        check_product(g, 8, 2048, 9)?
+        check_product(g, 8, 2048, 33)?
+        check_product(g, 8, 6144, 17)?
+        check_product(g, 1, 2048, 7)?
+        check_product(g, 0, 1024, 8)?
+    }
+}
+
+test "packed prompts and full-precision drafts match separate projections byte for byte" {
+    provide { metal.Api } {
+        let g = metal.Gpu.open()?
+        defer g.close()
+        check_product(g, 8, 96, 0, 17)?
+        check_product(g, 8, 2080, 3, 65)?
+        check_product(g, 8, 512, 8, 144)?
+        check_product(g, 8, 512, 15, 257)?
+    }
+}
+
+test "only the same model and complete text tile can reuse a prompt header" {
+    let tokens: Vec<u32> = [i.to_u32() for i in 0..HEADER_ROWS]
+    let p = Header { model: 42, tokens: tokens.clone(), kv: [] }
+    let prompt = tokens.clone()
+    prompt.push(99)
+    assert header_matches(p, 42, prompt)
+    assert !header_matches(p, 43, prompt)
+    assert !header_matches(p, 42, prompt[..HEADER_ROWS - 1])
+    prompt[HEADER_ROWS - 1] = 99
+    assert !header_matches(p, 42, prompt)
+}
+
+test "draft rows never embed EOS, invalid IDs, or a token past the budget" {
+    assert draft_rows([], 3, 4, 5) == 0
+    assert draft_rows([4, 2], 3, 4, 5) == 0
+    assert draft_rows([1, 4, 2], 4, 4, 5) == 1
+    assert draft_rows([1, 5, 3], 4, 4, 5) == 1
+    assert draft_rows([1, 2, 3], 1, 4, 5) == 0
+    assert draft_rows([1, 2, 3], 3, 4, 5) == 2
+    assert draft_rows(Vec.filled<u32>(500, 1), 400, 4, 5) == 399
+}
+
+test "a verified first batch leaves the rest of a long preview available" {
+    let end = weights.MAX_DRAFT
+    let draft: Vec<u32> = []
+    let next = end + 1 + weights.CONTINUATION
+    for i in 0..next + 4 { draft.push(i.to_u32()) }
+    draft[next + 2] = 99
+    let valid = draft[..draft_rows(draft, 100, 99, 100)]
+    assert valid.len() == next + 2
+    // Each batch also predicts one token beyond its last guess.
+    assert continuation(valid, end, valid[..end + 1], 50) == (end + 1, weights.CONTINUATION)
+    assert continuation(valid, next, valid[..next + 1], 50) == (next + 1, 1)
+    draft[end + 2] = 100
+    assert draft_rows(draft, 100, 99, 100) == end + 2
+}
+
+test "a one-token edit can rejoin on the first matching token" {
+    let draft: [u32; 5] = [1, 2, 3, 4, 5]
+    assert continuation(draft, 1, [1, 99, 3], 10) == (3, 2)
+    assert continuation(draft, 1, [1, 99, 2], 10) == (2, 3)
+    assert continuation(draft, 1, [1, 3], 10) == (3, 2)
+    // A lone match two positions away in either direction is ambiguous.
+    assert continuation(draft, 1, [1, 4], 10) == (0, 0)
+    assert continuation(draft, 1, [1, 99, 98, 2], 10) == (0, 0)
+}
+
+test "distant matches require a pair and respect the cursor and budget" {
+    let draft: [u32; 12] = [1, 2, 3, 4, 5, 6, 7, 2, 3, 8, 9, 10]
+    assert continuation(draft, 0, [], 10) == (0, 0)
+    assert continuation(draft, 0, [2], 10) == (0, 0)
+    assert continuation(draft, 3, [1, 99, 3], 10) == (0, 0)
+    assert continuation(draft, 1, [1, 99, 98, 2, 3], 20) == (3, 9)
+    // Never consume a guess without the target's next prediction.
+    assert continuation(draft, 1, [1, 99, 2, 3], 20) == (3, 9)
+    assert continuation(draft, 1, [1, 3, 4], 3) == (4, 2)
+    assert continuation(draft, 1, [1, 3, 4], 1) == (0, 0)
+    // Repeated words must not rewind the cursor into an earlier match.
+    assert continuation(draft, 3, [2, 3], 20) == (9, 3)
+    assert continuation(draft, 12, [2, 3], 20) == (0, 0)
+}
+
+test "the bonus token distinguishes a continued deletion from a distant repeat" {
+    let draft: [u32; 10] = [1, 2, 3, 4, 5, 6, 2, 3, 8, 9]
+    assert next_cursor(draft, 9, [1, 2, 3, 8, 9]) == 9
+    assert next_cursor(draft, 9, [1, 2, 3, 8, 4]) == 5
+    assert next_cursor(draft, 10, [1, 2, 3, 8, 9, 4]) == 6
+    assert next_cursor(draft, 2, [1, 99, 2, 4]) == 2
+}
+
+priv fn predictions(ids: [u32]) -> Vec<u8> {
+    let raw: Vec<u8> = []
+    for id in ids { raw.push_u32_le(id) }
+    raw
+}
+
+test "only target tokens through the first disagreement or bonus count" {
+    let ids: Vec<u32> = []
+    let raw = predictions([1, 2, 3, 4])
+    assert !commit(mut ids, raw, [], 4, 5)?
+    assert ids == [1]
+    ids.clear()
+    assert !commit(mut ids, raw, [2, 3, 1], 4, 5)?
+    assert ids == [1]
+    ids.clear()
+    assert !commit(mut ids, raw, [1, 3, 3], 4, 5)?
+    assert ids == [1, 2]
+    ids.clear()
+    assert !commit(mut ids, raw, [1, 2], 4, 5)?
+    assert ids == [1, 2, 3]
+    ids.clear()
+    assert commit(mut ids, raw, [1, 2, 3], 4, 5)?
+    assert ids == [1, 2, 3, 4]
+    ids.clear()
+    assert commit(mut ids, predictions([4, 5]), [1], 4, 5)?
+    assert ids == [4]
+    ids.clear()
+    assert (try commit(mut ids, predictions([5]), [], 4, 5)).is_err()
+}
+
+test "the target repetition guard runs before consuming another proposal" {
+    let ids = Vec.filled<u32>(63, 1)
+    assert commit(mut ids, predictions([1, 4]), [1], 4, 5)?
+    assert ids.len() == 64
+    assert finish(mut ids, 4) is .Some(.OutputRepetition)
+    assert ids == [1]
+}
+
+test "audio rows replace exactly one contiguous run of placeholders" {
+    assert audio_prefix([1, 2, 2, 3], 2, 4, 2)? == 1
+    assert audio_prefix([2, 2, 1], 2, 4, 2)? == 0
+    assert (try audio_prefix([1, 2, 3, 2], 2, 4, 2)).is_err()
+    assert (try audio_prefix([1, 2, 3], 2, 4, 2)).is_err()
+    assert (try audio_prefix([1, 2, 4], 2, 4, 1)).is_err()
+    assert (try audio_prefix([1, 3], 2, 4, 0)).is_err()
+}
+
+test "causal GQA uses the correct KV head and prefix across tile boundaries and token steps" {
+    provide { metal.Api } {
+        let g = metal.Gpu.open()?
+        defer g.close()
+        // With zero scores, each attention result is the mean of positions
+        // 0..t. Each pair of query heads shares a different series of values.
+        let width: u64 = 4 * 128
+        let q = g.buffer(65 * width * 4)?
+        defer q.free()
+        let keys = g.buffer(72 * 2 * 128 * 2)?
+        defer keys.free()
+        let values = g.buffer(72 * 2 * 128 * 2)?
+        defer values.free()
+        let output = g.buffer(68 * width * 4)?
+        defer output.free()
+        q.write_f32(0, Vec.filled<f32>(65 * width, 0.0))?
+        keys.write(0, Vec.filled<u8>(72 * 2 * 128 * 2, 0))?
+        let data: Vec<u8> = []
+        for i in 0..72u64 * 2 * 128 {
+            let value = (i / 256 + 100 * (i / 128 % 2) + i % 128).to_f32()
+            data.push_u16_le(value.to_f16().to_bits())
+        }
+        values.write(0, data)?
+        let e = g.begin()?
+        defer e.discard()
+        attention(e, [q.view(), keys.view(), values.view(), output.view()], 4, 2, 65, 0, 1024)?
+        let windows: [u64; 3] = [1024, 4096, 8192]
+        for i in 0..windows.len() {
+            let dst = output.view((65 + i) * width * 4)
+            attention(e, [q.view(), keys.view(), values.view(), dst], 4, 2, 1, 65, windows[i])?
+        }
+        let _ = e.submit()?
+        let out = Vec.filled<f32>(68 * width, 0.0)
+        output.read_f32(0, mut out)?
+        for i in 0..out.len() {
+            let t = std.num.min(65, i / width)
+            let expected = 0.5 * t.to_f32() + (100 * (i / 256 % 2) + i % 128).to_f32()
+            assert (out[i] - expected).abs() < 0.00004
+        }
+    }
+}
+
+test "greedy selection picks the first maximum across SIMD groups and vocabulary strides" {
+    provide { metal.Api } {
+        let g = metal.Gpu.open()?
+        defer g.close()
+        let scores = Vec.filled<f32>(2050, std.f32.from_bits(0xff7f_ffff))
+        for i in [63u64, 96, 1024, 2049] { scores[i] = 2.0 }
+        let logits = g.buffer(8 * scores.len())?
+        defer logits.free()
+        let id = g.buffer(12)?
+        defer id.free()
+        logits.write_f32(0, scores)?
+        scores[2049] = 3.0
+        logits.write_f32(4 * scores.len(), scores)?
+        let e = g.begin()?
+        defer e.discard()
+        e.dispatch("dec_argmax", [logits.view(), id.view()], [scores.len().to_u32()], [2, 1, 1], [1024, 1, 1])?
+        // The first 63 entries all equal the lowest finite f32.
+        e.dispatch("dec_argmax", [logits.view(), id.view(8)], [63], [1, 1, 1], [1024, 1, 1])?
+        let _ = e.submit()?
+        let raw: [u8; 12] = [0; 12]
+        id.read(0, mut raw)?
+        assert std.bytes.load_u32_le(raw, 0) == 63
+        assert std.bytes.load_u32_le(raw, 4) == 2049
+        assert std.bytes.load_u32_le(raw, 8) == 0
+    }
+}
+
+test "only consecutive Q8_0 projections with the same input width can share a dispatch" {
+    let a = weights.Tensor { off: 128, byte_len: 4352, ggml_type: 8, rank: 2, dims: [64, 64, 1, 1] }
+    let b = weights.Tensor { off: 4480, byte_len: 2176, dims: [64, 32, 1, 1], ..a }
+    assert adjacent_q8(a, b)
+    assert !adjacent_q8(b, a)
+    assert !adjacent_q8(a, weights.Tensor { off: 4512, ..b })
+    assert !adjacent_q8(a, weights.Tensor { ggml_type: 1, ..b })
+    assert !adjacent_q8(weights.Tensor { ggml_type: 0, ..a }, b)
+    assert !adjacent_q8(a, weights.Tensor { dims: [32, 64, 1, 1], ..b })
+}
+
+test "fused Q8_0 gate and up projections match separate matrices and SwiGLU" {
+    provide { metal.Api } {
+        let g = metal.Gpu.open()?
+        defer g.close()
+        // Exercise a partial third pass over the Q8_0 blocks. Leave a gap
+        // between matrices, and exercise a nonzero byte offset into the input.
+        let k: u32 = 2080
+        let n: u32 = 20
+        let x = g.buffer(4 * k.to_u64() + 16)?
+        defer x.free()
+        let data: Vec<f32> = [((i * 19 % 1357).to_f32() - 678.0) / 763.0 for i in 0..k]
+        x.write_f32(16, data)?
+        let bytes = k.to_u64() / 32 * n.to_u64() * 34
+        let w = g.buffer(bytes * 2 + 32)?
+        defer w.free()
+        for j in 0..2u64 {
+            let q = Vec.with_capacity<u8>(bytes)
+            for i in 0..k.to_u64() * n.to_u64() {
+                if i % 32 == 0 {
+                    q.push_u16_le((((i / 32 + j) % 19 + 1).to_f32() / 32000.0).to_f16().to_bits())
+                }
+                q.push(((i * 227 + 17 * j + i / 64) % 256).to_u8())
+            }
+            w.write((bytes + 32) * j, q)?
+        }
+        let y = g.buffer(n.to_u64() * 12)?
+        defer y.free()
+        let e = g.begin()?
+        defer e.discard()
+        let up = w.view(bytes + 32)
+        let stride = n.to_u64() * 4
+        e.matmul(w.view(), 8, x.view(16), y.view(), k, n, 1)?
+        e.matmul(up, 8, x.view(16), y.view(stride), k, n, 1)?
+        e.dispatch("dec_swiglu", [y.view(), y.view(stride)], [n / 4], [1, 1, 1], [256, 1, 1])?
+        e.dispatch("dec_gate_pair", [w.view(), up, x.view(16), y.view(2 * stride)],
+                   [k, n], [n / 2, 1, 1], [128, 1, 1])?
+        let _ = e.submit()?
+        let result = Vec.filled<f32>(n.to_u64() * 3, 0.0)
+        y.read_f32(0, mut result)?
+        for i in 0..n { assert result[i].to_bits() == result[2 * n + i].to_bits() }
+    }
+}
+
+test "one-token attention matches the general reduction across block and stream boundaries" {
+    provide { metal.Api } {
+        let g = metal.Gpu.open()?
+        defer g.close()
+        let width: u64 = 4 * 128
+        let q = g.buffer(width * 4)?
+        defer q.free()
+        let size: u64 = 4097 * 2 * 128
+        let keys = g.buffer(size * 2)?
+        defer keys.free()
+        let values = g.buffer(size * 2)?
+        defer values.free()
+        let output = g.buffer(width * 8)?
+        defer output.free()
+        let query: Vec<f32> = [((i * 13 % 191).to_f32() - 95.0) / 61.0 for i in 0..width]
+        q.write_f32(0, query)?
+        let kd = Vec.with_capacity<u8>(size * 2)
+        let vd = Vec.with_capacity<u8>(size * 2)
+        for i in 0..size {
+            let key = ((i * 197 % 1009).to_f32() - 504.0) / 323.0
+            let val = ((i * 139 % 1223).to_f32() - 611.0) / 497.0
+            kd.push_u16_le(key.to_f16().to_bits())
+            vd.push_u16_le(val.to_f16().to_bits())
+        }
+        keys.write(0, kd)?
+        values.write(0, vd)?
+        let ends: [u32; 20] = [1, 7, 8, 9, 31, 32, 33, 63, 64, 65, 127, 128, 129, 255, 256, 257, 1024, 1025, 2049, 4097]
+        for end in ends {
+            let e = g.begin()?
+            defer e.discard()
+            let streams: u32 = if end <= 2048 { 1 } else if end <= 4096 { 2 } else { 4 }
+            let window = streams.to_u64() * 2048
+            attention(e, [q.view(), keys.view(), values.view(), output.view()], 4, 2, 1, end - 1, window)?
+            let parts = std.num.min(32, (end - 1) / (32 * streams) + 1)
+            e.dispatch("dec_step", [q.view(), keys.view(), values.view(), output.view(width * 4)],
+                       [4, 2, streams, end - 1], [4, 1, 1], [32 * parts, 1, 1])?
+            let _ = e.submit()?
+            let out = Vec.filled<f32>(width * 2, 0.0)
+            output.read_f32(0, mut out)?
+            for i in 0..width { assert out[i].to_bits() == out[i + width].to_bits() }
+        }
+    }
+}

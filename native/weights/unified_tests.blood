@@ -1,0 +1,148 @@
+namespace weights
+
+test "Unified rejects incomplete headers and unsupported graph options" {
+    assert (try parse_unified([], 0)).is_err()
+    assert (try parse_unified(b"GGUF", 3)).is_err()
+    assert (try parse_unified(b"GGUF", 100)).is_err()
+    assert (try parse_unified([255; 24], std.u64.MAX)).is_err()
+    check_unified_options(["general.author", "stt.frontend.window", "stt.parakeet.encoder.xscaling"])?
+    for key in ["stt.frontend.cmvn", "stt.parakeet.encoder.spk_kernel_layers", "stt.parakeet.prompt.hidden"] {
+        assert (try check_unified_options([key.clone()])).is_err()
+    }
+}
+
+// A standalone GGUF containing just the streaming menu under test.
+priv fn check_menu(values: [i32], min: u32, element: u32 = 5) fails { transcribe.Error } {
+    let b = std.bytes.Bytes.new()
+    b.push_str("GGUF")
+    b.push_u32_le(3)
+    b.push_u64_le(0)
+    b.push_u64_le(1)
+    b.push_u64_le(4)
+    b.push_str("menu")
+    b.push_u32_le(9)
+    b.push_u32_le(element)
+    b.push_u64_le(values.len())
+    for x in values { b.push_u32_le(x.to_u32()) }
+    let info = inspect_header(b, 128)?
+    require_choice(metadata(b, info)?, "menu", 2, min)?
+}
+
+test "Unified buffered menus require an exact choice and valid signed lengths throughout" {
+    check_menu([0, 1, 2, 3], 0)?
+    check_menu([13, 2, 1], 1)?
+    assert (try check_menu([], 0)).is_err()
+    assert (try check_menu([1, 3], 0)).is_err()
+    assert (try check_menu([2, -1], 0)).is_err()
+    assert (try check_menu([2, 0], 1)).is_err()
+    assert (try check_menu([2], 0, 4)).is_err()
+}
+
+test "Unified vector bindings need float4 alignment even for scalar-aligned files" {
+    let tensors: Map<str, Tensor> = Map.new()
+    tensors.insert("q.weight", Tensor { off: 36, byte_len: 64, ggml_type: 0, rank: 2, dims: [4, 4, 1, 1] })
+    tensors.insert("q.bias", Tensor { off: 100, byte_len: 16, ggml_type: 0, rank: 1, dims: [4, 1, 1, 1] })
+    affine(tensors, "q", 4, 4)?
+    assert (try affine(tensors, "q", 4, 4, 16)).is_err()
+}
+
+test "Unified English checkpoint maps all three storage types from the header alone" {
+    provide { std.sys.SystemFs } {
+        let path = ".phase0/models/unified.gguf"
+        if std.sys.Fs.exists(path)? {
+            let (head, len) = checkpoint(path)?
+            let info = inspect_header(head, len)?
+            let m = parse_unified(head[..info.header_end], len)?
+            assert m.variant == "unified-en-0.6b" && m.languages == ["en"]
+            assert m.tensors.len() == 961
+            assert m.hp.enc_n_layers == 24 && m.hp.enc_d_model == 1024 && m.hp.enc_n_heads == 8
+            assert m.hp.enc_xscaling && m.hp.enc_conv_kernel == 9 && m.hp.enc_d_ff == 4096
+            assert m.hp.pred_n_layers == 2 && m.hp.pred_hidden == 640 && m.hp.joint_hidden == 640
+            assert m.hp.pred_vocab == 1025 && m.hp.blank_id == 1024 && m.tokens.len() == 1025
+            assert m.tokens[0] == "<unk>" && m.tokens[5] == "▁the" && m.tokens[1024] == "<blank>"
+            let first = m.tensor("enc.pre_encode.conv.0.weight")?
+            assert first.off == info.data_offset && first.off == 87_008
+            assert first.rank == 4 && first.dims == [3, 3, 1, 256] && first.ggml_type == 0
+            let pw = m.tensor("enc.blocks.0.conv.pointwise1.weight")?
+            assert pw.rank == 3 && pw.dims == [1, 1024, 2048, 1] && pw.ggml_type == 1
+            assert pw.off == 19_620_832 && pw.byte_len == 1024 * 2048 * 2
+            let lstm = m.tensor("pred.lstm.1.Wh")?
+            assert lstm.rank == 2 && lstm.dims == [640, 2560, 1, 1] && lstm.ggml_type == 8
+            assert lstm.off == 727_768_736 && lstm.byte_len == 640 / 32 * 34 * 2560
+            let last = m.tensor("joint.out.bias")?
+            assert last.rank == 1 && last.byte_len == 1025 * 4 && last.off + last.byte_len + 28 == len
+        }
+    }
+}
+
+priv fn reject_unified(mut head: Vec<u8>, len: u64, at: u64, byte: u8) -> str {
+    let saved = head[at]
+    head[at] = byte
+    let result = try parse_unified(head, len)
+    head[at] = saved
+    if result is .Err(e) { return e.message.clone() }
+    "accepted"
+}
+
+test "Unified rejects incompatible metadata, token roles and damaged tensor descriptors" {
+    provide { std.sys.SystemFs } {
+        let path = ".phase0/models/unified.gguf"
+        if std.sys.Fs.exists(path)? {
+            let (head, len) = checkpoint(path)?
+            let info = inspect_header(head, len)?
+            head.truncate(info.header_end)
+            assert (try parse_unified(head[..info.header_end - 1], len)).is_err()
+            assert (try parse_unified(head, len - 1)).is_err()
+            assert (try parse_unified(head, 0)).is_err()
+            assert (try parse(head, len)).is_err()
+            let fields = metadata(head, info)?.fields
+            let enc = "stt.parakeet.encoder"
+            let tok = "tokenizer.ggml"
+            for key in ["general.architecture", "$enc.att_context_style", "stt.parakeet.head_kind",
+                        "stt.parakeet.joint.activation", "stt.frontend.normalize", "$tok.model"] {
+                assert reject_unified(mut head, len, fields.get(key)?.value_offset + 8, 'x').contains(key)
+            }
+            let heads = fields.get("$enc.n_heads")?.value_offset
+            assert reject_unified(mut head, len, heads, 4).contains("n_heads")
+            assert reject_unified(mut head, len, heads - 4, 5).contains("n_heads")
+            let limit = fields.get("$enc.pos_emb_max_len")?.value_offset
+            let low = head[limit]
+            head[limit] = 76
+            assert reject_unified(mut head, len, limit + 1, 0).contains("pos_emb_max_len")
+            head[limit] = low
+            let context = fields.get("$enc.conv_context_right")?.value_offset
+            assert reject_unified(mut head, len, context, 3).contains("conv_context_right")
+            for part in ["left", "chunk", "right"] {
+                let key = "$enc.att_chunk_${part}_choices"
+                let a = fields.get(key)?.as_array_info(head) ?? fail invalid(key)
+                let i: u64 = if part == "left" { 0 } else if part == "chunk" { 1 } else { 2 }
+                assert reject_unified(mut head, len, a.data_offset + 4 * i, 6).contains(key)
+            }
+            let dither = fields.get("stt.frontend.dither")?.value_offset
+            assert reject_unified(mut head, len, dither + 3, 127).contains("dither")
+            for key in ["general.file_type", "$tok.unknown_token_id", "$tok.blank_token_id"] {
+                assert reject_unified(mut head, len, fields.get(key)?.value_offset, 1).contains(key)
+            }
+            let pieces = fields.get("$tok.tokens")?.as_array_info(head) ?? fail invalid("tokens")
+            assert reject_unified(mut head, len, pieces.data_offset + 8, 255).contains("UTF-8")
+            assert reject_unified(mut head, len, pieces.data_offset + 8, '[').contains("<unk>")
+            let types = fields.get("$tok.token_type")?.as_array_info(head) ?? fail invalid("token_type")
+            assert reject_unified(mut head, len, types.data_offset, 1).contains("token_type[0]")
+            assert reject_unified(mut head, len, types.data_offset + 4, 3).contains("token_type[1]")
+            assert reject_unified(mut head, len, types.data_offset + 4096, 1).contains("token_type[1024]")
+
+            let .Some(q) = gguf.find_tensor(head, info, "pred.embed.weight") else { fail invalid("embedding") }
+            assert reject_unified(mut head, len, q.name.offset, 'x').contains("missing tensor")
+            let axis = q.name.offset + q.name.len + 4
+            assert reject_unified(mut head, len, axis, 129).contains("BadTensor")
+            let .Some(u) = gguf.find_tensor(head, info, "enc.blocks.0.attn.pos_bias_u") else { fail invalid("pos_bias_u") }
+            let dims = u.name.offset + u.name.len + 4
+            // I32 occupies the same bytes as F32. Reversing [128, 8] also
+            // leaves a valid GGUF layout, but breaks the attention kernel.
+            assert reject_unified(mut head, len, dims + 16, 26).contains("unsupported GGML type")
+            head.swap(dims, dims + 8)
+            let wrong = try parse_unified(head, len)
+            assert wrong is .Err(e) && e.message.contains("pos_bias_u axis")
+        }
+    }
+}

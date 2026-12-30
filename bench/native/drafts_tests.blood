@@ -1,0 +1,53 @@
+namespace nativebench.drafts
+
+test "logit checks cover the prompt, continuation and EOS even when the winning token is unchanged" {
+    let ids = Vec.filled<u32>(CUT + 5, 1)
+    let reference = weights.Trace { capture_logits: true }
+    reference.add("dec.logits_raw", [0.0, 1.0])
+    for i in 1..ids.len() { reference.add("dec.step.$i", [0.0, 1.0]) }
+    compare_logits("same", reference, reference, ids, 2)?
+    let trace = reference.clone()
+    for key in ["dec.logits_raw", "dec.step.$FIRST", "dec.step.${ids.len() - 1}"] {
+        trace.add(key, [std.f32.from_bits(0x80000000), 1.0])
+        assert (try compare_logits("signed zero", reference, trace, ids, 2)).is_err()
+        trace.add(key, [0.0, 1.0])
+    }
+    let _ = trace.values.remove("dec.step.$CUT")
+    assert (try compare_logits("missing", reference, trace, ids, 2)).is_err()
+    trace.add("dec.step.${ids.len()}", [0.0, 1.0])
+    assert (try compare_logits("shifted", reference, trace, ids, 2)).is_err()
+    let _ = trace.values.remove("dec.step.${ids.len()}")
+    trace.add("dec.step.$CUT", [0.0])
+    assert (try compare_logits("short", reference, trace, ids, 2)).is_err()
+    ids[CUT] = 0
+    assert (try compare_logits("wrong winner", reference, reference, ids, 2)).is_err()
+}
+
+test "identical text cannot hide different token IDs or a different detected language" {
+    let out = qwen.Output {
+        prompt: [1], generated: [2, 3], raw: "ok", partial: .None
+        transcript: transcribe.Transcript { text: "ok", language: "en" }
+    }
+    let changed = out.clone()
+    changed.transcript.language = "yue"
+    assert (try same_output("language", out, changed)).is_err()
+    changed = out.clone()
+    changed.generated[0] = 1
+    assert (try same_output("tokens", out, changed)).is_err()
+}
+
+test "require a matching continuation and stop at truncation, EOS or an invalid ID" {
+    let ids: Vec<u32> = [i.to_u32() for i in 0..CUT + 20]
+    let n = ids.len()
+    let eos = ids[n - 1]
+    let vocab = eos + 1
+    let fallback = n - weights.MAX_DRAFT
+    assert !covered(ids, ids, fallback, eos, vocab)
+    assert covered(ids, ids, n - CUT, eos, vocab)
+    assert covered(ids, edit(ids, FIRST, 1, [0]), fallback, eos, vocab)
+    for draft in [ids.slice(0, CUT), edit(ids, CUT, 0, [eos]), edit(ids, CUT, 0, [vocab])] {
+        assert covered(ids, draft, n - CUT + 1, eos, vocab)
+        assert !covered(ids, draft, n - CUT, eos, vocab)
+        assert !covered(ids, draft, fallback, eos, vocab)
+    }
+}

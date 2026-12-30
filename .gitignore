@@ -1,0 +1,17 @@
+# Local checkpoints, recordings and benchmark runs
+*.gguf
+*.safetensors
+*.wav
+/transcribe
+/lib/
+/.phase0/
+/.m1/
+/.m2/
+/.m3/
+/.m4/
+/.native/
+/bench/reference/vendor/
+
+.DS_Store
+/.ruff_cache/
+__pycache__/

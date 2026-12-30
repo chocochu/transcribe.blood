@@ -1,0 +1,10 @@
+Workspace {
+    toolchain: "0.0.26"
+    members: [
+        "src", "cmd"
+        "native/weights", "native/metal", "native/encoder", "native/decoder", "native/qwen"
+        "native/conformer", "native/rnnt", "native/parakeet", "native/silero",
+        "native/whisperenc", "native/whisper", "native/engine", "native/cli"
+        "abi", "bench/reference", "bench/m1", "bench/native"
+    ]
+}

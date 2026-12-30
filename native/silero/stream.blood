@@ -1,0 +1,89 @@
+namespace silero
+
+/// Run starts and ends an independent recording. Feed accepts arbitrary
+/// packet sizes. Flush accepts an optional tail, scores a partial frame
+/// once and resets the stream.
+@derive(Copy)
+pub enum Action {
+    Run(Options)
+    Feed
+    Flush
+}
+
+pub struct Batch {
+    pub first_frame: u64
+    pub probs: Vec<f32>
+    pub segments: Vec<Segment>
+    pub encode_ns: u64
+    pub decode_ns: u64
+}
+
+pub struct Stream {
+    priv frame: [f32; 640] = [0.0; 640]
+    priv h: [f32; 128] = [0.0; 128]
+    priv cell: [f32; 128] = [0.0; 128]
+    priv pending: u64 = 0
+    priv frames: u64 = 0
+}
+
+pub fn Stream.new() -> Stream { Stream {} }
+
+/// The calling thread owns the stream. Bad input leaves it untouched.
+/// Cancellation discards the partial result and all recurrent state.
+pub fn Stream.process(mut s: Stream, model: Model, pcm: [f32], action: Action, abort: () -> bool)
+    -> Batch fails { transcribe.Error } {
+    if action is .Run(_) && pcm.is_empty() {
+        fail transcribe.Error { kind: .InvalidInput, message: "invalid Silero input length" }
+    }
+    for x in pcm {
+        if !x.is_finite() { fail transcribe.Error { kind: .InvalidInput, message: "non-finite Silero input" } }
+    }
+    if action is .Run(p) {
+        validate(p)?
+        s = Stream {}
+    }
+    errdefer s = Stream {}
+    let first_frame = s.frames
+    let final = !(action is .Feed)
+    let count = s.pending + pcm.len()
+    let n = count / FRAME + (if final && count % FRAME != 0 { 1 } else { 0 })
+    let probs: Vec<f32> = Vec.with_capacity(n)
+    let encode_ns: u64 = 0
+    let decode_ns: u64 = 0
+    let pos: u64 = 0
+    for i in 0..n {
+        if i % 32 == 0 && abort() {
+            fail transcribe.Error { kind: .Cancelled, message: "Silero cancelled" }
+        }
+        let start = std.perf.now_ns()
+        let take = std.num.min(FRAME - s.pending, pcm.len() - pos)
+        for j in 0..take { s.frame[CONTEXT + s.pending + j] = pcm[pos + j] }
+        for j in s.pending + take..FRAME { s.frame[CONTEXT + j] = 0.0 }
+        s.pending = 0
+        pos += take
+        let gates: [f32; 512] = [0.0; 512]
+        encode(model, mut s.frame, mut gates)
+        let encoded = std.perf.now_ns()
+        let prob = decode(model, mut gates, mut s.h, mut s.cell)
+        encode_ns += encoded - start
+        decode_ns += std.perf.now_ns() - encoded
+        if !prob.is_finite() { fail transcribe.Error { message: "non-finite Silero score" } }
+        probs.push(prob)
+    }
+    if final {
+        s = Stream {}
+    } else {
+        for i in pos..pcm.len() {
+            s.frame[CONTEXT + s.pending] = pcm[i]
+            s.pending += 1
+        }
+        s.frames += n
+    }
+    let regions: Vec<Segment> = if action is .Run(p) { segments(probs, pcm.len(), p) } else { [] }
+    Batch { first_frame, probs, segments: regions, encode_ns, decode_ns }
+}
+
+pub fn Model.run(m: Model, pcm: [f32], options: Options = Options {}) -> Batch fails { transcribe.Error } {
+    let s = Stream.new()
+    s.process(m, pcm, .Run(options)) { false }?
+}

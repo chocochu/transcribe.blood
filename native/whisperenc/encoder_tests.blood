@@ -1,0 +1,72 @@
+namespace whisperenc
+
+test "Whisper pads short PCM before reflection and transposes normalized mel rows" {
+    let stop: Atomic<u32> = Atomic.new(0)
+    let window: [f32; 400] = [0.0; 400]
+    window[200] = 1.0
+    let bank: [f32; 402] = [0.0; 402]
+    bank[0] = 1.0
+    bank[201 + 1] = 100.0
+    let short = frontend([1.0], window, bank, 160, 320, stop)?
+    assert short.view_of().eq([1.0, 1.5, -0.5, -0.5])
+    let longer: [f32; 481] = [0.0; 481]
+    longer[0] = 1.0
+    longer[320] = 10.0
+    let full = frontend(longer, window, bank, 160, 320, stop)?
+    assert full.view_of().eq([1.0, 1.5, 0.0, 0.0, 1.5, 2.0])
+    assert (try frontend([], window, bank, 160, 320, stop)).is_err()
+    stop.store(1, .Release)
+    let result = try frontend(longer, window, bank, 160, 320, stop)
+    assert result is .Err(e) && e.message == "cancelled"
+}
+
+test "Whisper packs channel-major triples and zeros taps outside the supplied window" {
+    provide { metal.Api, std.sys.Host } {
+        let g = metal.Gpu.open()?
+        defer g.close()
+        let input = g.buffer(8 * 4)?
+        defer input.free()
+        input.write_f32(0, [1.0, 10.0, 2.0, 20.0, 3.0, 30.0, 99.0, 99.0])?
+        let patches = g.buffer(24 * 4)?
+        defer patches.free()
+        for stride in [1u32, 2] {
+            let e = g.begin()?
+            defer e.discard()
+            e.dispatch("whisper_im2col", [input.view(), patches.view()], [2, 3, stride],
+                       [1, 4, 1], [128, 1, 1])?
+            let _ = e.submit()?
+            let packed = floats(patches, 0, 24)?
+            assert packed[..6].eq([0.0, 1.0, 2.0, 0.0, 10.0, 20.0])
+            if stride == 1 {
+                assert packed[6..12].eq([1.0, 2.0, 3.0, 10.0, 20.0, 30.0])
+                assert packed[18..].eq([3.0, 0.0, 0.0, 30.0, 0.0, 0.0])
+            } else {
+                assert packed[6..12].eq([2.0, 3.0, 0.0, 20.0, 30.0, 0.0])
+                assert packed[12..].eq([0.0; 12])
+            }
+        }
+        if std.sys.Env.var("WHISPER_GGUF") is .Some(path) {
+            let len: u64 = 0
+            let file = g.map_file(path, mut len)?
+            defer file.free()
+            let m = open(g, file, len)?
+            let stop = Atomic.new(0u32)
+            let values = mel(file, m, [0.0], stop)?
+            assert values.len() == 3000 * 80 && values[0] == -1.5 && values[239999] == -1.5
+            assert (try encode(g, file, m, [], stop)).is_err()
+            assert (try encode(g, file, m, values[..79], stop)).is_err()
+            let tail = encode(g, file, m, values[..80], stop)?
+            defer tail.free()
+            let padded = Vec.filled<f32>(values.len(), 0.0)
+            padded.items.copy_from_slice(0, values, 0, 80)
+            let full = encode(g, file, m, padded, stop)?
+            defer full.free()
+            let actual = floats(tail, 0, 1500 * 512)?
+            assert actual.view_of().eq(floats(full, 0, 1500 * 512)?)
+            assert actual[0].is_finite() && actual[0] != actual[1499 * 512]
+            stop.store(1, .Release)
+            let cancelled = try encode(g, file, m, values, stop)
+            assert cancelled is .Err(e) && e.message == "cancelled"
+        }
+    }
+}

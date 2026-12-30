@@ -1,0 +1,167 @@
+namespace weights
+
+test "bad and incomplete headers fail without reading a payload" {
+    assert (try parse([], 0)).is_err()
+    assert (try parse(b"GGUF", 4)).is_err()
+    assert (try parse(b"FAKE", 1024)).is_err()
+    assert (try parse([255; 24], std.u64.MAX)).is_err()
+}
+
+test "BPE pairs reference two existing pieces and their joined token" {
+    let tokens = ["a", "b", "ab", "Ġ", "Ġab"]
+    let _ = compile_pairs(tokens, ["a b", "Ġ ab"])?
+    for pair in ["ab", " ab", "ab ", "a  b", "a b c", "c d", "b a", "Ġ a"] {
+        assert (try compile_pairs(tokens, [pair.clone()])).is_err()
+    }
+    assert (try compile_pairs(tokens, ["a b", "a b"])).is_err()
+    assert (try compile_pairs(["a", "b", "ab", "b"], ["a b"])).is_err()
+}
+
+test "BPE takes the lowest rank, breaks ties on the left and respects digit boundaries" {
+    let tokens: Vec<str> = []
+    for b in 0..256u32 { tokens.push(std.text.from_scalar(glyph(b))) }
+    for piece in ["ab", "bc", "aa", "abab", "12"] { tokens.push(piece.clone()) }
+    let merges = ["b c", "a b", "a a", "ab ab", "1 2"]
+    let qwen = Bpe.new(tokens, merges, .Qwen2)?
+    assert qwen.tokenize("abc")? == [97, 257]
+    assert qwen.tokenize("aaa")? == [258, 97]
+    assert qwen.tokenize("abab")? == [259]
+    assert qwen.tokenize("12")? == [49, 50]
+    let whisper = Bpe.new(tokens, merges, .Gpt2)?
+    assert whisper.tokenize("12")? == [260]
+}
+
+test "prompt budgets keep whole hints, recent context and reject hidden control tokens" {
+    let tokens: Vec<str> = []
+    for b in 0..256u32 { tokens.push(std.text.from_scalar(glyph(b))) }
+    tokens.push("<|reserved|>")
+    tokens.push("[PAD]")
+    let types: [u32; 258] = [1; 258]
+    types[257] = 3
+    let t = Bpe.new(tokens, [], .Qwen2)?
+    let terms = ["", "ab", "c", "xyz"]
+    assert t.fit(types, 256, terms, "", 3)? == t.tokenize("ab")?
+    assert t.fit(types, 256, terms, "", 4)? == t.tokenize("ab c")?
+    assert t.fit(types, 256, terms, "hello", 10)? == t.tokenize("ab c xyzlo")?
+    assert t.fit(types, 256, ["ab"], "c", 4)? == t.tokenize("ab c")?
+    assert t.fit(types, 256, [], "hello", 3)? == t.tokenize("llo")?
+    assert (try t.fit(types, 256, ["ab", "[PAD]"], "", 2)).is_err()
+    assert (try t.fit(types, 256, ["ab"], "<|reserved|>", 0)).is_err()
+}
+
+test "tensor ranks, all axes and storage types must match" {
+    let tensors: Map<str, Tensor> = Map.new()
+    tensors.insert("conv", Tensor { off: 128, byte_len: 144, ggml_type: 0, rank: 4, dims: [3, 3, 1, 4] })
+    tensors.insert("q", Tensor { off: 288, byte_len: 68, ggml_type: 8, rank: 2, dims: [32, 2, 1, 1] })
+    require_tensor(tensors, "conv", [3, 3, 1, 4])?
+    require_tensor(tensors, "q", [32, 2], true)?
+    assert (try require_tensor(tensors, "conv", [3, 3])).is_err()
+    assert (try require_tensor(tensors, "conv", [3, 3, 4, 1])).is_err()
+    assert (try require_tensor(tensors, "q", [32, 2])).is_err()
+    assert (try require_tensor(tensors, "missing", [1])).is_err()
+}
+
+// The ignored benchmark checkpoints are optional. Read only the prefix, even
+// when testing a multi-gigabyte model.
+priv fn checkpoint(path: str) -> (Vec<u8>, u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let len = std.sys.Fs.stat_fd(fd)?.len
+    let buf = std.bytes.Bytes.new()
+    let _ = std.sys.Fs.read_at(fd, 0, 6_000_000, mut buf)?
+    (std.bytes.Bytes.into_vec(move buf), len)
+}
+
+test "Qwen3-ASR checkpoint headers" {
+    provide { std.sys.SystemFs } {
+        for path in [".phase0/models/hk17.gguf", ".phase0/models/hk06.gguf", ".m2/base17.gguf"] {
+            if !std.sys.Fs.exists(path)? { continue }
+            let (head, len) = checkpoint(path)?
+            let info = gguf.inspect_strict(head, len)
+            assert info.status == .Ok
+            let m = parse(head[..info.header_end], len)?
+            let small = path.contains("hk06")
+            assert m.variant == (if small { "qwen3-asr-0.6b" } else { "qwen3-asr-1.7b" })
+            assert m.tensors.len() == (if small { 613 } else { 709 })
+            assert m.hp.enc_n_layers == (if small { 18 } else { 24 })
+            assert m.hp.dec_hidden == (if small { 1024 } else { 2048 })
+            let conv = m.tensor("enc.conv.0.weight")?
+            assert conv.rank == 4 && conv.dims == [3, 3, 1, 480]
+            assert conv.byte_len == 3 * 3 * 480 * 4
+            let q = m.tensor("dec.blocks.0.attn.q.weight")?
+            assert q.rank == 2 && q.dims == [m.hp.dec_hidden, 2048, 1, 1]
+            let emb = m.tensor("dec.token_embd.weight")?
+            assert emb.ggml_type == 8 && emb.byte_len == m.hp.dec_hidden.to_u64() / 32 * 34 * 151_936
+            let expected: u64 = if small { 216_928_032 } else if path.contains("base") { 356_555_744 } else { 356_555_904 }
+            assert emb.off == expected
+            let last = m.tensor("dec.blocks.27.ffn.down.weight")?
+            assert last.off + last.byte_len == len
+            assert m.tokens.len() == 151_936
+            assert m.token_types.len() == m.tokens.len()
+            assert m.tokens[m.hp.audio_token_id] == "<|audio_pad|>"
+            assert m.tokens[151_704] == "<asr_text>" && m.token_types[151_704] == 1
+            assert m.bpe.merge_count() == 151_387
+            assert m.languages.len() == 30 && m.languages.contains("yue")
+            assert m.detect_language
+        }
+    }
+}
+
+// Change a single byte in a known-good header and restore it after the check.
+priv fn reject(mut head: Vec<u8>, len: u64, at: u64, byte: u8) -> str {
+    let saved = head[at]
+    head[at] = byte
+    let result = try parse(head, len)
+    head[at] = saved
+    if result is .Err(e) { return e.message.clone() }
+    "accepted"
+}
+
+test "a damaged Qwen3-ASR checkpoint fails at the offending field" {
+    provide { std.sys.SystemFs } {
+        let path = ".phase0/models/hk17.gguf"
+        if std.sys.Fs.exists(path)? {
+            let (head, len) = checkpoint(path)?
+            let info = gguf.inspect_strict(head, len)
+            assert info.status == .Ok
+            assert (try parse(head[..info.header_end - 1], len)).is_err()
+            assert (try parse(head, len - 1)).is_err()
+            assert (try parse(head, 0)).is_err()
+            let fields = metadata(head, info)?.fields
+            let preset = fields.get("general.file_type")?.value_offset
+            assert reject(mut head, len, preset, 1).contains("general.file_type")
+            let languages = fields.get("general.languages")?.as_array_info(head) ?? fail invalid("general.languages")
+            // The first two codes are zh and en. Make the latter a duplicate.
+            let second = languages.data_offset + 8 + 2 + 8
+            head[second] = 'z'
+            assert reject(mut head, len, second + 1, 'h').contains("general.languages")
+            head[second] = 'e'
+            let heads = fields.get("stt.qwen3_asr.decoder.n_heads")?.value_offset
+            assert reject(mut head, len, heads, 0).contains("n_heads")
+            assert reject(mut head, len, heads - 4, 5).contains("n_heads")
+            assert reject(mut head, len, heads + 3, 64).contains("query width")
+            let eps = fields.get("stt.qwen3_asr.decoder.rms_norm_eps")?.value_offset
+            assert reject(mut head, len, eps + 3, 127).contains("rms_norm_eps")
+            let tied = fields.get("stt.qwen3_asr.decoder.tie_word_embeddings")?.value_offset
+            assert reject(mut head, len, tied, 0).contains("tied")
+            let eos = fields.get("tokenizer.ggml.eos_token_id")?.value_offset
+            assert reject(mut head, len, eos + 3, 255).contains("im_end")
+            let tokens = fields.get("tokenizer.ggml.tokens")?.as_array_info(head) ?? fail invalid("tokens")
+            assert reject(mut head, len, tokens.data_offset + 8, 255).contains("UTF-8")
+            let types = fields.get("tokenizer.ggml.token_type")?.as_array_info(head) ?? fail invalid("types")
+            assert reject(mut head, len, types.data_offset, 255).contains("token_type")
+            let merges = fields.get("tokenizer.ggml.merges")?.as_array_info(head) ?? fail invalid("merges")
+            assert reject(mut head, len, merges.data_offset + 8 + "Ġ".len(), '_').contains("merges")
+
+            let .Some(conv) = gguf.find_tensor(head, info, "enc.conv.0.weight") else { fail invalid("conv") }
+            let axes = conv.name.offset + conv.name.len + 4
+            assert reject(mut head, len, conv.name.offset, 'x').contains("missing tensor")
+            // I32 has the same byte size as F32. Swapping axes also keeps the payload length.
+            assert reject(mut head, len, axes + 4 * 8, 26).contains("unsupported GGML type")
+            assert reject(mut head, len, axes + 4 * 8 + 4, 0).contains("BadTensor")
+            head.swap(axes, axes + 16)
+            let result = try parse(head, len)
+            assert result is .Err(e) && e.message.contains("axis")
+        }
+    }
+}

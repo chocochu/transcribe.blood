@@ -1,0 +1,711 @@
+namespace pages
+
+/// Release-candidate timings start at scheduled key release. The simulated finger lift
+/// belongs only to the speech-end clock. Joined files and WenetSpeech scores use the earlier build.
+priv const LIFT_MS: u32 = 100
+priv const BUILD_ID: str = "c81a4de"
+priv const REPEAT_BUILD: str = "7f7a479"
+priv const EARLIER_BUILD: str = "22dbd1c"
+
+@derive(Copy)
+priv struct Timing {
+    release: u32
+    p95: u32
+}
+
+priv struct Pair {
+    name: str
+    sample: str
+    blood: Timing
+    cpp: Timing
+}
+
+priv fn qwen_base() -> Pair {
+    Pair {
+        name: "Qwen3-ASR"
+        sample: "35 English clips · auto"
+        blood: Timing { release: 93, p95: 202 }
+        cpp: Timing { release: 350, p95: 1136 }
+    }
+}
+
+priv fn qwen_hk() -> Pair {
+    Pair {
+        name: "Qwen HK"
+        sample: "69 Cantonese–English clips"
+        blood: Timing { release: 79, p95: 137 }
+        cpp: Timing { release: 234, p95: 505 }
+    }
+}
+
+priv fn unified() -> Pair {
+    Pair {
+        name: "Parakeet Unified"
+        sample: "35 English clips"
+        blood: Timing { release: 57, p95: 100 }
+        cpp: Timing { release: 60, p95: 103 }
+    }
+}
+
+@derive(Copy, Eq)
+priv enum Metric { SpeechEnd, KeyRelease, File, Wait, Duration, Size, ErrorRate, Build }
+
+/// One local radio group drives both clocks. Native inputs work with the site script disabled.
+priv fn percentile(mut v: web.View<web.NoMsg>, group: str) {
+    v.fieldset { v =>
+        v.class("pick stats")
+        v.legend { v =>
+            v.class("sr")
+            v.text("Timing percentile")
+        }
+        for p in ["p50", "p95"] {
+            v.label { v =>
+                v.input { v =>
+                    v.type_attr("radio")
+                    v.name_attr("$group-stat")
+                    v.attr("value", p)
+                    v.bool_attr("checked", p == "p50")
+                }
+                v.text(if p == "p50" { "Median" } else { "p95" })
+            }
+        }
+    }
+}
+
+priv fn stat_help(mut v: web.View<web.NoMsg>) {
+    v.p { v =>
+        v.class("note stat-help")
+        v.aria("live", "polite")
+        v.span { v =>
+            v.class("p50")
+            v.text("Half the runs returned final text by this time (p50).")
+        }
+        v.span { v =>
+            v.class("p95")
+            v.text("95% of runs returned final text by this time.")
+        }
+    }
+}
+
+priv fn timing_options(mut v: web.View<web.NoMsg>, group: str) {
+    v.div { v =>
+        v.class("selectors")
+        percentile(mut v, group)
+        stat_help(mut v)
+    }
+}
+
+priv fn engine_header(mut v: web.View<web.NoMsg>, full: str, brief: str, version: str) {
+    v.th { v =>
+        v.attr("scope", "col")
+        v.class("engine")
+        v.aria_label("$full $version")
+        v.span { v =>
+            v.class("full")
+            v.text(full)
+        }
+        v.span { v =>
+            v.class("brief")
+            v.text(brief)
+        }
+        v.small { v => v.text(version) }
+    }
+}
+
+priv fn metric_header(mut v: web.View<web.NoMsg>, metric: Metric) {
+    let (title, hint) = match metric {
+        .SpeechEnd => ("wait", "From speech end")
+        .KeyRelease => ("wait", "From key release")
+        .Wait => ("wait", "Lower is better")
+        .Duration => ("time per file", "Lower is better")
+        .File => ("Speed vs real time", "Higher is faster")
+        .Size => ("Runtime footprint", "Lower is smaller")
+        .ErrorRate => ("Error rate", "vs human transcripts")
+        .Build => ("wait", "From key release")
+    }
+    if metric == .File || metric == .Size || metric == .ErrorRate {
+        column_heading(mut v, title, hint)
+    } else {
+        v.th { v =>
+            v.attr("scope", "col")
+            v.span { v =>
+                v.class("p50")
+                v.text("Median $title")
+            }
+            v.span { v =>
+                v.class("p95")
+                v.text("p95 $title")
+            }
+            v.small { v => v.text(hint) }
+        }
+    }
+}
+
+/// All engine differences use the same C++ baseline. The Qwen update compares two Blood builds.
+priv fn measurements(mut v: web.View<web.NoMsg>, metric: Metric, build: str, label: str, rows: (mut web.View<web.NoMsg>) -> ()) {
+    v.table { v =>
+        v.class("matrix metrics")
+        v.aria_label(label)
+        v.thead { v =>
+            v.tr { v =>
+                metric_header(mut v, metric)
+                if metric == .Build {
+                    column_heading(mut v, "Before", "43459de")
+                    column_heading(mut v, "After", build)
+                    column_heading(mut v, "Diff", "vs before")
+                } else {
+                    engine_header(mut v, "transcribe.blood", "Blood", build)
+                    engine_header(mut v, "transcribe.cpp", "C++", "v0.6.0 baseline")
+                    column_heading(mut v, "Diff", "vs C++")
+                }
+            }
+        }
+        v.tbody(rows)
+    }
+}
+
+priv fn subject(mut v: web.View<web.NoMsg>, title: str, description: str) {
+    v.th { v =>
+        v.attr("scope", "row")
+        v.text(title)
+        v.small { v => v.text(description) }
+    }
+}
+
+priv fn reading(mut v: web.View<web.NoMsg>, text: str, faster: bool) {
+    if faster {
+        v.strong { v => v.text(text) }
+    } else {
+        v.span { v =>
+            v.class("other")
+            v.text(text)
+        }
+    }
+}
+
+priv fn difference(mut v: web.View<web.NoMsg>, amount: str, outcome: str, behind: bool) {
+    v.td { v =>
+        v.class(if behind { "diff behind" } else { "diff" })
+        v.text(amount)
+        v.small { v => v.text(outcome) }
+    }
+}
+
+priv fn gap(a: u32, b: u32) -> u32 { if a > b { a - b } else { b - a } }
+
+priv fn comparison(metric: Metric, faster: bool, same: bool) -> str {
+    if same { return "Same" }
+    if metric == .Build { return if faster { "Saved" } else { "Longer" } }
+    if faster { "Blood faster" } else { "Blood slower" }
+}
+
+priv fn meter(mut v: web.View<web.NoMsg>, ratio: f32) {
+    v.span { v =>
+        v.class("meter")
+        v.aria_hidden()
+        v.style_attr("--length:${ratio * 100.0}%")
+    }
+}
+
+/// Keep the time scale fixed across both clocks and percentiles.
+priv fn milliseconds(mut v: web.View<web.NoMsg>, time: u32, other: u32, plot: bool) {
+    v.td { v =>
+        reading(mut v, "${count_text(time)} ms", time < other)
+        if plot { meter(mut v, time.to_f32() / 1250.0) }
+    }
+}
+
+priv fn latency(mut v: web.View<web.NoMsg>, metric: Metric, name: str, sample: str, left: u32, left_p95: u32, right: u32, right_p95: u32) {
+    let plot = metric == .SpeechEnd || metric == .KeyRelease
+    let lift = if metric == .SpeechEnd { LIFT_MS } else { 0u32 }
+    for p in ["p50", "p95"] {
+        let a = lift + (if p == "p50" { left } else { left_p95 })
+        let b = lift + (if p == "p50" { right } else { right_p95 })
+        let (current, base) = if metric == .Build { (b, a) } else { (a, b) }
+        v.tr { v =>
+            v.class(p)
+            subject(mut v, name, sample)
+            milliseconds(mut v, a, b, plot)
+            milliseconds(mut v, b, a, plot)
+            let outcome = comparison(metric, current < base, current == base)
+            let diff_text = if base > 0 && current != base {
+                let pct = ((gap(current, base).to_f64() * 100.0) / base.to_f64() + 0.5).to_u32()
+                "$pct% · ${gap(current, base)} ms"
+            } else {
+                "${gap(current, base)} ms"
+            }
+            difference(mut v, diff_text, outcome, current > base)
+        }
+    }
+}
+
+/// The speedup is relative to transcribe.cpp, calculated from the two displayed throughputs.
+priv fn speed_row(mut v: web.View<web.NoMsg>, model: str, sample: str, blood: f32, cpp: f32, plot: bool) {
+    let scale: f32 = 130.0
+    let change = (blood - cpp).abs()
+    let percent = std.text.fmt_f64_fixed(100.0 * change.to_f64() / cpp.to_f64(), 1)
+    v.tr { v =>
+        subject(mut v, model, sample)
+        v.td { v =>
+            reading(mut v, "$blood×", blood > cpp)
+            if plot { meter(mut v, blood / scale) }
+        }
+        v.td { v =>
+            reading(mut v, "$cpp×", cpp > blood)
+            if plot { meter(mut v, cpp / scale) }
+        }
+        difference(mut v, "$percent%", comparison(.File, blood > cpp, blood == cpp), blood < cpp)
+    }
+}
+
+priv fn size_row(mut v: web.View<web.NoMsg>, item: str, detail: str, blood_bytes: u64, blood_files: str, cpp_bytes: u64, cpp_files: str) {
+    let blood_mb = blood_bytes.to_f64() / 1_000_000.0
+    let cpp_mb = cpp_bytes.to_f64() / 1_000_000.0
+    let scale: f32 = 11.0
+    let saved = std.text.fmt_f64_fixed(100.0 * (cpp_bytes - blood_bytes).to_f64() / cpp_bytes.to_f64(), 1)
+    let ratio = std.text.fmt_f64_fixed(cpp_bytes.to_f64() / blood_bytes.to_f64(), 1)
+    let b_text = std.text.fmt_f64_fixed(blood_mb, 2)
+    let c_text = std.text.fmt_f64_fixed(cpp_mb, 2)
+    v.tr { v =>
+        subject(mut v, item, detail)
+        v.td { v =>
+            reading(mut v, "$b_text MB", blood_bytes < cpp_bytes)
+            v.small { v => v.text(blood_files) }
+            meter(mut v, blood_mb.to_f32() / scale)
+        }
+        v.td { v =>
+            reading(mut v, "$c_text MB", cpp_bytes < blood_bytes)
+            v.small { v => v.text(cpp_files) }
+            meter(mut v, cpp_mb.to_f32() / scale)
+        }
+        difference(mut v, "$saved% smaller", "${ratio}× smaller", blood_bytes > cpp_bytes)
+    }
+}
+
+priv fn footprint_table(mut v: web.View<web.NoMsg>) {
+    para(mut v, "Apple Silicon arm64 builds with embedded Metal shaders (model weights separate).")
+    measurements(mut v, .Size, "source", "Binary and runtime library footprint", { v =>
+        size_row(mut v, "C library", "libtranscribe.dylib + runtime", 1_164_376, "1 file · 0 extra dylibs", 10_509_448, "5 dylibs (incl. ggml)")
+        size_row(mut v, "Standalone CLI", "transcribe + runtime", 1_668_583, "1 binary · 0 extra dylibs", 10_674_104, "CLI + 5 dylibs")
+    })
+}
+
+priv fn footprint(mut v: web.View<web.NoMsg>) {
+    v.section { v =>
+        v.id("footprint")
+        v.h2 { v => v.text("Binary footprint") }
+        footprint_table(mut v)
+        note(mut v, "Exact sizes: 1,164,376 B (libtranscribe.dylib) and 1,668,583 B (transcribe), linking only Apple system frameworks. transcribe.cpp v0.6.0 ships libtranscribe (2.56 MB), libggml-metal (6.11 MB), libggml-cpu (1.00 MB), libggml-base (0.78 MB), libggml (0.06 MB) and transcribe-cli (0.16 MB). Part of the difference reflects scope: transcribe.cpp bundles 16+ model families and ggml backends; transcribe.blood compiles 4 families + Metal + CPU Silero VAD directly in Blood.")
+    }
+}
+
+priv fn full_files(mut v: web.View<web.NoMsg>) {
+    para(mut v, "20,020 recordings · 26.16 hours of audio")
+    measurements(mut v, .File, BUILD_ID, "Complete collections at original recording lengths", { v =>
+        speed_row(mut v, unified().name, "LibriSpeech clean · 2,620 files", 121.1, 117.3, true)
+        speed_row(mut v, qwen_hk().name, "Common Voice · 17,400 files", 28.2, 22.9, true)
+    })
+}
+
+priv fn chart(mut v: web.View<web.NoMsg>, metric: Metric) {
+    let label = if metric == .SpeechEnd { "Wait from speech end to final text" } else { "Wait from key release to final text" }
+    measurements(mut v, metric, BUILD_ID, label, { v =>
+        for pair in [qwen_base(), unified(), qwen_hk()] {
+            let a = pair.blood
+            let b = pair.cpp
+            latency(mut v, metric, pair.name, pair.sample, a.release, a.p95, b.release, b.p95)
+        }
+    })
+}
+
+pub fn benchmarks(links: Links) -> web.Document {
+    page(
+        links,
+        links.benchmarks,
+        "Benchmarks | transcribe.blood",
+        "Compare dictation wait, file transcription speed and accuracy with transcribe.cpp v0.6.0 on an M4 Pro. Check both clocks and the raw paired trials.",
+        { v =>
+            guide(mut v, "Benchmarks",
+                "Blood `$BUILD_ID` and transcribe.cpp v0.6.0 used the same M4 Pro, audio and weights. Voice activity detection was off.",
+                "[Dictation](#dictation) [Transcription](#transcription) [Footprint](#footprint) [Longer files](#longer) [Accuracy](#accuracy) [Qwen update](#update) [Raw data](#repeat)",
+                { v =>
+                    dictation(mut v)
+                    transcription(mut v)
+                    footprint(mut v)
+                    accuracy(mut v, links)
+                    update(mut v)
+                    reproduce(mut v, links)
+                },
+            )
+        },
+    )
+}
+
+priv fn clock_example(mut v: web.View<web.NoMsg>, stat: str, wait: u32) {
+    v.div { v =>
+        v.class("clock $stat")
+        v.role("img")
+        v.aria_label("Qwen in transcribe.blood. The $stat wait includes $LIFT_MS ms for simulated key release and $wait ms to return final text.")
+        v.style_attr("--lift:$LIFT_MS;--wait:$wait")
+        v.p { v => v.text("Qwen3-ASR · Blood · ${wait + LIFT_MS} ms from speech end") }
+        v.div { v =>
+            v.strong { v => v.text("$LIFT_MS ms") }
+            v.strong { v => v.text("$wait ms") }
+        }
+        v.div { v =>
+            v.span { v => v.text("Speech ends") }
+            v.span { v => v.text("Key released") }
+            v.span { v => v.text("Final text") }
+        }
+    }
+}
+
+priv fn dictation(mut v: web.View<web.NoMsg>) {
+    v.section { v =>
+        v.id("dictation")
+        v.h2 { v => v.text("Dictation") }
+        para(mut v, "With multilingual Qwen3-ASR, the median wait from key release to final text was 93 ms in Blood and 350 ms in stock C++. Both engines returned identical text and language IDs in all 70 pairs on 35 short English clips.")
+        v.div { v =>
+            v.class("pick")
+            v.role("tablist")
+            v.aria_label("Start the clock")
+            tab(mut v, "clock", "release", "From key release", true)
+            tab(mut v, "clock", "speech", "From speech end", false)
+        }
+        timing_options(mut v, "dictation")
+        v.div { v =>
+            tab_panel(mut v, "clock", "release", true)
+            chart(mut v, .KeyRelease)
+            note(mut v, "In live mode, we simulated key release $LIFT_MS ms after estimated speech end.")
+        }
+        v.div { v =>
+            tab_panel(mut v, "clock", "speech", false)
+            chart(mut v, .SpeechEnd)
+            note(mut v, "Live mode includes the $LIFT_MS ms between estimated speech end and simulated key release.")
+        }
+        let q = qwen_hk()
+        let u = unified()
+        fold(mut v, "timings", "Compare both clocks", { v =>
+            v.div { v =>
+                v.id("qwen")
+                clock_example(mut v, "p50", qwen_base().blood.release)
+                clock_example(mut v, "p95", qwen_base().blood.p95)
+            }
+            measurements(mut v, .Wait, BUILD_ID, "Dictation · both clocks", { v =>
+                for pair in [qwen_base(), unified(), qwen_hk()] {
+                    let a = pair.blood
+                    let b = pair.cpp
+                    latency(mut v, .Wait, pair.name, "From speech end", a.release + LIFT_MS, a.p95 + LIFT_MS, b.release + LIFT_MS, b.p95 + LIFT_MS)
+                    latency(mut v, .Wait, pair.name, "From key release", a.release, a.p95, b.release, b.p95)
+                }
+            })
+        })
+        fold(mut v, "qwen-english", "Qwen3-ASR on new speakers and longer recordings", { v =>
+            para(mut v, "The original `$BUILD_ID` run also covered 33 new speakers from LibriSpeech test-other and 18 excerpts from six earnings calls. Across all 86 English recordings, Blood finished first in all 172 paired trials. Every final transcript and language ID matched.")
+            measurements(mut v, .Wait, BUILD_ID, "Qwen3-ASR · final text after the last sample", { v =>
+                latency(mut v, .Wait, "LibriSpeech other", "33 clips · 2–9 s", 77, 129, 354, 724)
+                latency(mut v, .Wait, "Earnings22", "18 clips · 12–30 s", 293, 601, 1265, 2190)
+            })
+            para(mut v, "For Earnings22, subtracting the displayed medians gives 972 ms. Calculating the saving for each of the 36 pairs first gives a median of 963 ms.")
+            note(mut v, "The clock starts at the last audio sample. The clips have no marked speech endpoint. Each ran twice, with both the engine and recording order reversed.")
+        })
+        fold(mut v, "qwen-repeat", "Qwen3-ASR repeat with both clients rebuilt", { v =>
+            para(mut v, "The original Blood client targeted macOS 15 and the C++ adapter targeted 27.3. We rebuilt both from `$REPEAT_BUILD` for macOS 27.3 and replayed the same 35 short English clips and 18 Earnings22 excerpts.")
+            measurements(mut v, .Wait, REPEAT_BUILD, "Qwen3-ASR repeat · wait for final text", { v =>
+                latency(mut v, .Wait, "Short dictation", "From key release", 75, 147, 323, 797)
+                latency(mut v, .Wait, "Earnings22", "From last sample", 282, 437, 1200, 2254)
+            })
+            para(mut v, "Blood finished first in all 106 pairs. Both engines reproduced every original transcript and language ID.")
+            para(mut v, "On Earnings22, the median wait fell by 918 ms (76.5%). Calculating the saving for each of the 36 pairs first gives a median of 922 ms.")
+            note(mut v, "The headline and downloadable charts use the original 172 English pairs.")
+        })
+        fold(mut v, "parakeet", "Trial setup and results", { v =>
+            v.table { v =>
+                v.class("matrix")
+                v.aria_label("Dictation trial setup and summary")
+                v.tbody { v =>
+                    fact_row(mut v, "Paired wins", "70/70 base Qwen3-ASR · 90/140 Unified · 136/138 Qwen HK (both engine orders)")
+                    fact_row(mut v, "First words (Qwen)", "883 ms Blood vs 904 ms C++ (median); final text already complete at release in 50/70 Blood vs 23/70 C++")
+                    fact_row(mut v, "Preview cadence", "20 ms frames at speaking speed; Qwen preview every 400 ms; Blood verifies draft tokens against full audio")
+                    fact_row(mut v, "Under 200 ms (HK)", "102/138 trials from speech end (91/102 under 5 s · 11/36 at 5–8.6 s)")
+                    fact_row(mut v, "Scope", "Includes queueing; excludes mic hardware, VAD, and text insertion")
+                }
+            }
+        })
+        fold(mut v, "modes", "Live, offline and streaming modes", { v =>
+            para(mut v, "Live mode shows partial results as you speak. Offline mode waits for key release. Unified’s streaming mode skips the final pass over the recording.")
+            for clock in [Metric.KeyRelease, Metric.SpeechEnd] {
+                v.div { v =>
+                    v.class(if clock == .KeyRelease { "modes-release" } else { "modes-speech" })
+                    let start = if clock == .KeyRelease { "key release" } else { "speech end" }
+                    measurements(mut v, clock, BUILD_ID, "Dictation modes · wait from $start", { v =>
+                        latency(mut v, clock, q.name, "Live", q.blood.release, q.blood.p95, q.cpp.release, q.cpp.p95)
+                        latency(mut v, clock, q.name, "Offline", 188, 353, 226, 393)
+                        latency(mut v, clock, u.name, "Live", u.blood.release, u.blood.p95, u.cpp.release, u.cpp.p95)
+                        latency(mut v, clock, u.name, "Offline", 77, 119, 70, 108)
+                        latency(mut v, clock, u.name, "Streaming", 38, 63, 51, 104)
+                    })
+                }
+            }
+            note(mut v, "In a separate test, Blood used 204 ms of GPU time per second of Qwen HK audio in live mode and 42 ms offline. Unified made 10 word errors in 444 words with streaming and 7 with a final pass.")
+        })
+    }
+}
+
+priv fn transcription(mut v: web.View<web.NoMsg>) {
+    v.section { v =>
+        v.id("transcription")
+        v.h2 { v => v.text("Transcription") }
+        let q = qwen_hk()
+        let u = unified()
+        full_files(mut v)
+        note(mut v, "Blood finished first in 34,682 of 34,800 Common Voice pairs. On LibriSpeech, Blood was faster overall. C++ was faster on files of nine seconds or more.")
+        fold(mut v, "qwen-files", "Base Qwen3-ASR on the same English audio", { v =>
+            para(mut v, "We gave the same C client a complete recording in memory, with no previews. Both engines used automatic language detection and ran twice on each file.")
+            measurements(mut v, .File, BUILD_ID, "Base Qwen3-ASR file speed relative to real time", { v =>
+                speed_row(mut v, "LibriSpeech clean", "35 short clips", 21.2, 17.9, false)
+                speed_row(mut v, "LibriSpeech other", "33 clips · 2–9 s", 20.5, 16.6, false)
+                speed_row(mut v, "Earnings22", "18 clips · 12–30 s", 27.9, 24.2, false)
+            })
+            note(mut v, "Live dictation gains more at release because Blood can verify words predicted during speech. File transcription starts from scratch.")
+        })
+        fold(mut v, "full", "Time per file and test order", { v =>
+            para(mut v, "We timed every file once in each engine order and reversed the recording order too. We repeated both passes on LibriSpeech.")
+            timing_options(mut v, "full")
+            measurements(mut v, .Duration, BUILD_ID, "Time per original recording", { v =>
+                latency(mut v, .Duration, q.name, "17,400 files · 2 passes", 138, 269, 173, 318)
+                latency(mut v, .Duration, u.name, "2,620 files · 4 passes", 49, 132, 54, 126)
+            })
+            note(mut v, "Timing starts with audio in memory and stops when the caller receives the text. It excludes model loading, file access and printing.")
+            para(mut v, "On the 717 LibriSpeech files lasting at least nine seconds, Blood ran at 134.6× and C++ at 139.7×. We chose this cutoff after seeing the initial results.")
+            note(mut v, "In a separate LibriSpeech accuracy run with C++ first, Blood ran at 104.6× and C++ at 119.8×. The table above uses only rounds with both orders on AC power.")
+        })
+        fold(mut v, "files", "The 104 short files used for tuning", { v =>
+            para(mut v, "4 passes per file · Clips under 9 seconds")
+            measurements(mut v, .File, BUILD_ID, "File transcription speed relative to real time, four passes per clip", { v =>
+                speed_row(mut v, u.name, u.sample, 106.4, 79.4, true)
+                speed_row(mut v, q.name, q.sample, 23.8, 20.0, true)
+            })
+            timing_options(mut v, "files")
+            measurements(mut v, .Duration, BUILD_ID, "Time per short file, four passes per file", { v =>
+                latency(mut v, .Duration, q.name, "69 files · under 9 s", 166, 309, 198, 353)
+                latency(mut v, .Duration, u.name, "35 files · under 9 s", 39, 69, 48, 122)
+            })
+            para(mut v, "Blood finished first in 269 of 276 Qwen HK trials and 136 of 140 Unified trials.")
+        })
+        fold(mut v, "rounds", "Short files by round", { v =>
+            para(mut v, "Blood’s speed advantage on Unified fell from 54% to 13% in the repeat. The short-file table includes both rounds.")
+            para(mut v, "Nine of 35 Unified calls took over 100 ms in the first C++ pass. None did in the other three passes. We kept every result.")
+            measurements(mut v, .File, BUILD_ID, "File speed by round, one pass in each engine order", { v =>
+                speed_row(mut v, q.name, "First · passes 1–2", 23.0, 19.8, false)
+                speed_row(mut v, q.name, "Repeat · passes 3–4", 24.6, 20.3, false)
+                speed_row(mut v, u.name, "First · passes 1–2", 104.0, 67.4, false)
+                speed_row(mut v, u.name, "Repeat · passes 3–4", 109.0, 96.7, false)
+            })
+            note(mut v, "Each round ran the same files once in each engine order. We divide total audio duration by total processing time across all four passes to get the combined speed.")
+        })
+        fold(mut v, "multilingual", "Parakeet TDT and Whisper", { v =>
+            para(mut v, "Each row uses one recording, ten runs per order. TDT includes creating the Python result. Whisper times the native call.")
+            timing_options(mut v, "multilingual")
+            measurements(mut v, .Duration, BUILD_ID, "Time per individual file", { v =>
+                latency(mut v, .Duration, "TDT", "English · 3.64 s", 33, 34, 43, 45)
+                latency(mut v, .Duration, "TDT", "German · 11.16 s", 88, 89, 92, 94)
+                latency(mut v, .Duration, "TDT", "Russian · 33.84 s", 249, 254, 265, 269)
+                latency(mut v, .Duration, "Whisper", "JFK · 11 s", 62, 63, 68, 69)
+                latency(mut v, .Duration, "Whisper", "Spanish · 9.72 s", 70, 73, 80, 83)
+                latency(mut v, .Duration, "Whisper", "English · 35.33 s", 226, 229, 242, 244)
+            })
+        })
+    }
+    v.section { v =>
+        v.id("longer")
+        v.h2 { v => v.text("Longer files") }
+        let q = qwen_hk()
+        let u = unified()
+        para(mut v, "For an earlier test on `$EARLIER_BUILD`, we joined clips with pauses and speaker changes. Continuous speech can behave differently.")
+        measurements(mut v, .File, EARLIER_BUILD, "Transcription speed on joined recordings", { v =>
+            speed_row(mut v, q.name, "5 files · 56–58 s", 23.2, 21.4, false)
+            speed_row(mut v, q.name, "2 files · 141–145 s", 20.7, 19.8, false)
+            speed_row(mut v, u.name, "3 files · 48–58 s", 123.3, 137.6, false)
+            speed_row(mut v, u.name, "1 file · 163 s", 116.3, 125.7, false)
+        })
+        fold(mut v, "joined", "How longer files affected accuracy", { v =>
+            measurements(mut v, .ErrorRate, EARLIER_BUILD, "Joined clips · each engine compared with human transcripts", { v =>
+                score(mut v, q.name, "5 files · 56–58 s", .Same(56), 886, "mixed units")
+                score(mut v, q.name, "2 files · 141–145 s", .Same(155), 886, "mixed units")
+                score(mut v, u.name, "3 files · 48–58 s", .Same(7), 444, "words")
+                score(mut v, u.name, "1 file · 163 s", .Split(9, 11), 444, "words")
+            })
+            note(mut v, "Diff is in percentage points (pp). Beyond 120 seconds, C++ limits Unified’s context by default and Blood uses the full file. [Compare the short clips](#accuracy).")
+        })
+    }
+}
+
+priv fn count_text(n: u32) -> str {
+    let digits = "$n"
+    let out = ""
+    for i in 0..digits.len() {
+        if i > 0 && (digits.len() - i) % 3 == 0 { out.push(",") }
+        out.push(digits[i..i + 1].clone())
+    }
+    out
+}
+
+/// Matching transcripts share a single edit count. The joined files can differ.
+@derive(Copy)
+priv enum Edits { Same(u32), Split(u32, u32) }
+
+priv fn rate(edits: u32, units: u32) -> str {
+    std.text.fmt_f64_fixed(100.0 * edits.to_f64() / units.to_f64(), 2)
+}
+
+priv fn score(mut v: web.View<web.NoMsg>, dataset: str, sample: str, counts: Edits, units: u32, unit: str) {
+    let (blood, cpp) = match counts {
+        .Same(n) => (n, n)
+        .Split(a, b) => (a, b)
+    }
+    v.tr { v =>
+        v.th { v =>
+            v.attr("scope", "row")
+            v.text(dataset)
+            v.small { v =>
+                v.text(sample)
+                v.span { v =>
+                    v.class("unit")
+                    v.text("${count_text(units)} $unit")
+                }
+            }
+        }
+        for edits in [blood, cpp] {
+            v.td { v =>
+                v.text("${rate(edits, units)}%")
+                v.small { v => v.text(if edits == 1 { "1 edit" } else { "${count_text(edits)} edits" }) }
+            }
+        }
+        let outcome = if blood == cpp { "Same rate" } else if blood < cpp { "Blood lower" } else { "C++ lower" }
+        difference(mut v, "${rate(gap(blood, cpp), units)} pp", outcome, blood > cpp)
+    }
+}
+
+priv fn agreement(mut v: web.View<web.NoMsg>, description: str) {
+    v.p { v =>
+        v.class("parity")
+        v.span { v =>
+            v.aria_hidden()
+            v.text("✓")
+        }
+        v.text(description)
+    }
+}
+
+priv fn accuracy(mut v: web.View<web.NoMsg>, links: Links) {
+    v.section { v =>
+        v.id("accuracy")
+        v.h2 { v => v.text("Accuracy") }
+        agreement(mut v, "With Parakeet Unified and Qwen HK, Blood and C++ returned identical text on 41,260 recordings across eight public collections.")
+        measurements(mut v, .ErrorRate, BUILD_ID, "Public recordings · each engine compared with reference transcripts", { v =>
+            score(mut v, "LibriSpeech clean", "Unified · 2,620 files", .Same(860), 53029, "words")
+            score(mut v, "LibriSpeech other", "Unified · 2,939 files", .Same(1640), 52884, "words")
+            score(mut v, "VoxPopuli", "Unified · 1,842 files", .Same(2540), 44079, "words")
+            score(mut v, "AMI meetings", "Unified · 12,643 files", .Same(8958), 89648, "words")
+            score(mut v, "Earnings22 calls", "Unified · 2,741 files", .Same(5530), 48899, "words")
+            score(mut v, "Common Voice", "Qwen HK · 16,182 labeled", .Same(6434), 167397, "characters")
+            score(mut v, "MCE", "Qwen HK · 256 files", .Same(540), 6840, "mixed units")
+            score(mut v, "FLEURS HK", "Qwen HK · 819 files", .Same(1676), 28997, "characters")
+        })
+        note(mut v, "We scored 39,048 recordings with usable reference text. Error rate counts edits per reference unit. Diff is in percentage points (pp).")
+        fold(mut v, "public", "Which files count toward accuracy?", { v =>
+            para(mut v, "The [Common Voice 16.1 Cantonese subset](https://huggingface.co/datasets/hon9kon9ize/commonvoice_16_1_bert_vits2) has 17,400 files. We timed all of them, including 1,218 without a transcript. On the 13,688 labeled files from speakers outside our original study, both engines scored 3.67% character error.")
+            para(mut v, "For English word error, we excluded 990 AMI and 4 Earnings22 labels that became empty after normalization. Each engine returned 111 and 8 words on those recordings, respectively.")
+            para(mut v, "Common Voice and FLEURS count characters after conversion to Simplified Chinese. Converting written numbers to digits on FLEURS gave 3.52% with warnings on some strings. We report the score without that step.")
+            note(mut v, "Koelony lists MCE as a training and development source. Overlap with these 256 files is unknown.")
+        })
+        fold(mut v, "english-score", "Qwen3-ASR on English speech", { v =>
+            measurements(mut v, .ErrorRate, BUILD_ID, "Base Qwen3-ASR · errors against human transcripts", { v =>
+                score(mut v, "LibriSpeech clean", "35 tuning clips", .Same(10), 444, "words")
+                score(mut v, "LibriSpeech other", "33 new speakers", .Same(12), 452, "words")
+                score(mut v, "Earnings22", "18 excerpts", .Same(61), 864, "words")
+            })
+            note(mut v, "We scored each recording once. Test-other and Earnings22 use Whisper’s English normalizer. The tuning clips use our original scorer.")
+            para(mut v, "In a separate check, both engines identified the language and returned matching text on all eight [language samples bundled with transcribe.cpp](https://github.com/handy-computer/transcribe.cpp/blob/fcdf11ce393741db1bf7a84c9d3b6d74c6684866/samples/README.md#language-id-clips-fleurs). One file per language is too few to estimate multilingual accuracy.")
+        })
+        fold(mut v, "tuning", "Unified and Qwen HK on the 104 tuning clips", { v =>
+            agreement(mut v, "Blood and C++ returned identical text on all 104 tuning clips in dictation and file transcription.")
+            measurements(mut v, .ErrorRate, BUILD_ID, "Tuning clips · each engine compared with human transcripts", { v =>
+                score(mut v, "LibriSpeech clean", "Unified · 35 clips", .Same(7), 444, "words")
+                score(mut v, "Common Voice", "Qwen HK · 69 clips", .Same(43), 886, "mixed units")
+            })
+            note(mut v, "The public collections include all 104 clips at their original lengths. They use character error for Cantonese and a different English text normalizer.")
+        })
+        fold(mut v, "samples", "TDT and Whisper on FLEURS", { v =>
+            para(mut v, "TDT covers eight files in six languages. Each Whisper result describes just one recording.")
+            measurements(mut v, .ErrorRate, BUILD_ID, "FLEURS samples · each engine compared with human transcripts", { v =>
+                score(mut v, "Parakeet TDT v3", "8 files", .Same(5), 188, "words")
+                score(mut v, "Whisper · Japanese", "1 file", .Same(5), 38, "characters")
+                score(mut v, "Whisper · Korean", "1 file", .Same(14), 36, "characters")
+                score(mut v, "Whisper · Indonesian", "1 file", .Same(1), 92, "characters")
+                score(mut v, "Whisper · Mandarin", "1 file", .Same(70), 75, "characters")
+            })
+        })
+        fold(mut v, "wsyue", "Earlier WenetSpeech-Yue tests", { v =>
+            measurements(mut v, .ErrorRate, EARLIER_BUILD, "WenetSpeech-Yue · mixed error rates", { v =>
+                score(mut v, "WenetSpeech-Yue short", "Qwen HK · 7,060 files", .Same(10084), 123054, "mixed units")
+                score(mut v, "WenetSpeech-Yue long", "Qwen HK · 370 files", .Same(2993), 35466, "mixed units")
+            })
+            note(mut v, "This earlier test converts text to Simplified Chinese and spells out digits.")
+        })
+        fold(mut v, "mixed", "How we count edits and mixed units", { v =>
+            para(mut v, "Each extra, missing or replaced unit counts as one edit. On MCE and the 69 mixed Common Voice clips, each Han character, English word or group of digits counts once. Traditional and Simplified characters stay distinct. On those 69 clips, Qwen kept 86 of 102 English words and 120 of 148 language switches.")
+        })
+        fold(mut v, "silence", "Why check for silence?", { v =>
+            para(mut v, "In the earlier `$EARLIER_BUILD` test, both engines returned “我哋嘅生活” (“our life”) for 580 ms of silence with Koelony HK. It returned text on all five silences and 15 synthetic noise clips, even with automatic language selection.")
+            para(mut v, "With the Cantonese hint, 15 of 80 keyboard and mouse recordings also produced text. The [source build can check for speech](${links.install}#vad) before transcribing. The `$BUILD_ID` archive has no filter.")
+        })
+    }
+}
+
+/// This source comparison has a different baseline from the Blood vs C++ runs.
+priv fn update(mut v: web.View<web.NoMsg>) {
+    v.section { v =>
+        v.id("update")
+        v.h2 { v => v.text("Qwen update") }
+        para(mut v, "On 24 longer Cantonese clips, Blood’s median wait after key release fell from 893 ms to 325 ms.")
+        fold(mut v, "preview", "Compare the two Blood builds", { v =>
+            timing_options(mut v, "update")
+            measurements(mut v, .Build, "3be41cc", "Qwen dictation · Blood builds before and after the update", { v =>
+                latency(mut v, .Build, "Common Voice", "69 mixed clips", 87, 150, 77, 130)
+                latency(mut v, .Build, "MCE", "48 mixed clips · 4–19 s", 148, 322, 134, 224)
+                latency(mut v, .Build, "WenetSpeech-Yue", "24 Cantonese clips · 12–30 s", 893, 1506, 325, 553)
+            })
+            note(mut v, "The same clips ran twice with the build order reversed. All 24 longer Cantonese clips finished sooner on `3be41cc` in both orders. Only the short set has speech-end labels.")
+        })
+    }
+}
+
+priv fn reproduce(mut v: web.View<web.NoMsg>, links: Links) {
+    v.section { v =>
+        v.id("repeat")
+        v.h2 { v => v.text("Raw data") }
+        v.nav { v =>
+            v.class("data-links")
+            v.aria_label("Timing tables in TSV format")
+            View.rich(mut v, "[Qwen3-ASR](${links.base_trials}) [Unified & Qwen HK](${links.live_trials}) [Full files](${links.file_totals}) [Short files](${links.file_trials}) [TDT & Whisper](${links.checkpoint_trials}) [Qwen update](${links.preview_trials})")
+        }
+        note(mut v, "Download a chart (PNG) · [Short dictation](${links.benchmarks}share.png) · [Longer English clips](${links.benchmarks}earnings22.png)")
+        fold(mut v, "method", "Reproduce the results", { v =>
+            v.table { v =>
+                v.class("matrix")
+                v.aria_label("Benchmark environment and methodology")
+                v.tbody { v =>
+                    fact_row(mut v, "Hardware & OS", "48 GB Apple M4 Pro · macOS 27.3 · Metal · 1 request at a time · Q8_0 resident")
+                    fact_row(mut v, "Builds", "Blood `$BUILD_ID` (Blood 0.0.26) & repeat `$REPEAT_BUILD` vs [transcribe.cpp v0.6.0](https://github.com/handy-computer/transcribe.cpp/tree/fcdf11ce393741db1bf7a84c9d3b6d74c6684866)")
+                    fact_row(mut v, "Models", "Base Qwen3-ASR 1.7B (`auto`), Koelony HK v2.1 (`yue`), Parakeet Unified EN (`en`) · [Checkpoints](${links.install}#checkpoints)")
+                    fact_row(mut v, "Run order", "Odd passes C++ first, even passes Blood first; warmups excluded; median & nearest-rank p95")
+                    fact_row(mut v, "Recompute", "Run `python3 -B bench/results/summary.py` (no GPU required)")
+                    fact_row(mut v, "TSV columns", "Filter `blood_commit` (`$BUILD_ID` / `$REPEAT_BUILD`) and `dataset` (`short` / `calls` / `other`); compare `blood_ms` vs `stock_ms` (live) or `blood_file_ms` vs `stock_file_ms` (file). Add $LIFT_MS ms for speech-end clock on short clips.")
+                }
+            }
+            note(mut v, "Full methodology in `bench/m4/README.md`, `bench/results/README.md` and `bench/results/accuracy.md`.")
+        })
+    }
+}

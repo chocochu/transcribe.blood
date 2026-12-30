@@ -1,0 +1,37 @@
+namespace silero
+
+/// Decide whether the original recording contains any speech. Never trim
+/// the audio. Once accepted, the caller can skip the gate until the next
+/// recording, even when the speaker pauses.
+pub struct Gate {
+    priv model: Model
+    priv stream: Stream = Stream.new()
+    priv tracker: Tracker = Tracker {}
+}
+
+pub fn Gate.new(gguf: [u8]) -> Gate fails { transcribe.Error } {
+    Gate { model: Model.parse(gguf)? }
+}
+
+pub fn Gate.reset(mut g: Gate) {
+    g.stream = Stream.new()
+    g.tracker = Tracker {}
+}
+
+/// Pass only the new samples. A negative answer is provisional until flush.
+pub fn Gate.accept(mut g: Gate, pcm: [f32], flush: bool, abort: () -> bool)
+    -> bool fails { transcribe.Error } {
+    errdefer g.reset()
+    let end = g.stream.frames * FRAME + g.stream.pending + pcm.len()
+    let which: Action = if flush { .Flush } else { .Feed }
+    let b = g.stream.process(g.model, pcm, which, abort)?
+    defer { if flush { g.tracker = Tracker {} } }
+    let p = Options {}
+    for i in 0..b.probs.len() {
+        if track(mut g.tracker, p, (b.first_frame + i) * FRAME, b.probs[i].to_f64()) is .Some { return true }
+    }
+    // Only count frames guaranteed to survive a subsequent silence. At
+    // release use the exact unpadded length, including any unconfirmed pause.
+    let confirmed = if flush { end } else if g.tracker.low != 0 { g.tracker.low } else { g.stream.frames * FRAME }
+    long_enough(g.tracker, p, confirmed)
+}

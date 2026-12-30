@@ -1,0 +1,201 @@
+namespace whisperenc
+
+priv fn invalid(key: str) -> transcribe.Error {
+    transcribe.Error { message: "invalid Whisper GGUF value for $key" }
+}
+
+priv fn suppression(m: weights.Metadata, key: str, vocab: u32) -> Vec<u32> fails { transcribe.Error } {
+    let .Some(field) = m.fields.lookup(key) else { return [] }
+    let a = field.as_array_info(m.head) ?? fail invalid(key)
+    if a.elem_type != .Int32 || a.count > vocab { fail invalid(key) }
+    let reader = std.bytes.Reader.new(m.head[a.data_offset..])
+    let ids: Vec<u32> = Vec.with_capacity(a.count)
+    for i in 0..a.count {
+        let id = reader.u32_le() ?? fail invalid(key)
+        if id >= vocab { fail invalid("$key[$i]") }
+        ids.push(id)
+    }
+    ids
+}
+
+priv fn config(m: weights.Metadata) -> Config fails { transcribe.Error } {
+    let enc = "stt.whisper.encoder"
+    let dec = "stt.whisper.decoder"
+    let fe = "stt.frontend"
+    let start = weights.dim(m, "stt.whisper.decoder_start_token_id")?
+    let vocab = weights.dim(m, "$dec.vocab_size")?
+    let hp = Config {
+        enc_n_layers: weights.dim(m, "$enc.n_layers")?
+        enc_d_model: weights.dim(m, "$enc.d_model")?
+        enc_n_heads: weights.dim(m, "$enc.n_heads")?
+        enc_ffn_dim: weights.dim(m, "$enc.ffn_dim")?
+        enc_num_mel_bins: weights.dim(m, "$enc.num_mel_bins")?
+        enc_max_source_positions: weights.dim(m, "$enc.max_source_positions")?
+        enc_activation: weights.read_text(m, "$enc.activation")?
+        dec_n_layers: weights.dim(m, "$dec.n_layers")?
+        dec_d_model: weights.dim(m, "$dec.d_model")?
+        dec_n_heads: weights.dim(m, "$dec.n_heads")?
+        dec_ffn_dim: weights.dim(m, "$dec.ffn_dim")?
+        dec_max_target_positions: weights.dim(m, "$dec.max_target_positions")?
+        dec_vocab_size: vocab
+        dec_activation: weights.read_text(m, "$dec.activation")?
+        dec_tie_word_embeddings: weights.flag(m, "$dec.tie_word_embeddings", true)?
+        dec_scale_embedding: weights.flag(m, "$dec.scale_embedding", false)?
+        bos_token_id: weights.token_id(m, "tokenizer.ggml.bos_token_id")?
+        eos_token_id: weights.token_id(m, "tokenizer.ggml.eos_token_id")?
+        pad_token_id: weights.token_id(m, "tokenizer.ggml.padding_token_id")?
+        decoder_start_token_id: start
+        no_timestamps_token_id: weights.dim(m, "stt.whisper.no_timestamps_token_id")?
+        sot_token_id: if m.fields.contains("stt.whisper.sot_token_id") { weights.dim(m, "stt.whisper.sot_token_id")? } else { start }
+        transcribe_token_id: if m.fields.contains("stt.whisper.transcribe_token_id") {
+            weights.dim(m, "stt.whisper.transcribe_token_id")?
+        } else { std.u32.MAX }
+        translate_token_id: if m.fields.contains("stt.whisper.translate_token_id") {
+            weights.dim(m, "stt.whisper.translate_token_id")?
+        } else { std.u32.MAX }
+        prev_sot_token_id: weights.dim(m, "stt.whisper.prev_sot_token_id")?
+        suppress_tokens: suppression(m, "stt.whisper.suppress_tokens", vocab)?
+        begin_suppress_tokens: suppression(m, "stt.whisper.begin_suppress_tokens", vocab)?
+        fe_type: weights.read_text(m, "$fe.type")?
+        fe_num_mels: weights.dim(m, "$fe.num_mels")?
+        fe_sample_rate: weights.dim(m, "$fe.sample_rate")?
+        fe_n_fft: weights.dim(m, "$fe.n_fft")?
+        fe_win_length: weights.dim(m, "$fe.win_length")?
+        fe_hop_length: weights.dim(m, "$fe.hop_length")?
+        fe_window: weights.read_text(m, "$fe.window")?
+        fe_normalize: weights.read_text(m, "$fe.normalize")?
+        fe_dither: if m.fields.contains("$fe.dither") { weights.number(m, "$fe.dither")? } else { 0.0 }
+        fe_pre_emphasis: if m.fields.contains("$fe.pre_emphasis") { weights.number(m, "$fe.pre_emphasis")? } else { 0.0 }
+        fe_f_min: if m.fields.contains("$fe.f_min") { weights.number(m, "$fe.f_min")? } else { 0.0 }
+        fe_f_max: if m.fields.contains("$fe.f_max") { weights.number(m, "$fe.f_max")? } else { 8000.0 }
+        fe_pad_mode: if m.fields.contains("$fe.pad_mode") { weights.read_text(m, "$fe.pad_mode")? } else { "reflect" }
+        fe_center: weights.flag(m, "$fe.center", true)?
+        fe_mel_norm: if m.fields.contains("$fe.mel_norm") { weights.read_text(m, "$fe.mel_norm")? } else { "slaney" }
+        fe_chunk_length: if m.fields.contains("$fe.chunk_length") { weights.dim(m, "$fe.chunk_length")? } else { 30 }
+        fe_n_samples: if m.fields.contains("$fe.n_samples") { weights.dim(m, "$fe.n_samples")? } else { 480_000 }
+        fe_nb_max_frames: if m.fields.contains("$fe.nb_max_frames") { weights.dim(m, "$fe.nb_max_frames")? } else { 3000 }
+        cap_lang_detect: weights.flag(m, "stt.capability.lang_detect", false)?
+        cap_translate: weights.flag(m, "stt.capability.translate", false)?
+        cap_timestamps: weights.flag(m, "stt.capability.timestamps", false)?
+    }
+    // Validate the invariants required by the Metal kernels (head_dim == 64,
+    // aligned float4 norms, tied GELU decoder, standard 30 s mel frontend).
+    if hp.enc_n_layers == 0 || hp.enc_n_heads == 0 || hp.enc_ffn_dim == 0 ||
+        hp.enc_d_model != hp.enc_n_heads * 64 || hp.enc_num_mel_bins == 0 ||
+        hp.enc_max_source_positions == 0 || hp.enc_activation != "gelu" {
+        fail invalid(enc)
+    }
+    if hp.dec_n_layers == 0 || hp.dec_d_model != hp.enc_d_model || hp.dec_n_heads != hp.enc_n_heads ||
+        hp.dec_ffn_dim == 0 || hp.dec_max_target_positions == 0 || vocab == 0 ||
+        hp.dec_activation != "gelu" || !hp.dec_tie_word_embeddings || hp.dec_scale_embedding {
+        fail invalid(dec)
+    }
+    if hp.fe_type != "mel" || hp.fe_num_mels != hp.enc_num_mel_bins || hp.fe_sample_rate != transcribe.SAMPLE_RATE ||
+        hp.fe_n_fft != 400 || hp.fe_win_length != hp.fe_n_fft || hp.fe_hop_length != 160 ||
+        (hp.fe_window != "hann_periodic" && hp.fe_window != "hann") || hp.fe_normalize != "whisper_logmel" ||
+        hp.fe_dither != 0.0 || hp.fe_pre_emphasis != 0.0 || hp.fe_f_min != 0.0 || hp.fe_f_max != 8000.0 ||
+        hp.fe_pad_mode != "reflect" || !hp.fe_center || hp.fe_mel_norm != "slaney" || hp.fe_chunk_length != 30 ||
+        hp.fe_n_samples != hp.fe_sample_rate * 30 || hp.fe_nb_max_frames != hp.enc_max_source_positions * 2 {
+        fail invalid(fe)
+    }
+    hp
+}
+
+priv fn vocabulary(m: weights.Metadata, vocab: u32, eos: u32) -> (Vec<str>, Vec<u64>) fails { transcribe.Error } {
+    let key = "tokenizer.ggml.tokens"
+    let a = weights.read_array(m, key, .String, vocab.to_u64())?
+    let pos = a.data_offset
+    let pieces: Vec<str> = Vec.with_capacity(a.count)
+    let offsets: Vec<u64> = Vec.with_capacity(a.count)
+    for i in 0..a.count {
+        let r = gguf.read_str_span(m.head, pos, gguf.MAX_STR_LEN) ?? fail invalid(key)
+        let s = r.span.to_str(m.head) ?? fail invalid("$key[$i]")
+        // The empty BPE entry immediately before <|endoftext|> is a real token.
+        if (s.is_empty() && i + 1 != eos) || s.contains("\0") { fail invalid("$key[$i]") }
+        offsets.push(r.span.offset)
+        pieces.push(move s)
+        pos = r.next
+    }
+    (move pieces, move offsets)
+}
+
+priv fn control(model: Model, id: u32, piece: str) fails { transcribe.Error } {
+    if id >= model.tokens.len() || model.token_types[id] != 3 || model.tokens[id] != piece {
+        fail transcribe.Error { message: "expected Whisper control token $piece at ID $id" }
+    }
+}
+
+priv fn validate_tokens(model: Model) fails { transcribe.Error } {
+    let hp = model.hp
+    control(model, hp.eos_token_id, "<|endoftext|>")?
+    control(model, hp.sot_token_id, "<|startoftranscript|>")?
+    control(model, hp.prev_sot_token_id, "<|startofprev|>")?
+    control(model, hp.no_timestamps_token_id, "<|notimestamps|>")?
+    // One timestamp per encoder step, including both window endpoints.
+    let first = hp.no_timestamps_token_id + 1
+    let last = hp.dec_vocab_size - 1
+    if hp.bos_token_id != hp.eos_token_id || hp.pad_token_id != hp.eos_token_id ||
+        hp.decoder_start_token_id != hp.sot_token_id || hp.sot_token_id != hp.eos_token_id + 1 ||
+        first + hp.enc_max_source_positions != last ||
+        model.tokens[first] != "<|0.00|>" || model.tokens[last] != "<|30.00|>" {
+        fail invalid("Whisper token layout")
+    }
+    let nosp = hp.no_timestamps_token_id - 1
+    if nosp >= model.tokens.len() || model.token_types[nosp] != 3 ||
+        (model.tokens[nosp] != "<|nocaptions|>" && model.tokens[nosp] != "<|nospeech|>") {
+        fail transcribe.Error { message: "expected Whisper no-speech control token at ID $nosp" }
+    }
+    if hp.cap_lang_detect {
+        control(model, hp.transcribe_token_id, "<|transcribe|>")?
+        control(model, hp.translate_token_id, "<|translate|>")?
+        if hp.translate_token_id != hp.sot_token_id + 1 + model.languages.len().to_u32() {
+            fail invalid("Whisper token layout")
+        }
+        let languages: Set<str> = Set.with_capacity(model.languages.len())
+        for code in model.languages {
+            if !languages.insert("<|$code|>") { fail invalid("general.languages") }
+        }
+        for id in hp.sot_token_id + 1..hp.translate_token_id {
+            if model.token_types[id] != 3 || !languages.contains(model.tokens[id]) { fail invalid("general.languages") }
+        }
+    } else if model.languages.len() != 1 || model.languages[0] != "en" {
+        fail invalid("general.languages")
+    }
+}
+
+/// Only the header and directory are read. The full file length checks every
+/// tensor extent, including tensors that the encoder never reads itself.
+pub fn parse(head: [u8], len: u64) -> Model fails { transcribe.Error } {
+    let info = weights.inspect_header(head, len)?
+    let m = weights.metadata(head, info)?
+    weights.expect(m, "general.architecture", "whisper")?
+    let variant = weights.read_text(m, "stt.variant")?
+    weights.expect(m, "tokenizer.ggml.model", "gpt2")?
+    weights.expect(m, "tokenizer.ggml.pre", "gpt2", true)?
+    if weights.flag(m, "tokenizer.ggml.add_bos_token", false)? { fail invalid("tokenizer.ggml.add_bos_token") }
+    let hp = config(m)?
+    let tensors = directory(head, info, hp)?
+    let (tokens, token_offsets) = vocabulary(m, hp.dec_vocab_size, hp.eos_token_id)?
+    let model = Model {
+        token_types: weights.token_types(m, hp.dec_vocab_size.to_u64())?
+        languages: weights.strings(m, "general.languages", 0)?
+        bpe: weights.Bpe.new(tokens, weights.strings(m, "tokenizer.ggml.merges", 0)?, .Gpt2)?
+        hp, variant, tensors, tokens, token_offsets
+    }
+    validate_tokens(model)?
+    model
+}
+
+/// Convenience entry point for callers that already mapped the GGUF.
+pub fn open(_gpu: metal.Gpu, file: metal.Buf, len: u64) -> Model needs { metal.Api } fails { transcribe.Error } {
+    let size = std.num.min(len, 2 * 1024 * 1024)
+    loop {
+        let head: Vec<u8> = Vec.filled(size, 0)
+        file.read(0, mut head)?
+        if size == len || size >= 64 * 1024 * 1024 || gguf.inspect(head, len).status != .NeedMoreBytes {
+            return parse(head, len)?
+        }
+        size = std.num.min(2 * size, len)
+        continue
+    }
+}

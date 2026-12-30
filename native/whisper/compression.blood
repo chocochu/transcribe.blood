@@ -1,0 +1,182 @@
+namespace whisper
+
+// v0.6.0 measures repetition on the little-endian token IDs, including EOS.
+// A tail is at most 512 bytes. Count bits in a single DEFLATE block using
+// miniz's default parse and block choices. No compressed bytes are needed.
+priv fn compression_ratio(ids: [u32]) -> f32 {
+    if ids.is_empty() { return 0.0 }
+    let bytes = std.bytes.Bytes.with_capacity(ids.len() * 2)
+    for id in ids { bytes.push_u16_le(id.to_u16()) }
+    let bits = block_bits(bytes)
+    // miniz falls back to a stored block on expansion, counting the last
+    // partial byte even on a byte boundary. The zlib wrapper adds six bytes.
+    let size = if bits / 8 + 1 >= bytes.len() { bytes.len() + 11 } else { (bits + 7) / 8 + 6 }
+    bytes.len().to_f32() / size.to_f32()
+}
+
+priv fn bin(bases: [u16], value: u64) -> u64 {
+    let i: u64 = 0
+    while i + 1 < bases.len() && bases[i + 1] <= value { i += 1 }
+    i
+}
+
+priv fn trigram(bytes: [u8], i: u64) -> u32 {
+    ((bytes[i].to_u32() << 10) ^ (bytes[i + 1].to_u32() << 5) ^ bytes[i + 2].to_u32()) & 32767
+}
+
+priv fn block_bits(input: [u8]) -> u64 {
+    let literals: [u64; 286] = [0; 286]
+    let distances: [u64; 30] = [0; 30]
+    let bits: u64 = 3
+    literals[256] = 1
+    let pos: u64 = 0
+    while pos < input.len() {
+        // Nearest longest match wins. Offset zero is the dictionary sentinel.
+        let length: u64 = 2
+        let distance: u64 = 0
+        let limit = std.num.min(258, input.len() - pos)
+        let j = pos
+        // The default search probes 43 groups of up to three trigrams.
+        // Matching both bytes at the current length ends a probe group.
+        let probes: u64 = 0
+        while j > 1 && length < limit && probes < 129 {
+            j -= 1
+            if trigram(input, j) != trigram(input, pos) { continue }
+            probes += 1
+            if input[j + length] != input[pos + length] ||
+               input[j + length - 1] != input[pos + length - 1] { continue }
+            probes = (probes + 2) / 3 * 3
+            let k: u64 = 0
+            while k < limit && input[j + k] == input[pos + k] { k += 1 }
+            if k > length {
+                distance = pos - j
+                length = k
+            }
+        }
+        if distance == 0 {
+            literals[input[pos]] += 1
+            pos += 1
+        } else {
+            let l = bin(std.compress.deflate.LENGTH_BASE, length)
+            let d = bin(std.compress.deflate.DIST_BASE, distance)
+            literals[257 + l] += 1
+            distances[d] += 1
+            bits += std.compress.deflate.LENGTH_EXTRA[l].to_u64() + std.compress.deflate.DIST_EXTRA[d].to_u64()
+            pos += length
+        }
+    }
+    if input.len() < 48 {
+        for i in 0..literals.len() {
+            let width: u64 = if i < 144 || i >= 280 { 8 } else if i < 256 { 9 } else { 7 }
+            bits += literals[i] * width
+        }
+        for count in distances { bits += count * 5 }
+        return bits
+    }
+    let widths: Vec<u64> = []
+    bits += huffman(literals, 15, mut widths)
+    bits += huffman(distances, 15, mut widths)
+    bits + header_bits(widths)
+}
+
+// A sorted queue of leaves and an append-only queue of branches. On equal
+// weights prefer a leaf, then the lower symbol. Only the tree depths matter.
+priv fn huffman(counts: [u64], limit: u64, mut widths: Vec<u64>) -> u64 {
+    let order: Vec<u64> = []
+    let span: u64 = 1
+    for i in 0..counts.len() {
+        if counts[i] != 0 {
+            order.push(i)
+            span = i + 1
+        }
+    }
+    let offset = widths.len()
+    for _ in 0..span { widths.push(0) }
+    let n = order.len()
+    if n == 0 { return 0 }
+    if n == 1 {
+        widths[offset + order[0]] = 1
+        return counts[order[0]]
+    }
+    order.sort_by_key({ i => counts[i] * counts.len() + i })
+    let weights = Vec.filled<u64>(2 * n - 1, 0)
+    let parents = Vec.filled<u64>(2 * n - 1, 0)
+    for i in 0..n { weights[i] = counts[order[i]] }
+    let leaf: u64 = 0
+    let branch = n
+    for i in n..weights.len() {
+        for _ in 0..2 {
+            let idx = if leaf < n && (branch >= i || weights[leaf] <= weights[branch]) {
+                leaf += 1
+                leaf - 1
+            } else {
+                branch += 1
+                branch - 1
+            }
+            parents[idx] = i
+            weights[i] += weights[idx]
+        }
+    }
+    let histogram: [u64; 16] = [0; 16]
+    let units: u64 = 0
+    let i = weights.len() - 1
+    while i > 0 {
+        i -= 1
+        parents[i] = parents[parents[i]] + 1
+        if i < n {
+            let depth = std.num.min(limit, parents[i])
+            histogram[depth] += 1
+            units += 1u64 << (limit - depth)
+        }
+    }
+    // Capping excessively deep leaves can overfill the prefix code space.
+    // Split a shorter code and drop one maximum-depth code per excess unit.
+    while units > 1u64 << limit {
+        let d = limit - 1
+        while histogram[d] == 0 { d -= 1 }
+        histogram[d] -= 1
+        histogram[d + 1] += 2
+        histogram[limit] -= 1
+        units -= 1
+    }
+    let bits: u64 = 0
+    let used = n
+    for d in 1..limit + 1 {
+        for _ in 0..histogram[d] {
+            used -= 1
+            let id = order[used]
+            widths[offset + id] = d
+            bits += counts[id] * d
+        }
+    }
+    bits
+}
+
+// Run-length code the concatenated alphabet widths for a dynamic block.
+priv fn header_bits(widths: [u64]) -> u64 {
+    let counts: [u64; 19] = [0; 19]
+    let i: u64 = 0
+    while i < widths.len() {
+        let value = widths[i]
+        let start = i
+        while i < widths.len() && widths[i] == value { i += 1 }
+        let run = i - start
+        if value == 0 {
+            counts[18] += run / 138
+            run %= 138
+            if run >= 11 { counts[18] += 1 }
+            else if run >= 3 { counts[17] += 1 }
+            else { counts[0] += run }
+        } else {
+            counts[value] += 1
+            run -= 1
+            counts[16] += run / 6
+            run %= 6
+            if run >= 3 { counts[16] += 1 } else { counts[value] += run }
+        }
+    }
+    let n: u64 = 19
+    while n > 4 && counts[std.compress.deflate.CL_ORDER[n - 1]] == 0 { n -= 1 }
+    let codes: Vec<u64> = []
+    14 + 3 * n + 2 * counts[16] + 3 * counts[17] + 7 * counts[18] + huffman(counts, 7, mut codes)
+}
