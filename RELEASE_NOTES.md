@@ -26,4 +26,4 @@ All 99 launches across 33 [C and Python](bench/swap/README.md) and [TypeScript, 
 
 The full archive contains the CLI, `libtranscribe.dylib` and transcribe.cpp v0.6.0 C headers. [Verify the archive and extracted files](packaging/INSTALL.md#verify-and-unpack) with the checksum supplied alongside your download. See `provenance/inputs.txt` in the archive for the engine and toolchain used to build it.
 
-We tested the library on an M4 Pro using build `c81a4de`. An [offline rebuild](packaging/README.md) reproduced both binaries byte for byte. Installation on a second Mac remains untested.
+We tested the library on an M4 Pro (pre-publication build `c81a4de`, squashed before public launch). An [offline rebuild](packaging/README.md) reproduced both binaries byte for byte. Installation on a second Mac remains untested.

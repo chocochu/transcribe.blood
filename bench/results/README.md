@@ -113,7 +113,7 @@ Each [timing row](rc-checkpoints.tsv) repeats **one recording** ten times in eac
 
 ## Tested package
 
-The main run used revision `c81a4de`. File tests used the dylib from the arm64 archive. We also checked the packaged CLI on one Qwen and one Unified recording in file and live modes. The paced sessions used two release builds of the [same replay client](../m1/main.blood) with the [native engine](../native) or the [stock library adapter](../reference). The native replay links the matching engine source directly. We used Blood 0.0.26 with a macOS 15.0 deployment target for transcribe.blood and 27.3 for the stock adapter.
+The main run used pre-publication revision `c81a4de` (squashed before public launch). File tests used the dylib from the arm64 archive. We also checked the packaged CLI on one Qwen and one Unified recording in file and live modes. The paced sessions used two release builds of the [same replay client](../m1/main.blood) with the [native engine](../native) or the [stock library adapter](../reference). The native replay links the matching engine source directly. We used Blood 0.0.26 with a macOS 15.0 deployment target for transcribe.blood and 27.3 for the stock adapter.
 
 | Artifact | SHA-256 |
 | --- | --- |
@@ -146,8 +146,7 @@ Start at the repository root and set `pkg` to the absolute path of the directory
 set -euo pipefail
 checkout="$PWD"
 work=$(mktemp -d)
-git archive c81a4de | tar -xf - -C "$work"
-cp bench/results/{collect,summary}.py "$work/bench/results/"
+git archive HEAD | tar -xf - -C "$work"
 cd "$work"
 export PATH="$HOME/.blood/bin:$PATH"
 bash bench/phase0/setup.sh

@@ -66,9 +66,9 @@ The other three sets use untrimmed recordings. Speech can end before the recordi
 
 ### Build controls
 
-The [original transcribe.blood client](../results/README.md#tested-package) used revision `c81a4de` and targeted macOS 15. The stock C++ adapter came from an earlier revision of this project, `22dbd1c`, and targeted macOS 27.3 (SHA-256 `d2c08e309783070a22d9d9faaeb01426f25945d521b339832c965988f36d0312`). Both binaries matched independent rebuilds byte for byte and used the same 400 ms preview schedule.
+The [original transcribe.blood client](../results/README.md#tested-package) used pre-publication revision `c81a4de` and targeted macOS 15. The stock C++ adapter came from an earlier pre-publication revision, `22dbd1c`, and targeted macOS 27.3 (SHA-256 `d2c08e309783070a22d9d9faaeb01426f25945d521b339832c965988f36d0312`). Both binaries matched independent rebuilds byte for byte and used the same 400 ms preview schedule.
 
-For the repeat, we built both clients from `7f7a479` for macOS 27.3. We kept the weights, warmups and run orders fixed. Both runs used unmodified transcribe.cpp v0.6.0 at `fcdf11c`.
+For the repeat, we built both clients from pre-publication revision `7f7a479` for macOS 27.3. These development commits were squashed before public launch; their IDs remain in [qwen-live.tsv](qwen-live.tsv) for provenance. We kept the weights, warmups and run orders fixed. Both runs used unmodified transcribe.cpp v0.6.0 at `fcdf11c`.
 
 | Live repeat | Blood median / p95 | C++ median / p95 | Median wait reduction | Blood faster |
 | --- | ---: | ---: | ---: | ---: |

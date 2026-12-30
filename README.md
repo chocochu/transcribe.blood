@@ -10,16 +10,11 @@ Live dictation and file transcription · transcribe.cpp v0.6.0 C API · Offline 
 
 <p>
   <a href="https://github.com/chocochu/transcribe.blood/stargazers"><img src="https://img.shields.io/github/stars/chocochu/transcribe.blood?style=flat-square&color=E81728" alt="GitHub stars"></a>
-  <img src="https://img.shields.io/badge/Blood-0.0.26-E81728?style=flat-square" alt="Blood 0.0.26">
-  <img src="https://img.shields.io/badge/Apple_Silicon-Metal_3.2-111111?style=flat-square" alt="Apple Silicon Metal 3.2">
-  <img src="https://img.shields.io/badge/Qwen3--ASR-93_ms_(--73%25)-E81728?style=flat-square" alt="Qwen3-ASR 93 ms (-73%)">
-  <a href="#download-and-binary-sizes"><img src="https://img.shields.io/badge/CLI_download-799_KB-E81728?style=flat-square" alt="799 KB CLI download"></a>
-  <img src="https://img.shields.io/badge/C_ABI-1.16_MB_dylib-111111?style=flat-square" alt="1.16 MB dylib">
-  <img src="https://img.shields.io/badge/inference-offline-111111?style=flat-square" alt="Offline inference">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="MIT License"></a>
 </p>
 
 <p>
+  <a href="https://transcribe-blood.chocology.dev"><b>Website</b></a> ·
   <a href="#transcribe-a-wav"><b>Quick Start</b></a> ·
   <a href="#benchmarks-on-an-m4-pro"><b>Benchmarks</b></a> ·
   <a href="#supported-models"><b>Models</b></a> ·
