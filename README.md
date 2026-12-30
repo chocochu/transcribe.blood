@@ -114,7 +114,7 @@ afconvert -f WAVE -d LEI16@16000 -c 1 site/public/voices/english.mp3 english.wav
   <img src="assets/readme/benchmarks.webp" width="100%" alt="Apple M4 Pro vs. transcribe.cpp v0.6.0: 93 ms live wait (3.8× faster than 350 ms), 121× real-time file speed on Parakeet, and 1.16 MB C library (89% smaller than 10.51 MB).">
 </p>
 
-We ran transcribe.blood 0.1.0 alpha and transcribe.cpp v0.6.0 on the same 48 GB Mac with Metal, Q8_0 weights in memory and voice detection off.
+We ran transcribe.blood 0.1.0 alpha (with updated Parakeet timings from `57fe6d9`) and transcribe.cpp v0.6.0 on the same 48 GB Mac with Metal, Q8_0 weights in memory and voice detection off.
 
 ### Live dictation
 
@@ -126,9 +126,9 @@ We replayed audio at speaking speed and timed the wait from the last audio sampl
 | Qwen3-ASR · base · 33 unseen speakers (`test-other`) | **77 / 129 ms** | 354 / 724 ms | **78% shorter (4.6×)** |
 | Qwen3-ASR · base · 18 earnings-call excerpts (12–30 s) | **293 / 601 ms** | 1,265 / 2,190 ms | **77% shorter (4.3×)** |
 | Qwen3-ASR · Koelony HK · 69 Cantonese–English clips | **79 / 137 ms** | 234 / 505 ms | **66% shorter (3.0×)** · p95 **73% (3.7×)** |
-| Parakeet Unified · 35 English clips | **57 / 100 ms** | 60 / 103 ms | **5% shorter (1.05×)** |
+| Parakeet Unified · 35 English clips | **54 / 97 ms** | 62 / 147 ms | **13% shorter (1.15×)** · p95 **34% (1.5×)** |
 
-Both engines returned the same text and language in all 172 paired trials with base Qwen3-ASR. [Method and raw trials](bench/tools/latency/dictation/README.md#multilingual-qwen3-asr)
+Both engines returned the same text and language in all 172 paired trials with base Qwen3-ASR and all 105 paired Parakeet trials. [Qwen method and trials](bench/tools/latency/dictation/README.md#multilingual-qwen3-asr) · [Parakeet results](bench/results/README.md#parakeet-after-010)
 
 ### File transcription
 
@@ -136,6 +136,7 @@ Both engines returned the same text and language in all 172 paired trials with b
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Qwen HK · Common Voice 16.1 Cantonese | 17,400 | **28.2×** | 22.9× | **23% faster** | identical · 3.84% CER |
 | Qwen3-ASR · base · English dictation | 35 | **21.2×** | 17.9× | **18% faster** | identical transcripts |
+| Parakeet Unified · English dictation | 35 | **109.6×** | 80.2× | **37% faster** | identical transcripts |
 | Parakeet Unified · LibriSpeech `test-clean` | 2,620 | **121.1×** | 117.3× | **3% faster** | identical · 1.62% WER |
 
 C++ was faster on [LibriSpeech files of nine seconds or more](bench/results/README.md#librispeech-test-clean).
