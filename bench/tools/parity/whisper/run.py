@@ -36,18 +36,19 @@ from fixtures import (
 
 # Spawned timing workers inherit this path. Keep Whisper's run.py first.
 sys.path.append(str(HERE.parents[2] / "shared"))
-from paths import GPU, REFERENCES, is_pinned
+from paths import GPU, LINUX, is_pinned
 from score import align
 
 LIBRARIES = {"stock": CPU, "probe": PROBE, GPU: METAL, "metal-probe": METAL_PROBE, "native": NATIVE}
 GOLDEN = HERE / "golden.jsonl"
-# Every NVIDIA card has its own reference, captured on the machine under test.
-GPU_GOLDEN = HERE / "metal.jsonl" if GPU == "metal" else REFERENCES / "whisper" / f"{GPU}.jsonl"
+# Also for CUDA. transcribe.cpp rounds the input of Q8_0 products to eight bits
+# there, so its Metal output is the closer reference.
+METAL_GOLDEN = HERE / "metal.jsonl"
 CPU_ENGINES = ("stock", "probe")
 
 
 def baseline(engine):
-    return GOLDEN if engine in CPU_ENGINES else GPU_GOLDEN
+    return GOLDEN if engine in CPU_ENGINES else METAL_GOLDEN
 
 
 def read_rows(path):
@@ -195,6 +196,11 @@ def differences(expected, actual, drift, strict):
     return sorted(changed)
 
 
+def is_sampled(row):
+    """Text drawn at random differs with the last bits of the scores, so with the GPU."""
+    return any(chunk["temperature_used"] > 0 for chunk in row.get("chunks", ()))
+
+
 def character_errors(reference, text):
     def normalize(s):
         return [x for x in unicodedata.normalize("NFKC", s).casefold() if x.isalnum()]
@@ -259,7 +265,11 @@ def execute(args, cases, reference, output, scratch):
                     file=output,
                     flush=True,
                 )
-            if reference:
+            if reference and LINUX and is_sampled(reference[case.id]):
+                print(case.id, "is sampled at random, so its text is not compared")
+                if row["status"] != reference[case.id]["status"]:
+                    changed[case.id] = ["status"]
+            elif reference:
                 # Even the stock dumper changes graph scheduling. Pin CPU
                 # confidence bit-for-bit only on the normal graph.
                 strict = args.engine in CPU_ENGINES and not args.dump

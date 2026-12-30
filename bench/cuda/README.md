@@ -15,18 +15,17 @@ python3 bench/cuda/compare.py --model qwen
 
 ## Parity and compatibility
 
-`setup.sh` also builds the C library as `.native/bin/libtranscribe.so`. To check it against transcribe.cpp's CUDA build, capture the TDT and Whisper references on the same machine, then run the [usual benchmarks](../README.md):
+`setup.sh` also builds the C library as `.native/bin/libtranscribe.so`. To check it against transcribe.cpp's CUDA build, capture the TDT reference on the same machine, then run the [usual benchmarks](../README.md):
 
 ```sh
 python3 -B bench/tools/parity/tdt/fixtures.py
 python3 -B bench/tools/parity/tdt/run.py --gpu --capture .bench/references/tdt/cuda.jsonl
 python3 -B bench/tools/parity/whisper/fixtures.py
-python3 -B bench/tools/parity/whisper/run.py cuda --record --out .bench/references/whisper/cuda.jsonl
 python3 -B bench/parity.py
 python3 -B bench/compatibility.py
 ```
 
-Unified's live text is compared with transcribe.cpp's CPU backend, because v0.6.0 returns no text when it streams on CUDA.
+Unified's live text is compared with transcribe.cpp's CPU backend, because v0.6.0 returns no text when it streams on CUDA. Whisper is compared with its saved Metal output, because its CUDA backend rounds the input of every Q8_0 product to eight bits.
 
 ## Kernels
 

@@ -21,6 +21,7 @@ priv fn recognize(model: engine.Checkpoint, pcm: [f32], stop: std.sync.Atomic<u3
     -> str needs { compute.Api, std.tasks.Tasks } fails { transcribe.Error } {
     if (try model.as_qwen()) is .Ok(e) { return e.recognize(pcm, "", stop, mut trace)?.transcript.text }
     if (try model.as_cohere()) is .Ok(e) { return e.run(pcm, "", stop, mut trace)?.transcript.text }
+    if (try model.as_whisper()) is .Ok(e) { return e.run(pcm, "", stop, mut trace)?.transcript.text }
     model.as_parakeet()?.run(pcm, stop, mut trace)?.transcript.text
 }
 

@@ -25,7 +25,7 @@ divided by 32768.
 
 The 27 cases have independent stock references from an Apple M4 Pro.
 `stock` and `probe` use `golden.jsonl` for CPU. `metal`, `metal-probe` and
-`native` use `metal.jsonl` for Metal.
+`native` use `metal.jsonl` for Metal, also on [NVIDIA GPUs](../../../cuda/README.md).
 The harness reuses one session with two requested threads through the pinned
 Python binding. It sends invalid inputs straight to the C API. Each comparison
 checks the request, PCM hash, status, cancellation, detected language, raw and

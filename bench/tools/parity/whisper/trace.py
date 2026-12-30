@@ -11,7 +11,7 @@ from array import array
 from pathlib import Path
 
 from fixtures import CASES, MODEL, add_cases, pcm, verify
-from run import GPU_GOLDEN, accepted, differences, read_rows
+from run import METAL_GOLDEN, accepted, differences, read_rows
 
 # The native decoder exports raw logits before masking and normalization.
 BOUNDARIES = [
@@ -101,7 +101,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("binary", type=Path, help="whisperbench executable")
     p.add_argument("output", type=Path, help="New diagnostic directory")
-    p.add_argument("--reference", type=Path, default=GPU_GOLDEN, help="Override frozen Metal probe IDs")
+    p.add_argument("--reference", type=Path, default=METAL_GOLDEN, help="Override frozen Metal probe IDs")
     add_cases(p)
     p.add_argument("--tensors", type=Path, help="Compare a single case with a run.py --dump directory")
     args = p.parse_args()

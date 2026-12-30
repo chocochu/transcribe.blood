@@ -21,7 +21,7 @@ from fixtures import (
     digest,
     verify,
 )
-from run import GPU_GOLDEN, differences, observe, open_session, read_rows
+from run import METAL_GOLDEN, differences, observe, open_session, read_rows
 from score import gpu_ms, p95
 
 DEFAULT = ("jfk-en", "es-auto", "dots-en")
@@ -83,7 +83,7 @@ def attach_gpu(rows, path):
 
 
 def summarize(out, cases, repeats, gpu=False):
-    golden = read_rows(GPU_GOLDEN)
+    golden = read_rows(METAL_GOLDEN)
     metric = "gpu_ms" if gpu else "wall_ms"
     first, changed, drift, peaks = {}, {}, {}, {}
     times = {c.id: {"metal": [], "native": []} for c in cases}
@@ -147,7 +147,7 @@ def main():
     ):
         p.error("Use macOS, positive repeats, and no debug dumps")
     verify()
-    golden = read_rows(GPU_GOLDEN)
+    golden = read_rows(METAL_GOLDEN)
     cases = [c for c in CASES if c.id in (args.case or DEFAULT)]
     if any(golden[c.id]["status"] for c in cases):
         p.error("Only successful transcription cases can be timed")
