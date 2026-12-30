@@ -60,7 +60,7 @@ test "a verified pull is atomic, reused offline and removable by name" {
         std.sys.Env.Test.set("HOME", "/my home")
         let dir = model_dir()?
         let item = Checkpoint { name: "parakeet", title: "fixture", size: 3, url: "ok", sha256: ABC_SHA256 }
-        let path = std.path.join(dir, "parakeet.gguf")
+        let path = checkpoint_path_in(item, std.path.host_flavor(), dir)
         provide { FixtureProcess } {
             assert pull(item, dir)? == path
         }
@@ -133,6 +133,11 @@ test "model cache directory and curl path follow each OS convention" {
         assert curl_program_for(.Windows) == "curl.exe"
         std.sys.Env.Test.set("SystemRoot", "C:\\Windows")
         assert curl_program_for(.Windows) == "C:\\Windows\\System32\\curl.exe"
+
+        let parakeet = checkpoint("parakeet")?
+        assert checkpoint_path_in(parakeet, .Windows, "D:\\Cache\\models") == "D:\\Cache\\models\\parakeet.gguf"
+        let tiny = checkpoint("tinyasr-yue")?
+        assert checkpoint_path_in(tiny, .Windows, "D:\\Cache\\models") == "D:\\Cache\\models\\tinyasr-yue.tzf.gz"
     }
 }
 
@@ -143,7 +148,37 @@ test "in-process SHA-256 streams across chunk boundaries" {
         h.update(big)
         let expected = std.enc.hex_32(h.finish())
         std.sys.Fs.write("/big.bin", big)?
-        assert sha256_file("/big.bin", 300 * 1024, "big")? == expected
+        let (digest, stat) = sha256_file("/big.bin", 300 * 1024, "big")?
+        assert digest == expected && stat.len == 300 * 1024
+    }
+}
+
+// Replace the hashed file right after its descriptor closes to simulate a concurrent swap.
+priv layer SwapOnCloseFs(target: str): std.sys.Fs needs { std.sys.Fs } {
+    let swapped: std.sync.Atomic<u32> = std.sync.Atomic.new(0)
+    fn close(move fd: std.os.Fd) fails { std.sys.IoError } {
+        std.sys.Fs.close(move fd)?
+        if swapped.swap(1, .SeqCst) == 0 {
+            std.sys.Fs.remove(target)?
+            std.sys.write_text(target, "xyz")?
+        }
+    }
+    ..
+}
+
+test "pull refuses to write a receipt when the file is replaced after hashing" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Signals.Test, std.sys.Process.Test } {
+        let dir = "/cache"
+        std.sys.Fs.make_dir_all(dir)?
+        let item = Checkpoint { name: "parakeet", title: "fixture", size: 3, url: "ok", sha256: ABC_SHA256 }
+        let path = checkpoint_path_in(item, std.path.host_flavor(), dir)
+        std.sys.write_text(path, "abc")?
+        provide { SwapOnCloseFs(path.clone()) } {
+            let raced: Option<str> = try pull(item, dir)
+            assert raced is .None
+        }
+        assert !std.sys.Fs.exists("$path.verified")?
+        assert std.sys.Fs.read_text(path)? == "xyz"
     }
 }
 

@@ -1,29 +1,90 @@
 namespace engine
 
-priv fn open_error(path: str) -> str needs { std.sys.Fs, metal.Api, std.tasks.Tasks } {
-    match move (try Checkpoint.open(path)) {
-        .Ok(c) => {
-            Checkpoint.close(move c)
-            ""
-        }
-        .Err(e) => e.message
+priv fn open_tiny_error(flavor: std.path.PathFlavor, path: str) -> str needs { std.sys.Fs, std.tasks.Tasks } {
+    match move (try open_tiny_in(flavor, path)) {
+        .Ok(.Some(_)) => ""
+        .Ok(.None) => "not-tiny"
+        .Err(e) => e.message.clone()
     }
 }
 
-test "TinyASR pack inspection runs through std.sys.Fs without touching Metal" {
-    provide { std.sys.MemFs, metal.Api, std.tasks.PoolTasks } {
-        // MemFs paths do not exist on the host filesystem, so any detour through
-        // metal.Gpu.map_file would fail with an OS error instead of TinyASR's check.
+test "TinyASR pack open compiles and runs without metal.Api" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
         let pack = "/mem/tiny.tzf"
         std.sys.Fs.make_dir_all("/mem")?
         std.sys.Fs.write(pack, b"TZF7xxxx".to_vec())?
-        assert open_error(pack).contains("silero-vad.gguf")
+        assert open_tiny_error(.Posix, pack).contains("silero-vad.gguf")
 
         std.sys.Fs.write("/mem/silero-vad.gguf", b"not-gguf".to_vec())?
-        let bad_pack = open_error(pack)
+        let bad_pack = open_tiny_error(.Posix, pack)
         assert !bad_pack.is_empty() && !bad_pack.contains("silero-vad.gguf") && !bad_pack.contains("Metal")
 
+        std.sys.Fs.write("/mem/gguf.gguf", b"GGUFxxxx".to_vec())?
+        assert open_tiny_error(.Posix, "/mem/gguf.gguf") == "not-tiny"
+
         std.sys.Fs.write("/mem/empty.tzf", [])?
-        assert open_error("/mem/empty.tzf").contains("nonempty")
+        assert open_tiny_error(.Posix, "/mem/empty.tzf").contains("nonempty")
+    }
+}
+
+// Map Windows drive-qualified backslash paths into MemFs so the test exercises
+// open_tiny_in(.Windows, ...) end to end on POSIX hosts too.
+priv fn win_to_mem(path: str) -> str {
+    let trimmed = if path.starts_with("C:") { path[2..path.len()].clone() } else { path.clone() }
+    trimmed.replace("\\", "/")
+}
+
+priv layer WindowsPathFs: std.sys.Fs needs { std.sys.Fs } {
+    fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
+        std.sys.Fs.open(win_to_mem(path), how)?
+    }
+    fn open_mode_os(path: std.path.OsPath, how: std.sys.OpenHow, mode: u32) -> std.os.Fd fails { std.sys.IoError } {
+        std.sys.Fs.open_mode_os(std.path.OsPath.from_str(win_to_mem(path.to_str_lossy())), how, mode)?
+    }
+    fn stat(path: str) -> std.sys.Stat fails { std.sys.IoError } {
+        std.sys.Fs.stat(win_to_mem(path))?
+    }
+    fn stat_os(path: std.path.OsPath) -> std.sys.Stat fails { std.sys.IoError } {
+        std.sys.Fs.stat_os(std.path.OsPath.from_str(win_to_mem(path.to_str_lossy())))?
+    }
+    fn stat_follow_os(path: std.path.OsPath) -> std.sys.Stat fails { std.sys.IoError } {
+        std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(win_to_mem(path.to_str_lossy())))?
+    }
+    ..
+}
+
+// Cap each positional read at 2 bytes to verify peek_pack handles short reads.
+priv layer ShortReadFs: std.sys.Fs needs { std.sys.Fs } {
+    fn read_at(fd: std.os.Fd, at: u64, len: u64, mut into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } {
+        std.sys.Fs.read_at(fd, at, std.num.min(len, 2), mut into)?
+    }
+    ..
+}
+
+test "TinyASR pack probe handles short positional reads" {
+    provide { std.sys.MemFs, ShortReadFs } {
+        std.sys.Fs.make_dir_all("/mem")?
+        std.sys.Fs.write("/mem/tiny.tzf", b"TZF7xxxx".to_vec())?
+        assert peek_pack("/mem/tiny.tzf")?
+    }
+}
+
+test "TinyASR finds Silero beside a Windows backslash model path" {
+    let pack = "C:\\models\\english.tzf.gz"
+    let companion = "C:\\models\\silero-vad.gguf"
+    assert detector_path_in(.Windows, pack, "silero-vad.gguf") == companion
+    assert detector_path_in(.Windows, "english.tzf.gz", "silero-vad.gguf") == ".\\silero-vad.gguf"
+
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        // Put a decoy Silero in the working directory and the real companion only beside the pack.
+        std.sys.Fs.write("silero-vad.gguf", b"decoy-in-cwd".to_vec())?
+        std.sys.Fs.make_dir_all("/models")?
+        std.sys.Fs.write("/models/english.tzf.gz", b"TZF7xxxx".to_vec())?
+        provide { WindowsPathFs } {
+            assert open_tiny_error(.Windows, pack).contains("silero-vad.gguf")
+            std.sys.Fs.write("/models/silero-vad.gguf", b"not-gguf".to_vec())?
+            let err = open_tiny_error(.Windows, pack)
+            assert !err.is_empty() && !err.contains("silero-vad.gguf")
+        }
     }
 }

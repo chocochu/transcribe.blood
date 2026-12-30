@@ -51,28 +51,42 @@ priv fn peek_pack(path: str) -> bool needs { std.sys.Fs } fails { transcribe.Err
         fail transcribe.Error { message: "expected a nonempty regular file" }
     }
     if stat.len < 4 { return false }
-    let start = std.bytes.Bytes.with_capacity(4)
-    let _ = std.sys.Fs.read_at(file, 0, 4, mut start) catch {
+    let start = std.sys.Fs.read_exact_at(file, 0, 4) catch {
         e => fail transcribe.Error { message: "$path: ${e.kind.message()}" }
     }
-    tiny.is_pack(start.view_of())
+    tiny.is_pack(start)
 }
 
 /// A TinyASR pack listens for pauses with Silero, whose file must be in the same directory.
 priv const DETECTORS: [str; 2] = ["silero-vad.gguf", "silero-vad-v6.2-F32.gguf"]
 
-priv fn detector(pack: str) -> Vec<u8> needs { std.sys.Fs } fails { transcribe.Error } {
+priv fn detector_path_in(flavor: std.path.PathFlavor, pack: str, name: str) -> str {
+    let parent = std.path.parent_in(flavor, pack) ?? "."
+    let dir = if parent.is_empty() { "." } else { parent }
+    std.path.join_in(flavor, dir, name)
+}
+
+priv fn detector_in(flavor: std.path.PathFlavor, pack: str) -> Vec<u8> needs { std.sys.Fs } fails { transcribe.Error } {
     for name in DETECTORS {
-        if (try read_file(std.path.join(std.path.parent(pack) ?? ".", name))) is .Ok(bytes) { return bytes }
+        if (try read_file(detector_path_in(flavor, pack, name))) is .Ok(bytes) { return bytes }
     }
     fail transcribe.Error { message: "TinyASR needs ${DETECTORS[0]} (Silero VAD) in the same folder as $pack" }
 }
 
+// Kept free of metal.Api so the compiler guarantees CPU-only packs never touch a GPU backend.
+priv fn open_tiny_in(flavor: std.path.PathFlavor, path: str) -> Option<tiny.Engine>
+    needs { std.sys.Fs, std.tasks.Tasks } fails { transcribe.Error } {
+    if !peek_pack(path)? { return .None }
+    .Some(tiny.Engine.new(read_file(path)?, detector_in(flavor, path)?)?)
+}
+
+priv fn open_tiny(path: str) -> Option<tiny.Engine>
+    needs { std.sys.Fs, std.tasks.Tasks } fails { transcribe.Error } {
+    open_tiny_in(std.path.host_flavor(), path)?
+}
+
 pub fn Checkpoint.open(path: str, no_mmap: bool = false) -> Checkpoint needs { std.sys.Fs, metal.Api, std.tasks.Tasks } fails { transcribe.Error } {
-    if peek_pack(path)? {
-        // CPU-only models open without touching any GPU backend.
-        return .Tiny(tiny.Engine.new(read_file(path)?, detector(path)?)?)
-    }
+    if open_tiny(path)? is .Some(e) { return .Tiny(move e) }
     let gpu = metal.Gpu.open()?
     errdefer gpu.close()
     let len: u64 = 0
