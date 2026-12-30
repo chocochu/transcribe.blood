@@ -11,6 +11,14 @@ bun site/dev.mjs 4174
 
 For a site under a prefix, use `bash site/build.sh https://example.com /transcribe`. Supplying an origin enables the share image, canonical links and sitemap.
 
+## Deployment
+
+[Vercel](../vercel.json) builds [transcribe-blood.chocology.dev](https://transcribe-blood.chocology.dev/) on every push to `main`. It runs [the Linux build script](vercel.sh) from the repository root and publishes only `site/dist` after the site tests pass. Other branches skip deployment.
+
+When changing the [Blood version](workspace.blood), update the Linux x86-64 archive checksum in [vercel.sh](vercel.sh) from the release’s `SHA256SUMS.txt`.
+
+## Site content
+
 - [Benchmarks](pages/benchmarks.blood) supplies both pages. Run `python3 -B bench/results/summary.py` at the repository root to check throughput, short-clip timings and error counts without a GPU. The [multilingual Qwen trials](../bench/m4/qwen-live.tsv) report time from the last audio sample to final text.
 - For [full collections](../bench/results/rc-full.tsv), divide total audio seconds by total recognition seconds across both Common Voice passes or all four LibriSpeech passes. Count each recording once for accuracy. The [benchmark guide](../bench/results/README.md#reading-the-samples) explains which figures require the local logs.
 - For [dictation](../bench/results/rc-live.tsv), use `blood_ms` and `stock_ms` directly for `live` with `mix` or `en`. Pool all four passes of `hk17` and `unified` for [short-file throughput](../bench/results/rc-api.tsv). Use unrounded timings for medians and nearest-rank p95, then compare displayed values in the Diff column. [TDT and Whisper](../bench/results/rc-checkpoints.tsv) repeat individual files. [Earlier runs](../bench/results/README.md#earlier-package) use a separate baseline.
