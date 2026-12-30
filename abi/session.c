@@ -92,6 +92,11 @@ Status validate_run(Session *s, const Run *params, Run *p) {
     if (p->transcript_style)
         warn_ignored(p->transcript_style == TRANSCRIBE_TRANSCRIPT_STYLE_CLEAN
                      ? "transcript_style=CLEAN" : "transcript_style=VERBATIM");
+    if (p->n_vocabulary && !transcribe_model_supports(m, TRANSCRIBE_FEATURE_VOCABULARY)) {
+        emit(TRANSCRIBE_LOG_LEVEL_WARN, "This model ignores the vocabulary.");
+        p->vocabulary = NULL;
+        p->n_vocabulary = 0;
+    }
     if (p->prompt && *p->prompt && !transcribe_model_supports(m, TRANSCRIBE_FEATURE_CONTEXT_PROMPT)) {
         emit(TRANSCRIBE_LOG_LEVEL_WARN, "This model ignores the context prompt.");
         p->prompt = NULL;
@@ -110,7 +115,7 @@ static Status prepare(const Session *s, const Run *p, uint64_t *request) {
     transcribe_whisper_run_ext_init(&defaults);
     const WhisperRun *w = p->family ? (const WhisperRun *)p->family : &defaults;
     transcribe_ffi_Parameters options = {
-        .context = s->limits.effective_n_ctx,
+        .context = s->model->family == COHERE ? s->n_ctx : s->limits.effective_n_ctx,
         .keep_tags = p->keep_special_tags,
         .timestamps = p->timestamps == TRANSCRIBE_TIMESTAMPS_SEGMENT || p->timestamps == TRANSCRIBE_TIMESTAMPS_AUTO,
         .translate = p->task == TRANSCRIBE_TASK_TRANSLATE,
@@ -155,7 +160,7 @@ static Status recognize(Session *s, Result *r, const float *pcm, int n, uint64_t
     release_model(s->model);
     bool partial = status == TRANSCRIBE_ERR_OUTPUT_TRUNCATED || status == TRANSCRIBE_ERR_OUTPUT_REPETITION;
     // Cancelling keeps the windows or pieces that were already finished.
-    bool finished = r->chunks.count || (s->model->family == COHERE && r->text && *r->text);
+    bool finished = r->chunks.count || ((s->model->family == COHERE || s->model->family == TINYASR) && r->text && *r->text);
     if (status == TRANSCRIBE_OK || partial || (status == TRANSCRIBE_ERR_ABORTED && finished)) {
         Status saved = finish_result(r, s->model, timestamps, n);
         if (saved == TRANSCRIBE_OK) {

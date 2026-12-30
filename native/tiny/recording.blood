@@ -195,8 +195,11 @@ pub fn Recognizer.next(r: Recognizer, mut s: Recording) -> Option<Vec<Word>> nee
         if keep == 0 { continue }
         let ended = tiny.text.is_end(ws[keep - 1].w, l)
         if s.ended { ws[0].w = tiny.text.cap(ws[0].w) }
+        // A lone quote mark leaves nothing to say.
+        let words = tiny.text.units(tiny.text.balance_quotes(ws), l.units)
+        if words.is_empty() { continue }
         s.ended = ended
-        return .Some(s.timed(tiny.text.units(tiny.text.balance_quotes(ws), l.units), l))
+        return .Some(s.timed(words, l))
     }
 }
 

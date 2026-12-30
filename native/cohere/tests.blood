@@ -24,6 +24,13 @@ test "recordings over 35 seconds are cut at the first quietest window near each 
     assert cuts(pcm, hp) == [502_400, 982_400, 1_200_000]
 }
 
+test "pauses that round to the same loudness go to the first" {
+    let pcm = Vec.filled<f32>(6400, 1.0)
+    for i in 0..3200 { pcm[i] = 0.5 }
+    for i in [0u64, 1, 2, 1600, 1601] { pcm[i] = 0.50001 }
+    assert quietest(pcm, 1600) == 0
+}
+
 test "one row covers 80 ms of audio" {
     assert encoder_rows(320, 160) == 1
     assert encoder_rows(1280 + 159, 160) == 1

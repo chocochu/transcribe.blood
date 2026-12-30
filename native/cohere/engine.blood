@@ -49,15 +49,16 @@ pub struct Output {
 // The start of the quietest window. The first of equals wins.
 priv fn quietest(pcm: [f32], window: u64) -> u64 {
     if pcm.len() <= window { return pcm.len() / 2 }
+    // Compare square roots: rounding makes ties that the means do not have.
     let best = std.f32.INFINITY
     let at: u64 = 0
     let i: u64 = 0
     while i < pcm.len() - window {
         let sum: f64 = 0.0
         for x in pcm[i..i + window] { sum += (x * x).to_f64() }
-        let mean = (sum / window.to_f64()).to_f32()
-        if mean < best {
-            best = mean
+        let energy = std.f32.sqrt((sum / window.to_f64()).to_f32())
+        if energy < best {
+            best = energy
             at = i
         }
         i += window
@@ -78,6 +79,18 @@ priv fn cuts(pcm: [f32], hp: weights.CohereConfig) -> Vec<u64> {
     ends
 }
 
+/// Tokens that a part may take, prompt included. 0 asks for the model's own limit.
+pub fn Engine.limit(e: Engine, context: u32) -> u32 fails { transcribe.Error } {
+    let most = e.model.hp.max_length
+    let limit = if context == 0 { most } else { std.num.min(context, most) }
+    // The language follows the fixed prompt.
+    let prompt = e.model.prompt.len() + 1
+    if limit.to_u64() <= prompt {
+        fail transcribe.Error { kind: .InvalidInput, message: "a context of $limit tokens leaves no room after the $prompt-token prompt" }
+    }
+    limit
+}
+
 /// `language` may be empty to let the model decide. It does not say which one it heard.
 pub fn Engine.run(e: Engine, pcm: [f32], language: str, stop: Atomic<u32>, mut trace: weights.Trace)
     -> Output needs { metal.Api } fails { transcribe.Error } {
@@ -86,10 +99,11 @@ pub fn Engine.run(e: Engine, pcm: [f32], language: str, stop: Atomic<u32>, mut t
     out
 }
 
-/// Keeps the finished parts in out if cancelled.
-pub fn Engine.run_into(e: Engine, pcm: [f32], language: str, stop: Atomic<u32>, mut trace: weights.Trace, mut out: Output)
+/// Keeps the text written so far in out if cancelled.
+pub fn Engine.run_into(e: Engine, pcm: [f32], language: str, stop: Atomic<u32>, mut trace: weights.Trace, mut out: Output, context: u32 = 0)
     needs { metal.Api } fails { transcribe.Error } {
     let m = e.model
+    let limit = e.limit(context)?
     let prompt = m.prompt.clone()
     if language.is_empty() {
         prompt.push(m.auto_language_id)
@@ -109,19 +123,21 @@ pub fn Engine.run_into(e: Engine, pcm: [f32], language: str, stop: Atomic<u32>, 
         transcribe.check_cancelled(stop)?
         // A sliver left over at the end has nothing to say.
         if end - start >= shortest {
-            let (text, truncated) = e.decode(pcm[start..end], prompt, stop, mut trace)?
-            if truncated { out.truncated = true }
+            let ids: Vec<u32> = []
+            let truncated = try e.decode(pcm[start..end], prompt, limit, stop, mut trace, mut ids)
+            let text = detokenize(m.tokens, m.token_types, ids)
             if !text.is_empty() {
                 out.parts.push(Part { text, start, end })
                 out.transcript.text = join([p.text.clone() for p in out.parts], language, m.unspaced)
             }
+            if truncated? { out.truncated = true }
         }
         start = end
     }
 }
 
-priv fn Engine.decode(e: Engine, pcm: [f32], prompt: [u32], stop: Atomic<u32>, mut trace: weights.Trace)
-    -> (str, bool) needs { metal.Api } fails { transcribe.Error } {
+priv fn Engine.decode(e: Engine, pcm: [f32], prompt: [u32], limit: u32, stop: Atomic<u32>, mut trace: weights.Trace, mut ids: Vec<u32>)
+    -> bool needs { metal.Api } fails { transcribe.Error } {
     let begin = std.perf.now_ns()
     let hp = e.model.hp
     let data = conformer.log_mel(pcm, hp.mel, stop)?
@@ -142,8 +158,8 @@ priv fn Engine.decode(e: Engine, pcm: [f32], prompt: [u32], stop: Atomic<u32>, m
     }
     let decoding = std.perf.now_ns()
     trace.encode_ns += decoding - encoding
-    let d = decoder(e.gpu, e.net, audio, rows, prompt.len(), mut owned)?
-    let (ids, truncated) = generate(d, prompt, stop)?
+    let d = decoder(e.gpu, e.net, audio, rows, prompt.len(), limit, mut owned)?
+    let truncated = generate(d, prompt, stop, mut ids)?
     trace.decode_ns += std.perf.now_ns() - decoding
-    (detokenize(e.model.tokens, e.model.token_types, ids), truncated)
+    truncated
 }

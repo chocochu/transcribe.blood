@@ -77,12 +77,14 @@ priv fn plain(bpe: weights.Bpe, types: [u32], eos: u32, o: whisper.Options) fail
     if !o.prompt.is_empty() { let _ = bpe.plain(types, eos, o.prompt)? }
 }
 
-priv fn validate(model: engine.Checkpoint, o: whisper.Options) fails { transcribe.Error } {
+priv fn validate(model: engine.Checkpoint, o: whisper.Options, context: u32) fails { transcribe.Error } {
     if (try model.as_qwen()) is .Ok(e) {
         plain(e.model.bpe, e.model.token_types, e.model.hp.eos_token_id, o)?
     } else if (try model.as_whisper()) is .Ok(e) {
         plain(e.model.bpe, e.model.token_types, e.model.hp.eos_token_id, o)?
         e.validate(o)?
+    } else if (try model.as_cohere()) is .Ok(e) {
+        let _ = e.limit(context)?
     } else if !o.vocabulary.is_empty() {
         rnnt.validate_vocabulary(model.as_parakeet()?.model, o.vocabulary)?
     }
@@ -97,7 +99,7 @@ pub fn prepare(model: u64, p: Parameters, language: Option<std.ffi.CStr>, words:
             let hint = string(language)?
             let o = options(p, words, n, prompt, prefix, initial, tokens)?
             std.hot.with_box<engine.Checkpoint, Result<(), transcribe.Error>>(model) { checkpoint =>
-                try validate(checkpoint, o)
+                try validate(checkpoint, o, p.context)
             }?
             let value = Request { language: move hint, context: p.context, keep_tags: p.keep_tags, options: move o }
             match std.hot.try_box_new_shared(move value) {

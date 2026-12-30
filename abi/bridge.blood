@@ -315,11 +315,13 @@ priv fn decode(model: engine.Checkpoint, out: u64, pcm: [f32], r: Request)
     } else if (try model.as_cohere()) is .Ok(e) {
         let result = cohere.Output {}
         defer cohere_result(out, result, r.options.timestamps)
-        e.run_into(pcm, r.language, stop, mut trace, mut result)?
+        e.run_into(pcm, r.language, stop, mut trace, mut result, r.context)?
         if result.truncated { return TRUNCATED }
     } else if (try model.as_tiny()) is .Ok(e) {
         let start = std.perf.now_ns()
-        tiny_result(out, e.run(pcm, r.language) { metal.Api.aborted() }?)
+        let result = tiny.Output {}
+        defer tiny_result(out, result)
+        e.run_into(pcm, r.language, mut result) { metal.Api.aborted() }?
         trace.decode_ns = std.perf.now_ns() - start
     } else {
         let e = model.as_parakeet()?

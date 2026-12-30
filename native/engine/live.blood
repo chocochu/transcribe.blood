@@ -25,7 +25,13 @@ priv fn run(mut r: Resident, d: transcribe.Decoder, pcm: [f32], language: str, f
         }
         .Parakeet(e) => e.run(pcm, d.stop, mut trace)?.transcript
         .Whisper(e) => e.run(pcm, language, d.stop, mut trace)?.transcript
-        .Cohere(e) => e.run(pcm, language, d.stop, mut trace)?.transcript
+        .Cohere(e) => {
+            let result = e.run(pcm, language, d.stop, mut trace)?
+            if result.truncated {
+                fail transcribe.Error { message: "output truncated: part of the recording has more text than the model can write", kind: .OutputTruncated }
+            }
+            result.transcript
+        }
         .Tiny(e) => e.run(pcm, language) { d.stop.load(.Acquire) != 0 }?.transcript
     }
 }

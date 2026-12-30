@@ -16,6 +16,11 @@ test "words are joined the way their language writes them" {
 
 fn weight(j: u64, p: u64) -> i32 { ((j * 7 + p * 5) % 15).to_i64().to_i32() - 7 }
 
+test "a sentence of one unmatched quote has no words left" {
+    let quote = [tiny.text.Word { w: "«", language: "", t: 0.0, te: 0.0, tw: 0.0, ts: [], join: false }]
+    assert tiny.text.balance_quotes(quote).is_empty()
+}
+
 /// Every kind of packed weights against the plain sum, for each count of rows and outputs that takes
 /// its own path: whole tiles, rows left over and panels left over.
 test "packed products agree with the plain sum" {

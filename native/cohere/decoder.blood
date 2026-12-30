@@ -67,6 +67,8 @@ priv struct Decoder {
     // Encoder rows, and the keys and values computed from them.
     audio: metal.Buf
     frames: u32
+    // Longest sequence, prompt included.
+    limit: u32
     ids: metal.Buf
     x: metal.Buf
     norm: metal.Buf
@@ -82,18 +84,18 @@ priv struct Decoder {
     cross_plane: u64
 }
 
-priv fn decoder(g: metal.Gpu, net: Network, audio: metal.Buf, frames: u32, prompt: u64, mut owned: Vec<metal.Buf>)
+priv fn decoder(g: metal.Gpu, net: Network, audio: metal.Buf, frames: u32, prompt: u64, limit: u32, mut owned: Vec<metal.Buf>)
     -> Decoder needs { metal.Api } fails { transcribe.Error } {
     let hp = net.hp
     let h = hp.dec_d_model.to_u64()
     let hidden = prompt * h * 4
     // Attention may read the whole of the last eight-row tile.
-    let causal_plane = (hp.max_length.to_u64() + 7) / 8 * 8 * hp.dec_n_kv_heads.to_u64() * 256
+    let causal_plane = (limit.to_u64() + 7) / 8 * 8 * hp.dec_n_kv_heads.to_u64() * 256
     let cross_plane = frames.to_u64() * h * 2
     let wide = std.num.max(prompt * 3, frames.to_u64() * 2) * h * 4
     Decoder {
-        gpu: g, net, audio, frames, causal_plane, cross_plane
-        ids: allocate(g, mut owned, hp.max_length.to_u64() * 4)?
+        gpu: g, net, audio, frames, limit, causal_plane, cross_plane
+        ids: allocate(g, mut owned, limit.to_u64() * 4)?
         x: allocate(g, mut owned, hidden)?
         norm: allocate(g, mut owned, hidden)?
         residual: allocate(g, mut owned, hidden)?
@@ -220,17 +222,16 @@ priv fn Decoder.forward(s: Decoder, e: metal.Enc, rows: u32, past: u32) needs { 
     e.dispatch("dec_argmax", [s.logits.view(), s.ids.view((past + rows).to_u64() * 4)], [hp.vocab], [1, 1, 1], [1024, 1, 1])?
 }
 
-/// The most likely token at each step, up to the end of text. The flag is
-/// set if the sequence reached its longest length first.
-priv fn generate(s: Decoder, prompt: [u32], stop: Atomic<u32>) -> (Vec<u32>, bool) needs { metal.Api } fails { transcribe.Error } {
+/// Append the most likely token at each step, up to the end of text. True if
+/// the sequence reached its longest length first.
+priv fn generate(s: Decoder, prompt: [u32], stop: Atomic<u32>, mut tokens: Vec<u32>) -> bool needs { metal.Api } fails { transcribe.Error } {
     let input = std.bytes.Bytes.with_capacity(prompt.len() * 4)
     for id in prompt { input.push_u32_le(id) }
     s.ids.write(0, input)?
     let start = prompt.len().to_u32()
-    let limit = s.net.hp.max_length - start
+    let limit = s.limit - start
     let pipeline = metal.Pipeline.new()
     defer metal.Pipeline.close(move pipeline)
-    let tokens: Vec<u32> = []
     let raw: [u8; 4] = [0; 4]
     // Each step reads its token straight from the previous one's output, so
     // the GPU starts on the next while the CPU looks at the last.
@@ -250,9 +251,9 @@ priv fn generate(s: Decoder, prompt: [u32], stop: Atomic<u32>) -> (Vec<u32>, boo
             s.ids.read((start.to_u64() + tokens.len()) * 4, mut raw)?
             let id = std.bytes.load_u32_le(raw, 0)
             if id >= s.net.hp.vocab { fail transcribe.Error { message: "invalid decoder argmax" } }
-            if id == s.net.hp.eos { return (tokens, false) }
+            if id == s.net.hp.eos { return false }
             tokens.push(id)
         }
     }
-    (tokens, true)
+    true
 }

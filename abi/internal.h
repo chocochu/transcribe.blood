@@ -105,6 +105,7 @@ struct transcribe_session {
     Model *model;
     bool owns_model;
     transcribe_kv_type kv_type;
+    int32_t n_ctx;  // As requested. v0.6 applies it to Cohere without reporting a limit.
     struct transcribe_session_limits limits;
     transcribe_abort_callback abort;
     void *userdata;

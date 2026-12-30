@@ -303,20 +303,22 @@ Status transcribe_session_init(Model *model, const struct transcribe_session_par
     *out = NULL;
     if (model && model->family == SILERO) return TRANSCRIBE_ERR_UNSUPPORTED_ROLE;
     if (!model || !model->handle) return TRANSCRIBE_ERR_INVALID_ARG;
-    int32_t context = model->context;
+    int32_t context = model->context, n_ctx = 0;
     if (params) {
         CHECK(params, kv_type);
         if (params->n_threads < 0 || (unsigned)params->kv_type > TRANSCRIBE_KV_TYPE_F16)
             return TRANSCRIBE_ERR_INVALID_ARG;
         if (HAS(params, n_ctx)) {
             if (params->n_ctx < 0) return TRANSCRIBE_ERR_INVALID_ARG;
-            if (params->n_ctx && params->n_ctx < context) context = params->n_ctx;
+            n_ctx = params->n_ctx;
+            if (n_ctx && n_ctx < context) context = n_ctx;
         }
     }
     Session *s = calloc(1, sizeof *s);
     if (!s) return TRANSCRIBE_ERR_OOM;
     s->model = model;
     s->kv_type = params ? params->kv_type : TRANSCRIBE_KV_TYPE_AUTO;
+    s->n_ctx = n_ctx;
     s->limits.effective_n_ctx = context;
     s->limits.effective_max_audio_ms = context ? max_audio_ms(model, context) : model->caps.max_audio_ms;
     s->limits.max_kv_bytes = context * model->kv_elements * (s->kv_type == TRANSCRIBE_KV_TYPE_F32 ? 4 : 2);

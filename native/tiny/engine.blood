@@ -6,9 +6,9 @@ pub struct Engine {
 }
 
 pub struct Output {
-    pub transcript: transcribe.Transcript
+    pub transcript: transcribe.Transcript = transcribe.Transcript { text: "", language: "" }
     /// Sentence by sentence.
-    pub pieces: Vec<Vec<Word>>
+    pub pieces: Vec<Vec<Word>> = []
 }
 
 /// Is this the start of a pack, or of a gzipped one?
@@ -54,6 +54,13 @@ pub fn Engine.capabilities(e: Engine) -> transcribe.Capabilities {
 
 /// `language` may be empty when the pack has only one. Cancelling takes effect between sentences.
 pub fn Engine.run(e: Engine, pcm: [f32], language: str, abort: () -> bool) -> Output needs { std.tasks.Tasks } fails { transcribe.Error } {
+    let out = Output {}
+    e.run_into(pcm, language, mut out, abort)?
+    out
+}
+
+/// Keeps the finished sentences in out if cancelled.
+pub fn Engine.run_into(e: Engine, pcm: [f32], language: str, mut out: Output, abort: () -> bool) needs { std.tasks.Tasks } fails { transcribe.Error } {
     let r = e.recognizer
     let known = std.text.join(e.languages(), ", ")
     let lang: u64 = 0
@@ -66,20 +73,18 @@ pub fn Engine.run(e: Engine, pcm: [f32], language: str, abort: () -> bool) -> Ou
             kind: .UnsupportedLanguage, message: "unsupported language '$language' for TinyASR ($known)"
         }
     }
-    let pieces: Vec<Vec<Word>> = []
-    let text = ""
+    out.transcript.language = r.model.langs[lang].code.clone()
     provide { tiny.par.Few(THREADS) } {
         let s = r.recording(pcm, lang, abort)?
         loop {
             if abort() { fail transcribe.Error { kind: .Cancelled, message: "cancelled" } }
             let ws = r.next(mut s) ?? break
-            if !text.is_empty() { text.push(" ") }
-            text.push(joined(ws))
-            pieces.push(ws)
+            if !out.transcript.text.is_empty() { out.transcript.text.push(" ") }
+            out.transcript.text.push(joined(ws))
+            out.pieces.push(ws)
             continue
         }
     }
-    Output { transcript: transcribe.Transcript { text, language: r.model.langs[lang].code.clone() }, pieces }
 }
 
 pub fn joined(ws: [Word]) -> str {
