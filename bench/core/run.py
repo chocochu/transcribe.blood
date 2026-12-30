@@ -16,7 +16,7 @@ from core import config, datasets, engines, metrics
 
 from check import check_source, model_hash, sha
 from files import build_client
-from paths import RESULTS, STOCK
+from paths import LINUX, RESULTS, STOCK
 
 ROOT, TOOLS = config.ROOT, datasets.TOOLS
 LOCK = Path("/tmp/transcribe-bench.lock")
@@ -25,6 +25,21 @@ LOCK = Path("/tmp/transcribe-bench.lock")
 def output(*command):
     r = subprocess.run(command, check=False, text=True, capture_output=True, cwd=ROOT)
     return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def machine():
+    if LINUX:
+        gpu = output("nvidia-smi", "--query-gpu=name,driver_version", "--format=csv,noheader")
+        memory = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+        about = {"chip": gpu, "linux": platform.release(), "ac_power": True}
+    else:
+        memory = int(output("sysctl", "-n", "hw.memsize") or 0)
+        about = {
+            "chip": output("sysctl", "-n", "machdep.cpu.brand_string"),
+            "macos": platform.mac_ver()[0],
+            "ac_power": "AC Power" in output("pmset", "-g", "batt"),
+        }
+    return {**about, "memory_gb": memory >> 30, "load": os.getloadavg()[0]}
 
 
 class Run:
@@ -178,13 +193,7 @@ def start(plan, out=None):
                 "limit": plan.limit,
                 "checks": plan.checks,
             },
-            "machine": {
-                "chip": output("sysctl", "-n", "machdep.cpu.brand_string"),
-                "memory_gb": int(output("sysctl", "-n", "hw.memsize") or 0) >> 30,
-                "macos": platform.mac_ver()[0],
-                "ac_power": "AC Power" in output("pmset", "-g", "batt"),
-                "load": os.getloadavg()[0],
-            },
+            "machine": machine(),
             "checkout": {
                 "commit": output("git", "rev-parse", "HEAD"),
                 "changed": bool(output("git", "status", "--porcelain")),
@@ -201,7 +210,7 @@ def start(plan, out=None):
             if not report["machine"]["ac_power"]:
                 print("Warning: on battery power, so timings may drift.")
             if report["machine"]["load"] > os.cpu_count() / 2:
-                print("Warning: this Mac is busy, so small differences may not show.")
+                print("Warning: this computer is busy, so small differences may not show.")
         # Saved now and after every result, so a run that stops early can still be read.
         run.save()
         yield run

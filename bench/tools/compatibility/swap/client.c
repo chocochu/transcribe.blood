@@ -1,6 +1,7 @@
 // Compile once with the stock v0.6.0 headers and dylib. No dlopen or symbol shims.
 #include <transcribe.h>
 #include <transcribe/parakeet.h>
+#include "../../../shared/platform.h"
 
 #include <dlfcn.h>
 #include <inttypes.h>
@@ -125,8 +126,9 @@ int main(int argc, char **argv) {
 
     struct transcribe_model_load_params load;
     transcribe_model_load_params_init(&load);
-    load.backend = cpu ? TRANSCRIBE_BACKEND_CPU : TRANSCRIBE_BACKEND_METAL;
+    load.backend = cpu ? TRANSCRIBE_BACKEND_CPU : GPU_BACKEND;
     struct transcribe_model *model = NULL;
+    check(load_backends());
     transcribe_status missing = transcribe_model_load_file("missing.gguf", &load, &model);
     if (model || missing != TRANSCRIBE_ERR_FILE_NOT_FOUND) {
         fprintf(stderr, "expected FILE_NOT_FOUND and null model, got %d and %p\n", missing, (void *)model);

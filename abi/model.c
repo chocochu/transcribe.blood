@@ -153,7 +153,7 @@ uint32_t transcribe_model_roles(const Model *m) {
 
 const char *transcribe_model_backend(const Model *m) {
     if (!m || !m->handle) return "";
-    return on_cpu(m) ? "CPU" : "MTL0";
+    return on_cpu(m) ? "CPU" : GPU_NAME;
 }
 
 transcribe_device_t transcribe_model_device(const Model *m) {
@@ -246,10 +246,10 @@ static Status load(Model *m, const char *path, const struct transcribe_model_loa
     }
     if (m->family == SILERO) return TRANSCRIBE_OK;
     if (!p->metadata_only) {
-        bool metal = on_cpu(m) || p->backend == TRANSCRIBE_BACKEND_AUTO || p->backend == TRANSCRIBE_BACKEND_METAL;
-        if (!on_cpu(m) && p->device && (!metal || p->device == cpu_device() || p->device != transcribe_device_get(0)))
+        bool gpu = on_cpu(m) || p->backend == TRANSCRIBE_BACKEND_AUTO || p->backend == GPU_BACKEND;
+        if (!on_cpu(m) && p->device && (!gpu || p->device == cpu_device() || p->device != transcribe_device_get(0)))
             return TRANSCRIBE_ERR_INVALID_ARG;
-        if (!metal || !transcribe_backend_available(TRANSCRIBE_BACKEND_METAL)) return TRANSCRIBE_ERR_BACKEND;
+        if (!gpu || !transcribe_backend_available(GPU_BACKEND)) return TRANSCRIBE_ERR_BACKEND;
         const char *env = getenv("TRANSCRIBE_NO_MMAP");
         bool no_mmap = p->no_mmap || (env && *env && *env != '0');
         uint64_t handle = 0;

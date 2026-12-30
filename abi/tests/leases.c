@@ -1,34 +1,48 @@
 // A competing callback must not wait for the model held by this worker.
 #include "../internal.h"
 #include <assert.h>
-#include <dispatch/dispatch.h>
 
-static dispatch_semaphore_t ready, done;
+static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t changed = PTHREAD_COND_INITIALIZER;
+static bool ready, done;
+
+static void set(bool *flag) {
+    pthread_mutex_lock(&lock);
+    *flag = true;
+    pthread_cond_broadcast(&changed);
+    pthread_mutex_unlock(&lock);
+}
+
+static void wait_for(bool *flag, int seconds) {
+    struct timespec end;
+    clock_gettime(CLOCK_REALTIME, &end);
+    end.tv_sec += seconds;
+    pthread_mutex_lock(&lock);
+    while (!*flag && !pthread_cond_timedwait(&changed, &lock, &end)) {}
+    pthread_mutex_unlock(&lock);
+}
 
 static void *hold(void *model) {
     assert(acquire_model(model));
-    dispatch_semaphore_signal(ready);
+    set(&ready);
     // Safety valve for a regression. A blocking caller would acquire the
     // released lock and fail the assertion instead of hanging the test.
-    dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC));
+    wait_for(&done, 5);
     release_model(model);
     return NULL;
 }
 
 int main(void) {
     Model a = {.lease = PTHREAD_MUTEX_INITIALIZER}, b = {.lease = PTHREAD_MUTEX_INITIALIZER};
-    ready = dispatch_semaphore_create(0);
-    done = dispatch_semaphore_create(0);
     pthread_t worker;
     assert(acquire_model(&a));
     assert(!pthread_create(&worker, NULL, hold, &b));
-    dispatch_semaphore_wait(ready, DISPATCH_TIME_FOREVER);
+    wait_for(&ready, 60);
+    assert(ready);
     assert(!acquire_model(&b));
-    dispatch_semaphore_signal(done);
+    set(&done);
     assert(!pthread_join(worker, NULL));
     assert(acquire_model(&b));
     release_model(&b);
     release_model(&a);
-    dispatch_release(done);
-    dispatch_release(ready);
 }

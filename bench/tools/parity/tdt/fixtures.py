@@ -14,10 +14,10 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.append(str(HERE.parents[2] / "shared"))
-from paths import MODELS, PROBE, STOCK, UPSTREAM
+from paths import GPU, MODELS, PROBE, REFERENCES, STOCK, SUFFIX, UPSTREAM
 from paths import NATIVE as BUILDS
 
-NATIVE = BUILDS / "libtranscribe.dylib"
+NATIVE = BUILDS / f"libtranscribe{SUFFIX}"
 MODEL = MODELS / "tdt.gguf"
 COMMIT = "fcdf11ce393741db1bf7a84c9d3b6d74c6684866"
 REVISION = "d8d8c32cb2017c57e5307767343e97870f8a7f53"

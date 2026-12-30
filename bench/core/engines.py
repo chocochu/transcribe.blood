@@ -17,7 +17,7 @@ from pathlib import Path
 from core import config
 from core.datasets import seconds, write_wav
 
-from check import check_library, sha
+from check import SONAME, check_library, sha
 from files import resident
 from paths import STOCK
 
@@ -37,7 +37,7 @@ def prepare(entry, directory):
     if path != STOCK:
         directory.mkdir()
         # Apps load the library by this name.
-        copy = directory / ("libtranscribe.0.6.dylib" if use == "library" else path.name)
+        copy = directory / (SONAME if use == "library" else path.name)
         path = Path(shutil.copy2(path.resolve(strict=True), copy))
         if use == "library":
             check_library(path)

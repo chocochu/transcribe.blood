@@ -21,6 +21,7 @@ from check import (
     check_library,
     check_source,
     loaded_images,
+    loader,
     model_hash,
     sha,
 )
@@ -123,7 +124,7 @@ def resident(client, library, model, lang, audio, *, stream=False, gpu=False):
     env = {
         k: v for k, v in os.environ.items() if not k.startswith(("DYLD_", "TRANSCRIBE_", "PHASE0_", "GGML_"))
     }
-    env.update(DYLD_PRINT_LIBRARIES="1", DYLD_LIBRARY_PATH=str(library.parent))
+    env.update(loader(library))
     if gpu:
         env["PHASE0_METAL" if library == PROBE else "TRANSCRIBE_BLOOD_GPU_TIMES"] = "1"
     args = [client, model, lang, "stream" if stream else "offline"]

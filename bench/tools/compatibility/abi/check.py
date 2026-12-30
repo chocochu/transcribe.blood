@@ -4,6 +4,7 @@ import argparse
 import difflib
 import json
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -12,14 +13,14 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.append(str(HERE.parents[2] / "shared"))
+from paths import GPU, LINUX, STOCK, UPSTREAM
 from paths import MODELS as WEIGHTS
-from paths import STOCK, UPSTREAM
 
 INCLUDE = UPSTREAM / "include"
 REVISION = "fcdf11ce393741db1bf7a84c9d3b6d74c6684866"
 MODELS = {name: WEIGHTS / f"{name}.gguf" for name in ("unified", "tdt", "whisper", "vad")}
 MODELS["qwen"] = WEIGHTS / "hk17.gguf"
-CLANG = ["clang", "-std=c11", "-Wall", "-Wextra", "-Werror"]
+CLANG = ["clang", "-std=c11", "-Wall", "-Wextra", "-Werror", *(["-D_GNU_SOURCE"] if LINUX else [])]
 
 
 def schema(directory):
@@ -114,19 +115,33 @@ def audio(case):
     return struct.pack("<ii", len(a), len(b)) + a.tobytes() + b.tobytes()
 
 
+def exported(library):
+    """The functions a library offers and the name it is loaded by."""
+    if LINUX:
+        table = subprocess.check_output(["nm", "-D", "--defined-only", library], text=True)
+        names = [line.split()[-1] for line in table.splitlines()]
+        (name,) = re.findall(
+            r"\(SONAME\).*\[(.+)\]", subprocess.check_output(["readelf", "-d", library], text=True)
+        )
+        return {n for n in names if n.startswith("transcribe_")}, name
+    names = subprocess.check_output(["nm", "-arch", "arm64", "-gUj", library], text=True).splitlines()
+    lines = subprocess.check_output(["otool", "-arch", "arm64", "-L", library], text=True).splitlines()
+    return {n[1:] for n in names if n.startswith("_transcribe_")}, lines[1].strip()
+
+
 def probe(directory, library, include, functions, args, expected=None):
     print(f"Checking {library}", flush=True)
-    names = subprocess.check_output(["nm", "-arch", "arm64", "-gUj", library], text=True).splitlines()
-    exports = {n[1:] for n in names if n.startswith("_transcribe_")}
+    exports, install = exported(library)
     if functions != exports:
         raise SystemExit(f"missing {sorted(functions - exports)}\nextra {sorted(exports - functions)}")
-    install = (
-        subprocess.check_output(["otool", "-arch", "arm64", "-L", library], text=True).splitlines()[1].strip()
-    )
-    if install != "@rpath/libtranscribe.0.6.dylib (compatibility version 0.6.0, current version 0.6.0)":
-        raise SystemExit(f"unexpected dylib metadata: {install}")
+    expected_install = "@rpath/libtranscribe.0.6.dylib (compatibility version 0.6.0, current version 0.6.0)"
+    if LINUX:
+        # transcribe.cpp's package has no version in the name. A build from source does.
+        expected_install = "libtranscribe.so" if library == STOCK else "libtranscribe.so.0.6"
+    if install != expected_install:
+        raise SystemExit(f"unexpected library name: {install}")
     binary = directory / "probe"
-    subprocess.run([*CLANG, "-I", include, "-I", directory, HERE / "abi.c", "-o", binary], check=True)
+    subprocess.run([*CLANG, "-I", include, "-I", directory, HERE / "abi.c", "-o", binary, *(["-lm"] if LINUX else [])], check=True)
     results, failed = {}, []
     for case in ["abi", "mask", *args.models]:
         cmd = [binary, library, case]
@@ -137,7 +152,7 @@ def probe(directory, library, include, functions, args, expected=None):
             cmd.extend([MODELS[case], args.backend])
             if not args.metadata_only and case != "vad":
                 pcm = audio(case)
-        cpu = case == "mask" or (case in MODELS and args.backend != "metal")
+        cpu = case == "mask" or (case in MODELS and args.backend != GPU)
         env = {**os.environ, "TRANSCRIBE_BACKENDS": "cpu" if cpu else "all"}
         run = subprocess.run(cmd, cwd=directory, env=env, input=pcm, stdout=subprocess.PIPE, check=False)
         if run.returncode:
@@ -162,7 +177,7 @@ def probe(directory, library, include, functions, args, expected=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("library", nargs="?", type=Path, help="candidate dylib (omit for stock only)")
+    parser.add_argument("library", nargs="?", type=Path, help="candidate library (omit for stock only)")
     parser.add_argument(
         "--include", type=Path, help="candidate include directory for declaration/layout checks"
     )
@@ -173,14 +188,14 @@ def main():
         "--metadata-only", action="store_true", help="inspect model headers without inference"
     )
     parser.add_argument(
-        "--backend", choices=["cpu", "metal"], default="metal", help="model backend (default Metal)"
+        "--backend", choices=["cpu", GPU], default=GPU, help="model backend (default the GPU)"
     )
     parser.add_argument(
         "--snapshot", type=Path, help="save stock observations, or read them when testing a candidate"
     )
     args = parser.parse_args()
     if args.include and not args.library:
-        parser.error("--include needs a candidate dylib")
+        parser.error("--include needs a candidate library")
     if args.metadata_only:
         # The optional Silero checkpoint is independent of the ASR model set.
         args.models = args.models or [m for m in MODELS if m != "vad"]

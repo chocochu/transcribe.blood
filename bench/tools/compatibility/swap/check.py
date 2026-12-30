@@ -17,12 +17,15 @@ from typing import NamedTuple
 
 HERE = Path(__file__).resolve().parent
 COMMIT = "fcdf11ce393741db1bf7a84c9d3b6d74c6684866"
-SONAME = "libtranscribe.0.6.dylib"
-INSTALL = f"@rpath/{SONAME} (compatibility version 0.6.0, current version 0.6.0)"
 
 sys.path.insert(0, str(HERE.parents[3]))
 from bench.shared import corpus
-from bench.shared.paths import MODELS, PROBE, ROOT, STOCK, UPSTREAM
+from bench.shared.paths import GPU, LINUX, MODELS, PROBE, ROOT, STOCK, UPSTREAM
+
+# The name an app linked against transcribe.cpp looks for. Its Linux package has no version in it.
+SONAME = "libtranscribe.so" if LINUX else "libtranscribe.0.6.dylib"
+INSTALL = SONAME if LINUX else f"@rpath/{SONAME} (compatibility version 0.6.0, current version 0.6.0)"
+OWN_INSTALL = "libtranscribe.so.0.6" if LINUX else INSTALL
 
 BINDING = UPSTREAM / "bindings/python/src"
 
@@ -96,6 +99,11 @@ def check_source():
 
 
 def links(path):
+    """What a library calls itself, if it is one, then everything it links."""
+    if LINUX:
+        found = subprocess.check_output(["readelf", "-d", path], text=True)
+        names = re.findall(r"\((SONAME|NEEDED)\).*\[(.+)\]", found)
+        return [n for _, n in sorted(names, key=lambda n: n[0] != "SONAME")]
     lines = subprocess.check_output(["otool", "-L", path], text=True).splitlines()
     return [line.strip() for line in lines[1:]]
 
@@ -105,8 +113,9 @@ def check_library(lib):
     if not alias.is_file() or not alias.samefile(lib):
         raise ValueError(f"{alias} must resolve to {lib} for an existing stock-linked app")
     entries = links(lib)
-    if not entries or entries[0] != INSTALL:
-        raise ValueError(f"{lib}: expected {INSTALL}, got {entries[:1]}")
+    expected = INSTALL if lib in (STOCK, PROBE) else OWN_INSTALL
+    if not entries or entries[0] != expected:
+        raise ValueError(f"{lib}: expected {expected}, got {entries[:1]}")
     if lib != STOCK:
         if sha(lib) == sha(STOCK):
             raise ValueError("Candidate is a copy of stock")
@@ -115,18 +124,30 @@ def check_library(lib):
                 raise ValueError(f"Unexpected candidate dependency: {entry}")
 
 
+def loader(lib):
+    """Settings that make an app load this library and log everything it loads."""
+    if LINUX:
+        paths = [str(lib.parent), *filter(None, [os.environ.get("LD_LIBRARY_PATH")])]
+        return {"LD_DEBUG": "files", "LD_LIBRARY_PATH": ":".join(paths)}
+    return {"DYLD_PRINT_LIBRARIES": "1", "DYLD_LIBRARY_PATH": str(lib.parent)}
+
+
+LOADED = r"^\s*\d+:\s+calling init: (/.+)$" if LINUX else r"^dyld\[\d+\]: (?:<[^>]+> )?(/.+)$"
+
+
 def loaded_images(log, lib):
-    # Check what dyld actually mapped, including transitive dependencies and dlopen.
-    names = re.findall(r"^dyld\[\d+\]: (?:<[^>]+> )?(/.+)$", log, re.MULTILINE)
+    # Check what the loader actually mapped, including transitive dependencies and dlopen.
+    names = re.findall(LOADED, log, re.MULTILINE)
     images = [
         Path(name).resolve() for name in names if Path(name).name.startswith(("libtranscribe", "libggml"))
     ]
     engines = [p for p in images if p.name.startswith("libtranscribe")]
     ggml = [p for p in images if p.name.startswith("libggml")]
     if engines != [lib.resolve()]:
-        raise ValueError(f"Expected exactly {lib.resolve()} from dyld, got {engines}")
+        raise ValueError(f"Expected exactly {lib.resolve()} from the loader, got {engines}")
     if lib in (STOCK, PROBE):
-        if not ggml or any(not p.is_relative_to((lib.parents[1] / "ggml").resolve()) for p in ggml):
+        home = lib.parent if LINUX else lib.parents[1] / "ggml"
+        if not ggml or any(not p.is_relative_to(home.resolve()) for p in ggml):
             raise ValueError(f"Stock did not load its local ggml libraries: {ggml}")
     elif ggml:
         raise ValueError(f"Candidate loaded ggml: {ggml}")
@@ -137,22 +158,23 @@ def launch(client, lib, backend, case, model, pcm, cwd):
     env = {
         k: v for k, v in os.environ.items() if not k.startswith(("DYLD_", "TRANSCRIBE_", "GGML_", "PYTHON"))
     }
-    env["DYLD_PRINT_LIBRARIES"] = "1"
+    env.update(loader(lib))
+    if lib == STOCK:
+        env.pop("DYLD_LIBRARY_PATH", None)  # Its own path must be enough.
     if backend == "cpu":
         env["GGML_METAL_DEVICES"] = "0"
     command = [client]
     if client.suffix == ".py":
         command = [sys.executable, "-B", "-P", "-S", client]
         env.update(PYTHONPATH=str(BINDING), TRANSCRIBE_LIBRARY=str(lib))
-    elif lib != STOCK:
-        env["DYLD_LIBRARY_PATH"] = str(lib.parent)
+        env.pop("DYLD_LIBRARY_PATH", None)
     args = [model, case.language, case.timestamps, case.mode, backend, str(len(pcm) // 4)]
     proc = subprocess.run(
         [*command, *args], input=pcm, capture_output=True, env=env, cwd=cwd, timeout=300, check=False
     )
     log = proc.stderr.decode(errors="replace")
     if proc.returncode:
-        details = "\n".join(line for line in log.splitlines() if not line.startswith("dyld["))
+        details = "\n".join(line for line in log.splitlines() if not re.match(r"dyld\[|\s*\d+:\t", line))
         raise ValueError(f"exit {proc.returncode}\n{(details or log)[-1500:]}")
     images = loaded_images(log, lib)
     result = json.loads(proc.stdout.decode(errors="replace"))
@@ -169,7 +191,7 @@ def launch(client, lib, backend, case, model, pcm, cwd):
 def validate(r, case, backend, frozen):
     if r["version"] != "0.6.0" or not r["commit"] or r["missing"] != 3:
         raise ValueError("Wrong native version, missing commit metadata or wrong missing-model status")
-    if r["backend"].lower() not in ({"cpu"} if backend == "cpu" else {"metal", "mtl0"}):
+    if r["backend"].lower() not in ({"cpu"} if backend == "cpu" else {"metal", "mtl0", "cuda", "cuda0"}):
         raise ValueError(f"Unexpected backend: {r['backend']}")
     tm = r["timings"]
     if tm["load_ms"] <= 0 or not all(math.isfinite(v) and v >= 0 for v in tm.values()):
@@ -213,7 +235,7 @@ def compare(stock, result):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     target = parser.add_mutually_exclusive_group(required=True)
-    target.add_argument("--candidate", type=Path, help="Packaged libtranscribe.dylib, tested on Metal")
+    target.add_argument("--candidate", type=Path, help="Packaged library, tested on the GPU")
     target.add_argument("--reference", action="store_true", help="Only check the two stock clients on CPU")
     parser.add_argument("--tdt", type=Path, help="Also test Parakeet TDT 0.6B v3 Q8_0")
     parser.add_argument("--whisper", type=Path, help="Also test Whisper base Q8_0")
@@ -230,7 +252,7 @@ def main():
         if CASES[name].model not in models:
             parser.error(f"{name} requires --{CASES[name].model} MODEL")
     check_source()
-    backend = "cpu" if args.reference else "metal"
+    backend = "cpu" if args.reference else GPU
     steps = [("stock", STOCK)]
     if args.candidate:
         steps.extend([("candidate", args.candidate.absolute()), ("rollback", STOCK)])

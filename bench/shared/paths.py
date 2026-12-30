@@ -1,6 +1,11 @@
 """Where the benchmarks keep everything that stays out of Git."""
 
+import sys
 from pathlib import Path
+
+# The builds this computer can test.
+LINUX = sys.platform == "linux"
+GPU, SUFFIX = ("cuda", ".so") if LINUX else ("metal", ".dylib")
 
 ROOT = Path(__file__).resolve().parents[2]
 BENCH = ROOT / ".bench"
@@ -12,8 +17,8 @@ RESULTS = BENCH / "results"
 # transcribe.cpp v0.6.0: its source, builds and programs.
 CPP = BENCH / "cpp"
 UPSTREAM = CPP / "source"
-STOCK = CPP / "build/src/libtranscribe.dylib"
-PROBE = CPP / "probe/src/libtranscribe.dylib"
+STOCK = CPP / f"build/src/libtranscribe{SUFFIX}"
+PROBE = CPP / f"probe/src/libtranscribe{SUFFIX}"
 
 # Blood builds.
 NATIVE = ROOT / ".native/bin"

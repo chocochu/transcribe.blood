@@ -8,7 +8,7 @@ from typing import NamedTuple
 from core import metrics
 
 sys.path.append(str(Path(__file__).resolve().parents[2]))
-from bench.shared.paths import ROOT, STOCK
+from bench.shared.paths import ROOT, STOCK, SUFFIX
 
 FILE = ROOT / "bench/bench.toml"
 # What an engine must offer for each benchmark. Any one of these is enough.
@@ -73,6 +73,8 @@ def load(file=FILE):
 
 def path(text):
     p = Path(text).expanduser()
+    if p.suffix == ".dylib":
+        p = p.with_suffix(SUFFIX)
     return p if p.is_absolute() else ROOT / p
 
 
@@ -85,7 +87,7 @@ def pick(kind, table, name):
 def engine(settings, kind, name):
     """An engine from bench.toml, or the path of a build. Return only the part this benchmark uses."""
     if name not in settings["engines"] and path(name).is_file():
-        entry = {"library" if name.endswith(".dylib") else "replay": path(name)}
+        entry = {"library" if Path(name).suffix in (".dylib", ".so") else "replay": path(name)}
     else:
         entry = pick("engine", settings["engines"], name)
     use = next((n for n in NEEDS[kind] if n in entry), None)

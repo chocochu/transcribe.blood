@@ -602,9 +602,9 @@ static void model_tests(const char *family, const char *path, const char *backen
     }
     api.model_free(m);
     if (same(backend, "metadata")) {
-        CHECK(!api.backend_available(TRANSCRIBE_BACKEND_METAL));
+        CHECK(!api.backend_available(GPU_BACKEND));
         api.model_load_params_init(&load);
-        load.backend = TRANSCRIBE_BACKEND_METAL;
+        load.backend = GPU_BACKEND;
         reject_load(path, &load, TRANSCRIBE_ERR_BACKEND);
         if (!api.backend_available(TRANSCRIBE_BACKEND_CPU)) {
             load.backend = TRANSCRIBE_BACKEND_CPU;
@@ -619,7 +619,7 @@ static void model_tests(const char *family, const char *path, const char *backen
     CHECK(pcm && fread(pcm, sizeof(float), n[0] + n[1], stdin) == (size_t)(n[0] + n[1]));
     OK(init_backends_ex(NULL));
     api.model_load_params_init(&load);
-    load.backend = same(backend, "metal") ? TRANSCRIBE_BACKEND_METAL : TRANSCRIBE_BACKEND_CPU;
+    load.backend = same(backend, GPU_KIND) ? GPU_BACKEND : TRANSCRIBE_BACKEND_CPU;
     CHECK(api.backend_available(load.backend));
     for (int i = 0; i < api.device_count(); ++i) {
         INIT(device_info, d);

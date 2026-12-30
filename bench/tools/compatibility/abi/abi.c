@@ -1,5 +1,6 @@
 // Compile as C11. The generated schema comes only from the pinned public headers.
 #include <transcribe/extensions.h>
+#include "../../../shared/platform.h"
 #include <dlfcn.h>
 #include <limits.h>
 #include <math.h>
@@ -73,7 +74,7 @@ static void devices(bool restricted) {
     if (restricted) {
         transcribe_status st = api.init_backends_ex(NULL);
         CHECK(api.allowed_backends() == TRANSCRIBE_BACKEND_MASK_CPU);
-        CHECK(!api.backend_available(TRANSCRIBE_BACKEND_METAL));
+        CHECK(!api.backend_available(GPU_BACKEND));
         CHECK(st == (api.device_count() ? TRANSCRIBE_OK : TRANSCRIBE_ERR_BACKEND));
         return;
     }
@@ -92,7 +93,7 @@ static void devices(bool restricted) {
     INVALID(device_get_info(NULL, &d));
     INVALID(device_get_info(POISON, &d));
     INVALID(device_get_info(api.device_get(0), NULL));
-    bool cpu = false, metal = false;
+    bool cpu = false, gpu = false;
     for (int i = 0; i < count; ++i) {
         transcribe_device_t h = api.device_get(i);
         CHECK(h && h == api.device_get(i));
@@ -106,13 +107,13 @@ static void devices(bool restricted) {
         OK(device_get_info(h, &d));
         CHECK(d.name && *d.name && d.description && d.kind && *d.kind);
         cpu |= same(d.kind, "cpu");
-        metal |= same(d.kind, "metal");
+        gpu |= same(d.kind, GPU_KIND);
     }
     CHECK(cpu == api.backend_available(TRANSCRIBE_BACKEND_CPU));
     CHECK(cpu == api.backend_available(TRANSCRIBE_BACKEND_CPU_ACCEL));
-    CHECK(metal == api.backend_available(TRANSCRIBE_BACKEND_METAL));
+    CHECK(gpu == api.backend_available(GPU_BACKEND));
     CHECK(!api.backend_available(TRANSCRIBE_BACKEND_VULKAN));
-    CHECK(!api.backend_available(TRANSCRIBE_BACKEND_CUDA) && !api.backend_available(TRANSCRIBE_BACKEND_ROCM));
+    CHECK(!api.backend_available(OTHER_BACKEND) && !api.backend_available(TRANSCRIBE_BACKEND_ROCM));
     api.backend_init_params_init(&p);
     p.allowed_backends = TRANSCRIBE_BACKEND_MASK_CPU;
     EXPECT(init_backends_ex(&p), TRANSCRIBE_ERR_BACKEND);
@@ -328,7 +329,7 @@ static void vad_tests(const char *path, const char *backend) {
     CHECK(same(d.kind, "cpu") && api.backend_available(TRANSCRIBE_BACKEND_CPU));
     // This probe runs with TRANSCRIBE_BACKENDS=cpu. An explicit GPU
     // request must fail instead of silently returning a CPU detector.
-    load.backend = TRANSCRIBE_BACKEND_METAL;
+    load.backend = GPU_BACKEND;
     reject_load(path, &load, TRANSCRIBE_ERR_BACKEND);
     load.backend = TRANSCRIBE_BACKEND_AUTO;
     load.device = api.model_device(m);
@@ -404,6 +405,9 @@ int main(int argc, char **argv) {
 #define BIND(n) api.n = (__typeof__(api.n))dlsym(lib, "transcribe_" #n); CHECK(api.n);
     SYMBOLS(BIND)
     api.log_set(logger, logs);
+#ifdef __linux__
+    if (!same(argv[2], "abi") && !same(argv[2], "mask")) OK(init_backends_default());
+#endif
     if (same(argv[2], "abi")) basic(argv[3]);
     else if (same(argv[2], "mask")) devices(true);
     else if (same(argv[2], "vad")) { CHECK(argc == 5); vad_tests(argv[3], argv[4]); }

@@ -44,6 +44,7 @@ enum { CUDA_ERROR_OUT_OF_MEMORY = 2, CUDA_ERROR_NO_BINARY_FOR_GPU = 209 };
     X(cuInit, (unsigned)) \
     X(cuDeviceGetCount, (int *)) \
     X(cuDeviceGet, (CUdevice *, int)) \
+    X(cuDeviceGetName, (char *, int, CUdevice)) \
     X(cuDevicePrimaryCtxRetain, (CUcontext *, CUdevice)) \
     X(cuDevicePrimaryCtxRelease_v2, (CUdevice)) \
     X(cuCtxSetCurrent, (CUcontext)) \
@@ -278,6 +279,27 @@ static void load_driver(void) {
     }
     DRIVER(X)
 #undef X
+}
+
+// Used by the C library to list the GPU without opening a model. Every output is optional.
+bool asr_gpu_info(char *name, size_t size, uint64_t *total, uint64_t *available) {
+    pthread_once(&driver_once, load_driver);
+    int count = 0;
+    CUdevice device;
+    if (driver_error[0] || cuInit(0) || cuDeviceGetCount(&count) || !count || cuDeviceGet(&device, 0)) return false;
+    if (name && cuDeviceGetName(name, (int)size, device)) return false;
+    if (total) {
+        CUcontext context;
+        size_t unused = 0, all = 0;
+        if (cuDevicePrimaryCtxRetain(&context, device)) return false;
+        bool ok = !cuCtxSetCurrent(context) && !cuMemGetInfo_v2(&unused, &all);
+        cuCtxSetCurrent(NULL);
+        cuDevicePrimaryCtxRelease_v2(device);
+        if (!ok) return false;
+        *total = all;
+        *available = unused;
+    }
+    return true;
 }
 
 uint64_t asr_open(void) {

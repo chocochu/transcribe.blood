@@ -13,10 +13,12 @@ from pathlib import Path
 
 from fixtures import (
     COMMIT,
+    GPU,
     HERE,
     MODEL,
     NATIVE,
     PROBE,
+    REFERENCES,
     SHORT,
     STOCK,
     UPSTREAM,
@@ -32,6 +34,8 @@ from score import align
 
 GOLDEN = HERE / "golden.jsonl"
 METAL_GOLDEN = HERE / "metal.jsonl"
+# CUDA results are captured from transcribe.cpp on the machine under test.
+GPU_GOLDEN = METAL_GOLDEN if GPU == "metal" else REFERENCES / "tdt" / f"{GPU}.jsonl"
 THREADS = 2
 REQUEST = {"timestamps": "token"}
 CEILINGS = ("auto", "none", "segment", "word")
@@ -222,8 +226,8 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--capture", type=Path, help="Freeze stock output in a NEW file")
     p.add_argument("--expected", type=Path, help="Override the stock JSONL for the requested backend")
-    p.add_argument("--native", nargs="?", const=NATIVE, type=Path, help="Test the native dylib on Metal")
-    p.add_argument("--metal", action="store_true", help="Use stock Metal (default stock CPU)")
+    p.add_argument("--native", nargs="?", const=NATIVE, type=Path, help="Test the native library on the GPU")
+    p.add_argument("--gpu", "--metal", action="store_true", help="Use stock on the GPU (default stock CPU)")
     p.add_argument("--case", help="Check one speech or silence case by ID")
     args = p.parse_args()
     if args.capture and (args.native or args.case):
@@ -238,7 +242,7 @@ def main():
     audio = recordings()
     if args.case and args.case not in audio and args.case not in {f"hint-{k}" for k in CEILINGS}:
         p.error(f"Unknown standalone case {args.case}")
-    backend = "metal" if args.native or args.metal else "cpu"
+    backend = GPU if args.native or args.gpu else "cpu"
     with open_session(args.native or STOCK, backend) as (tc, session):
         rows = corpus(list(observations(tc, session, audio, args.case)))
     accuracy(rows)
@@ -250,7 +254,7 @@ def main():
             f.write(data)
         print(f"Captured {len(rows)} stock {backend} cases in {args.capture}")
     else:
-        expected = read_rows(args.expected or (METAL_GOLDEN if backend == "metal" else GOLDEN))
+        expected = read_rows(args.expected or (GPU_GOLDEN if backend == GPU else GOLDEN))
         if args.case:
             expected = {args.case: expected[args.case]}
         check(expected, rows)

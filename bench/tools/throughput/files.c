@@ -57,6 +57,9 @@ int main(int argc, char **argv) {
         cpu = clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID) - cpu;
         struct rusage usage;
         if (!text || getrusage(RUSAGE_SELF, &usage) != 0) return 2;
+#ifdef __linux__
+        usage.ru_maxrss *= 1024; // Reported in KiB there.
+#endif
         const char *lang = tb_detected(d);
         struct transcribe_timings t;
         transcribe_timings_init(&t);

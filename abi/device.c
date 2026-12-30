@@ -1,17 +1,16 @@
-#import <Foundation/Foundation.h>
-#import <Metal/Metal.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include "internal.h"
 
-// ASR uses the system default Metal device. Silero runs on the CPU and
-// can be loaded without probing the Metal driver.
+// ASR uses the system default GPU. Silero runs on the CPU and can be loaded
+// without probing the GPU driver.
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_once_t initialize = PTHREAD_ONCE_INIT;
 static pthread_once_t parse_env = PTHREAD_ONCE_INIT;
 static uint32_t env_mask = TRANSCRIBE_BACKEND_MASK_ALL;
 static uint32_t allowed = TRANSCRIBE_BACKEND_MASK_ALL;
 static bool fixed;
-static id<MTLDevice> gpu;
+static bool has_gpu;
 static struct transcribe_device {
     char description[256];
 } device, cpu = { "Silero VAD (CPU)" };
@@ -51,7 +50,7 @@ uint32_t transcribe_allowed_backends(void) {
     return mask;
 }
 
-// Fix the process mask on a CPU-only query too, without starting Metal.
+// Fix the process mask on a CPU-only query too, without starting the GPU.
 static uint32_t register_backends(void) {
     pthread_mutex_lock(&lock);
     if (!fixed) {
@@ -67,17 +66,25 @@ transcribe_device_t cpu_device(void) {
     return &cpu;
 }
 
+#ifndef __APPLE__
+// In the CUDA bridge. The driver is only loaded here and by a model.
+bool asr_gpu_info(char *name, size_t size, uint64_t *total, uint64_t *available);
+
+bool find_gpu(char *description, size_t size) { return asr_gpu_info(description, size, NULL, NULL); }
+
+void describe_gpu(struct transcribe_device_info *info) {
+    info->device_type = TRANSCRIBE_DEVICE_TYPE_GPU;
+    asr_gpu_info(NULL, 0, &info->memory_total, &info->memory_free);
+}
+#endif
+
 static void discover(void) {
-    if (!(register_backends() & TRANSCRIBE_BACKEND_MASK_METAL)) return;
-    @autoreleasepool {
-        gpu = MTLCreateSystemDefaultDevice();
-        if (gpu) strlcpy(device.description, gpu.name.UTF8String, sizeof device.description);
-    }
+    if (register_backends() & GPU_MASK) has_gpu = find_gpu(device.description, sizeof device.description);
 }
 
 int transcribe_device_count(void) {
     pthread_once(&initialize, discover);
-    return gpu ? 2 : 1;
+    return has_gpu ? 2 : 1;
 }
 
 transcribe_device_t transcribe_device_get(int index) {
@@ -92,9 +99,9 @@ bool transcribe_backend_available(transcribe_backend_request request) {
         register_backends();
         return true;
     }
-    if (request != TRANSCRIBE_BACKEND_METAL) return false;
+    if (request != GPU_BACKEND) return false;
     pthread_once(&initialize, discover);
-    return gpu != nil;
+    return has_gpu;
 }
 
 Status transcribe_device_get_info(transcribe_device_t d, struct transcribe_device_info *out) {
@@ -108,12 +115,8 @@ Status transcribe_device_get_info(transcribe_device_t d, struct transcribe_devic
         return TRANSCRIBE_OK;
     }
     if (d != &device || d != transcribe_device_get(0)) return TRANSCRIBE_ERR_INVALID_ARG;
-    uint64_t total = gpu.recommendedMaxWorkingSetSize, used = gpu.currentAllocatedSize;
-    struct transcribe_device_info info = {
-        .name = "MTL0", .kind = "metal", .description = d->description,
-        .device_type = gpu.hasUnifiedMemory ? TRANSCRIBE_DEVICE_TYPE_IGPU : TRANSCRIBE_DEVICE_TYPE_GPU,
-        .memory_total = total, .memory_free = used < total ? total - used : 0,
-    };
+    struct transcribe_device_info info = { .name = GPU_NAME, .kind = GPU_KIND, .description = d->description };
+    describe_gpu(&info);
     WRITE(out, info);
     return TRANSCRIBE_OK;
 }
