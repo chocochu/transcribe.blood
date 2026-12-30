@@ -9,6 +9,9 @@ test "Unified rejects incomplete headers and unsupported graph options" {
     for key in ["stt.frontend.cmvn", "stt.parakeet.encoder.spk_kernel_layers", "stt.parakeet.prompt.hidden"] {
         assert (try check_unified_options([key.clone()])).is_err()
     }
+    let ultra = ["stt.parakeet.tdt.symbol_budget", "stt.parakeet.vad.hidden", "stt.parakeet.segmenter.max_segment_seconds"]
+    check_unified_options(ultra, true)?
+    assert (try check_unified_options(ultra, true, true)).is_err()
 }
 
 // A standalone GGUF containing just the streaming menu under test.

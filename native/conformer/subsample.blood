@@ -49,7 +49,9 @@ priv fn subsample(g: metal.Gpu, file: metal.Buf, model: weights.Parakeet, mel: m
                    [(w + 63) / 64, h, 1], [64, 1, 1])?
         spatial_product(e, parameter(file, model, "$prefix.0.weight")?, scratch.view(), image.view(), 9, c, h * w)?
         for layer in [2u32, 5] {
-            let shape = [c, w, h]
+            // One padding row past the audio, after the last pointwise bias.
+            let edge = layer == 5 && model.kestrel_masking && start + frames == t.frames && frames % 4 == 0
+            let shape = [c, w, h, if edge { h + 1 } else { h }]
             w /= 2
             h = (h + 1) / 2
             e.dispatch("pk_spatial", [image.view(), parameter(file, model, "$prefix.${layer - 2}.bias")?,

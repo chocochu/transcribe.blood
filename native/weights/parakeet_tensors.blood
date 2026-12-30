@@ -72,3 +72,13 @@ priv fn check_rnnt(tensors: Map<str, Tensor>, hp: ParakeetConfig, extra: u32) fa
     affine(tensors, "joint.pred", h, hp.joint_hidden)?
     affine(tensors, "joint.out", hp.joint_hidden, hp.pred_vocab + extra)?
 }
+
+priv fn check_speech_head(tensors: Map<str, Tensor>, hp: ParakeetConfig, s: Segmenter) fails { transcribe.Error } {
+    let h = s.hidden
+    require_tensor(tensors, "vad.proj.weight", [1, hp.enc_d_model, h])?
+    require_tensor(tensors, "vad.proj.bias", [h])?
+    require_tensor(tensors, "vad.ctx.weight", [s.kernel, h, h])?
+    require_tensor(tensors, "vad.ctx.bias", [h])?
+    require_tensor(tensors, "vad.out.weight", [1, h])?
+    require_tensor(tensors, "vad.out.bias", [1])?
+}

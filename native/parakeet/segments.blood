@@ -1,0 +1,121 @@
+namespace parakeet
+
+/// Speech or silence from start to end, in seconds.
+@derive(Copy, Eq)
+priv struct Region { priv start: f64, priv end: f64 }
+
+/// Samples to decode as one independent recording.
+@derive(Copy, Eq)
+priv struct Span { priv start: u64, priv len: u64 }
+
+// Below two mel hops there is no variance to normalize with.
+priv const MIN_SAMPLES: u64 = 320
+
+// Python's round(), which the reference uses for every sample position.
+priv fn round_even(x: f64) -> u64 {
+    let whole = x.floor()
+    let n = whole.to_u64()
+    let rest = x - whole
+    if rest > 0.5 || (rest == 0.5 && n % 2 == 1) { n + 1 } else { n }
+}
+
+priv fn samples(seconds: f64) -> u64 { round_even(seconds * transcribe.SAMPLE_RATE.to_f64()) }
+
+priv fn speech_regions(s: weights.Segmenter, probs: [f32]) -> Vec<Region> {
+    let frame: f64 = 160.0 / 16000.0 * 8.0
+    let regions: Vec<Region> = []
+    let first: Option<u64> = .None
+    for i in 0..=probs.len() {
+        let speaking = i < probs.len() && probs[i] >= s.threshold
+        if speaking {
+            if first.is_none() { first = .Some(i) }
+            continue
+        }
+        let from = first.take() ?? continue
+        let start = from.to_f64() * frame
+        let end = i.to_f64() * frame
+        let n = regions.len()
+        if n > 0 && start - regions[n - 1].end < s.min_gap {
+            regions[n - 1].end = end
+        } else {
+            regions.push(Region { start, end })
+        }
+    }
+    [r for r in regions if r.end - r.start >= s.min_speech]
+}
+
+priv fn pauses(s: weights.Segmenter, speech: [Region], duration: f64) -> Vec<Region> {
+    // Frame multiples can put an exact pause just below its nominal length.
+    let least = s.min_pause - 1.0e-6
+    let found: Vec<Region> = []
+    let previous: f64 = 0.0
+    for r in speech {
+        if r.start - previous >= least { found.push(Region { start: previous, end: r.start }) }
+        previous = std.f64.max(previous, r.end)
+    }
+    if duration - previous >= least { found.push(Region { start: previous, end: duration }) }
+    found
+}
+
+// Prefer the last pause that fits inside the limits, then the last one
+// centered inside them, then a hard cut.
+priv fn next_cut(s: weights.Segmenter, found: [Region]) -> f64 {
+    let whole: Option<f64> = .None
+    let centered: Option<f64> = .None
+    for r in found {
+        let middle = (r.start + r.end) / 2.0
+        if r.start >= s.min_segment && r.end <= s.max_segment { whole = .Some(middle) }
+        if middle >= s.min_segment && middle <= s.max_segment { centered = .Some(middle) }
+    }
+    whole ?? centered ?? s.max_segment
+}
+
+priv fn has_speech(regions: [Region], seconds: f64) -> bool {
+    for r in regions {
+        if r.end > 0.0 && r.start < seconds { return true }
+    }
+    false
+}
+
+/// Cuts long audio at pauses, one scanned block at a time. Regions are
+/// relative to the first sample not yet assigned to a segment.
+priv struct Cutter {
+    priv regions: Vec<Region> = []
+    priv start: u64 = 0
+    priv carry: u64 = 0
+    priv spans: Vec<Span> = []
+}
+
+priv fn add_block(mut c: Cutter, s: weights.Segmenter, speech: [Region], len: u64) {
+    let rate = transcribe.SAMPLE_RATE.to_f64()
+    let offset = c.carry.to_f64() / rate
+    let duration = len.to_f64() / rate
+    for r in speech {
+        c.regions.push(Region { start: r.start + offset, end: std.f64.min(r.end, duration) + offset })
+    }
+    c.carry += len
+    let cap = samples(s.max_segment)
+    while c.carry > cap {
+        let cut = samples(next_cut(s, pauses(s, c.regions, c.carry.to_f64() / rate)))
+        let seconds = cut.to_f64() / rate
+        if has_speech(c.regions, seconds) { c.spans.push(Span { start: c.start, len: cut }) }
+        c.start += cut
+        c.carry -= cut
+        c.regions = [Region { start: std.f64.max(r.start - seconds, 0.0), end: r.end - seconds }
+                     for r in c.regions if r.end > seconds]
+    }
+}
+
+priv fn finish_cuts(move c: Cutter) -> Vec<Span> {
+    let seconds = c.carry.to_f64() / transcribe.SAMPLE_RATE.to_f64()
+    if c.start == 0 || (c.carry >= MIN_SAMPLES && has_speech(c.regions, seconds)) {
+        c.spans.push(Span { start: c.start, len: c.carry })
+    }
+    c.spans
+}
+
+// Keep half a second behind a full block so the last scan is never tiny.
+priv fn block_size(s: weights.Segmenter, remaining: u64) -> u64 {
+    let full = samples(s.scan_block)
+    if remaining <= full { remaining } else { std.num.min(full, remaining - samples(0.5)) }
+}

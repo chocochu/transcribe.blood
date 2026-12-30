@@ -291,3 +291,24 @@ test "TDT zero duration keeps point timestamps, advances stuck blanks and caps r
         }
     }
 }
+
+test "a global symbol budget lets one frame repeat and ends the whole call" {
+    provide { metal.Api } {
+        let net = toy()
+        net.durations = [0, 2]
+        net.global_budget = true
+        net.out.weight = Vec.filled(10, 0.0)
+        net.out.bias = [1.0, 1.0, 1.0, 9.0, 9.0]
+        let stop = Atomic.new(0u32)
+        let trace = weights.Trace {}
+        let s = new_state(net)
+        decode(net, mut s, [0.0; 4], stop, mut trace)?
+        assert s.emissions.len() == 20
+        for token in s.emissions { assert token.frame == 0 }
+        // Blanks spend the budget too, but one per frame never exhausts it.
+        net.out.bias = [0.0, 0.0, 5.0, 9.0, 9.0]
+        let blank = new_state(net)
+        decode(net, mut blank, [0.0; 40], stop, mut trace)?
+        assert blank.ids.is_empty() && blank.frame == 20
+    }
+}

@@ -61,6 +61,7 @@ The first run downloads the selected model from Hugging Face and verifies its SH
 | Choose a model | Command | Download |
 | --- | --- | ---: |
 | English · [Parakeet Unified EN][unified] | `transcribe -m parakeet recording.wav` | 731 MB |
+| 25 European languages · [Parakeet Ultra][ultra] | `transcribe -m parakeet-ultra recording.wav` | 740 MB |
 | Multilingual · [Qwen3-ASR 1.7B][qwen] | `transcribe -m qwen recording.wav` | 2.19 GB |
 | Cantonese and English · [Koelony HK v2.1][qwen-hk] | `transcribe -m qwen-hk -l yue recording.wav` | 2.19 GB |
 
@@ -152,7 +153,7 @@ Unmodified `transcribe.cpp` GGUF files (`Q8_0`, `F16`, or `F32`; Silero VAD uses
 | Family | Verified & benchmarked (`Q8_0`) | Additional supported variants *(unverified)* | Capabilities | Docs |
 | --- | --- | --- | --- | --- |
 | **Qwen3-ASR** | [`qwen3-asr-1.7b`][qwen] (base & [Koelony HK][qwen-hk]), `qwen3-asr-0.6b` | Compatible fine-tunes (`Q8_0`/`F16`/`F32`) | live dictation (400 ms), auto lang ID, offline | [bench/m2](bench/m2/README.md) · [bench/m4](bench/m4/README.md) |
-| **Parakeet** | [`unified-en-0.6b`][unified], [`tdt-0.6b-v3`][tdt] | `tdt-0.6b-v2`, `tdt-1.1b`, `rnnt-0.6b`, `rnnt-1.1b` (`Q8_0`/`F16`/`F32`) | buffered streaming (`unified`), token timestamps (C API), offline | [bench/m3](bench/m3/README.md) · [bench/tdt](bench/tdt/README.md) |
+| **Parakeet** | [`unified-en-0.6b`][unified], [`tdt-0.6b-v3`][tdt], [`tdt-0.6b-ultra`][ultra] | `tdt-0.6b-v2`, `tdt-1.1b`, `rnnt-0.6b`, `rnnt-1.1b` (`Q8_0`/`F16`/`F32`) | buffered streaming (`unified`), token timestamps (C API), long files split at pauses (`ultra`), offline | [bench/m3](bench/m3/README.md) · [bench/tdt](bench/tdt/README.md) |
 | **Whisper** | [`whisper-base`][whisper] | `whisper-tiny`, `small`, `medium`, `large`, `large-v2`, `large-v3`, `large-v3-turbo`, `.en` (`Q8_0`/`F16`/`F32`) | segment timestamps (C API), auto lang ID, multi-window offline | [bench/whisper](bench/whisper/README.md) |
 | **Silero VAD** | [`silero-vad-v6.2`][silero] *(`F32`, CPU)* | — | streaming & batch VAD, `--live --vad`, C API | [native/silero](native/silero/README.md) |
 
@@ -160,6 +161,7 @@ Unmodified `transcribe.cpp` GGUF files (`Q8_0`, `F16`, or `F32`; Silero VAD uses
 [qwen-hk]: https://huggingface.co/koelony/Qwen3-ASR-1.7B-Cantonese-HK-GGUF/blob/13ada9659b14a04e85dd1ac5ec9759f151464019/transcribe-cpp/Qwen3-ASR-1.7B-Cantonese-HK-transcribe-cpp-Q8_0.gguf
 [unified]: https://huggingface.co/handy-computer/parakeet-unified-en-0.6b-gguf/blob/843b1b175ace04f5a89d379c79e2518c0d065b25/parakeet-unified-en-0.6b-Q8_0.gguf
 [tdt]: https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v3-gguf/blob/d8d8c32cb2017c57e5307767343e97870f8a7f53/parakeet-tdt-0.6b-v3-Q8_0.gguf
+[ultra]: https://huggingface.co/handy-computer/parakeet-ultra-gguf/blob/a1539be1b849ea7463b88343e5277b373d0c4ea9/parakeet-ultra-Q8_0.gguf
 [whisper]: https://huggingface.co/handy-computer/whisper-base-gguf/blob/42fcd2077de47c36d779309e0e91b76ec620f56d/whisper-base-Q8_0.gguf
 [silero]: https://huggingface.co/handy-computer/silero-vad-v6.2-gguf/blob/a9b2d61c20ae4ddf3644edb34969e8185a485448/silero-vad-v6.2-F32.gguf
 

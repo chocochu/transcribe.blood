@@ -16,17 +16,18 @@ kernel void pk_patch(const device float *mel, device float *patch, constant uint
 }
 
 // Fold the preceding ReLU into the load. Each depthwise patch stays
-// in float, unlike the surrounding matrix products.
+// in float, unlike the surrounding matrix products. Rows from frames up to
+// extent are zero before the preceding bias.
 kernel void pk_spatial(const device float *x, const device float *previous_bias,
                        const device float *w, const device float *bias, device float *y,
                        constant uint *p, uint3 i [[thread_position_in_grid]]) {
-    const uint channels = p[0], bins = p[1], frames = p[2];
+    const uint channels = p[0], bins = p[1], frames = p[2], extent = p[3];
     if (i.x >= channels) return;
     float sum = 0;
     for (uint j = 0; j < 9; ++j) {
         const uint t = 2 * i.z + j / 3 - 1, f = 2 * i.y + j % 3 - 1;
-        if (t < frames && f < bins) {
-            const float a = x[(t * bins + f) * channels + i.x] + previous_bias[i.x];
+        if (t < extent && f < bins) {
+            const float a = (t < frames ? x[(t * bins + f) * channels + i.x] : 0) + previous_bias[i.x];
             sum = fma(fmax(0.0f, a), w[9 * i.x + j], sum);
         }
     }

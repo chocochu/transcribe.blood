@@ -33,7 +33,7 @@ pub fn parse_parakeet(head: [u8], file_len: u64) -> Parakeet fails { transcribe.
     if flag(m, "stt.capability.translate", false)? { fail invalid("stt.capability.translate") }
     let languages = strings(m, "general.languages", 0)?
     let _ = unique("general.languages", languages)?
-    let (hp, att_radius) = parakeet_config(m, tdt, chunked)?
+    let (hp, att_radius, kestrel_masking) = parakeet_config(m, tdt, chunked)?
     let durations: Vec<u32> = if tdt { tdt_durations(m)? } else { [] }
     if read_uint(m, "stt.parakeet.joint.num_extra_outputs")? != durations.len() {
         fail invalid("stt.parakeet.joint.num_extra_outputs")
@@ -42,15 +42,64 @@ pub fn parse_parakeet(head: [u8], file_len: u64) -> Parakeet fails { transcribe.
     // Five convolution pairs, the subsampling projection, the embedding and
     // three joint affine layers, plus each FastConformer block and LSTM.
     let per_layer: u64 = if hp.enc_use_bias { 39 } else { 28 }
-    let expected = 19 + per_layer * hp.enc_n_layers.to_u64() + 3 * hp.pred_n_layers.to_u64()
+    let segmenter: Option<Segmenter> = if m.fields.contains("stt.parakeet.vad.hidden") { .Some(parse_segmenter(m)?) } else { .None }
+    if chunked && segmenter.is_some() { fail invalid("stt.parakeet.vad.hidden") }
+    let head_tensors: u64 = if segmenter.is_some() { 6 } else { 0 }
+    let expected = 19 + per_layer * hp.enc_n_layers.to_u64() + 3 * hp.pred_n_layers.to_u64() + head_tensors
     if info.tensor_count != expected {
         fail transcribe.Error { message: "expected $expected Parakeet tensors, found ${info.tensor_count}" }
     }
     let (tensors, file_type) = tensor_table(head, info)?
     check_conformer(tensors, hp)?
     check_rnnt(tensors, hp, durations.len().to_u32())?
+    if segmenter is .Some(s) { check_speech_head(tensors, hp, s)? }
     check_preset(info, file_type, "Parakeet")?
-    Parakeet { hp, variant, tensors, tokens, languages, durations, streaming, detect_language, att_radius }
+    let global_budget = tdt && global_symbol_budget(m)?
+    Parakeet {
+        hp, variant, tensors, tokens, languages, durations, streaming, detect_language, att_radius
+        global_budget, kestrel_masking, segmenter
+    }
+}
+
+priv fn global_symbol_budget(m: Metadata) -> bool fails { transcribe.Error } {
+    let key = "stt.parakeet.tdt.symbol_budget"
+    if !m.fields.contains(key) { return false }
+    let budget = read_text(m, key)?
+    match budget {
+        "per_frame" => false
+        "global" => true
+        _ => fail transcribe.Error { kind: .UnsupportedVariant, message: "unsupported $key '$budget'" }
+    }
+}
+
+// The file rounds these decimal settings to f32. Recover the original f64
+// so pauses of exactly 0.2 seconds compare as they do in the reference.
+priv fn seconds(m: Metadata, key: str) -> f64 fails { transcribe.Error } {
+    let x = number(m, key)?
+    if x < 0.0 || x > 3600.0 { fail invalid(key) }
+    (x.to_f64() * 1.0e6).round() / 1.0e6
+}
+
+priv fn parse_segmenter(m: Metadata) -> Segmenter fails { transcribe.Error } {
+    let vad = "stt.parakeet.vad"
+    let seg = "stt.parakeet.segmenter"
+    expect(m, "$vad.activation", "silu")?
+    let s = Segmenter {
+        hidden: dim(m, "$vad.hidden")?
+        kernel: dim(m, "$vad.context_kernel")?
+        threshold: number(m, "$vad.speech_threshold")?
+        min_speech: seconds(m, "$vad.min_speech_seconds")?
+        min_gap: seconds(m, "$vad.min_gap_seconds")?
+        max_segment: seconds(m, "$seg.max_segment_seconds")?
+        min_segment: seconds(m, "$seg.min_segment_seconds")?
+        min_pause: seconds(m, "$seg.min_pause_seconds")?
+        scan_block: seconds(m, "$seg.scan_block_seconds")?
+    }
+    if s.kernel % 2 == 0 { fail invalid("$vad.context_kernel") }
+    // A positive minimum guarantees that every cut consumes audio.
+    if s.min_segment <= 0.0 || s.max_segment <= s.min_segment { fail invalid("$seg.max_segment_seconds") }
+    if s.scan_block < s.max_segment { fail invalid("$seg.scan_block_seconds") }
+    s
 }
 
 priv fn tdt_durations(m: Metadata) -> Vec<u32> fails { transcribe.Error } {
@@ -95,14 +144,18 @@ priv fn check_unified_options(keys: [str], tdt: bool = false, chunked: bool = fa
                 "encoder.att_context_style" | "encoder.att_context_left" | "encoder.att_context_right" => continue
                 "encoder.att_chunk_left_choices" | "encoder.att_chunk_chunk_choices" |
                 "encoder.att_chunk_right_choices" if chunked => continue
-                "tdt.durations" | "tdt.max_symbols" if tdt => continue
+                "tdt.durations" | "tdt.max_symbols" | "tdt.symbol_budget" if tdt => continue
+                "vad.hidden" | "vad.context_kernel" | "vad.activation" | "vad.speech_threshold" |
+                "vad.min_speech_seconds" | "vad.min_gap_seconds" | "segmenter.max_segment_seconds" |
+                "segmenter.min_segment_seconds" | "segmenter.min_pause_seconds" |
+                "segmenter.scan_block_seconds" if !chunked => continue
                 _ => fail transcribe.Error { kind: .UnsupportedVariant, message: "unsupported Parakeet model option $key" }
             }
         }
     }
 }
 
-priv fn parakeet_config(m: Metadata, tdt: bool, chunked: bool) -> (ParakeetConfig, u32) fails { transcribe.Error } {
+priv fn parakeet_config(m: Metadata, tdt: bool, chunked: bool) -> (ParakeetConfig, u32, bool) fails { transcribe.Error } {
     check_unified_options(m.fields.keys_view(), tdt, chunked)?
     let enc = "stt.parakeet.encoder"
     let pred = "stt.parakeet.predictor"
@@ -138,11 +191,17 @@ priv fn parakeet_config(m: Metadata, tdt: bool, chunked: bool) -> (ParakeetConfi
     if hp.enc_conv_kernel % 2 == 0 { fail invalid("$enc.conv_kernel") }
     if hp.enc_subsampling_factor != 8 { fail invalid("$enc.subsampling_factor") }
     expect(m, "$enc.conv_norm_type", "batch_norm")?
-    expect(m, "$enc.length_masking", "none", true)?
+    // Kestrel masks the padding frame, which the offline layout drops.
+    let masking = "$enc.length_masking"
+    let kestrel = m.fields.contains(masking) && read_text(m, masking)? != "none"
+    if kestrel {
+        expect(m, masking, "kestrel")?
+        if chunked { fail invalid(masking) }
+    }
     let att_left = read_context(m, "$enc.att_context_left")?
     let att_right = read_context(m, "$enc.att_context_right")?
     let att_radius: u32 = if att_left == -1 && att_right == -1 {
-        if tdt { 256 } else { std.u32.MAX }
+        if tdt && !kestrel { 256 } else { std.u32.MAX }
     } else if att_left >= 0 && att_left == att_right {
         att_left.to_u32()
     } else {
@@ -179,7 +238,7 @@ priv fn parakeet_config(m: Metadata, tdt: bool, chunked: bool) -> (ParakeetConfi
     // NeMo records training dither, but inference adds no noise.
     let dither = number(m, "$fe.dither")?
     if dither != 0.0 && dither != 0.00001 { fail invalid("$fe.dither") }
-    (hp, att_radius)
+    (hp, att_radius, kestrel)
 }
 
 priv fn read_context(m: Metadata, key: str) -> i32 fails { transcribe.Error } {

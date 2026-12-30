@@ -17,6 +17,7 @@ pub struct Network {
     priv hidden: u64
     priv blank: u32
     priv durations: Vec<u32> = []
+    priv global_budget: bool = false
     priv embed: Vec<f32>
     priv layers: Vec<Layer>
     priv enc: Projection
@@ -80,6 +81,7 @@ pub fn load(file: metal.Buf, model: weights.Parakeet) -> Network needs { metal.A
         hidden: model.hp.pred_hidden.to_u64()
         blank: model.hp.blank_id
         durations: model.durations.clone()
+        global_budget: model.global_budget
         embed: read(file, model, "pred.embed.weight")?
         layers: move layers
         enc: projection(file, model, "joint.enc")?

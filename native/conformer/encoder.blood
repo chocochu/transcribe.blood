@@ -319,6 +319,22 @@ priv fn Encoder.run(mut s: Encoder, g: metal.Gpu, model: weights.Parakeet, stop:
     }
 }
 
+// Write the subsampled rows to state. Return the time spent on the mel.
+priv fn frontend(g: metal.Gpu, file: metal.Buf, model: weights.Parakeet, pcm: [f32], t: Layout,
+                 state: metal.Buf, stop: Atomic<u32>, mut trace: weights.Trace) -> u64
+    needs { metal.Api } fails { transcribe.Error } {
+    let start = std.perf.now_ns()
+    let data = log_mel(pcm, model.hp, t, stop)?
+    transcribe.check_cancelled(stop)?
+    let mel = upload(g, data)?
+    let elapsed = std.perf.now_ns() - start
+    trace.mel_ns += elapsed
+    defer mel.free()
+    if trace.enabled { trace.add("enc.mel.in", move data) }
+    subsample(g, file, model, mel, t, state, stop, mut trace)?
+    elapsed
+}
+
 /// Encode 16 kHz mono PCM into [time, hidden] float rows. Buffered windows
 /// retain the convolution overhang, including on the final right-context flush.
 pub fn encode(g: metal.Gpu, file: metal.Buf, model: weights.Parakeet, pcm: [f32],
@@ -330,20 +346,9 @@ pub fn encode(g: metal.Gpu, file: metal.Buf, model: weights.Parakeet, pcm: [f32]
     let t = layout(hp, pcm.len(), window)?
     let d = hp.enc_d_model
     let n = t.rows * d
-    let mel_elapsed: u64 = 0
     let state = g.buffer(4 * n.to_u64())?
     defer state.free()
-    {
-        let start = std.perf.now_ns()
-        let data = log_mel(pcm, hp, t, stop)?
-        transcribe.check_cancelled(stop)?
-        let mel = upload(g, data)?
-        mel_elapsed = std.perf.now_ns() - start
-        trace.mel_ns += mel_elapsed
-        defer mel.free()
-        if trace.enabled { trace.add("enc.mel.in", move data) }
-        subsample(g, file, model, mel, t, state, stop, mut trace)?
-    }
+    let mel_elapsed = frontend(g, file, model, pcm, t, state, stop, mut trace)?
     transcribe.check_cancelled(stop)?
     let table = positions(t.radius + 1, d, stop)?
     let pos = upload(g, table)?

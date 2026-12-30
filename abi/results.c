@@ -52,16 +52,17 @@ void tb_chunk(uint64_t address, uint64_t count, int64_t t0, int64_t t1, float te
     };
 }
 
-// Both Parakeet heads report frame coordinates at 80 ms per encoder row.
 // Preserve point tokens (duration zero) and independent per-token confidence.
-void tb_token(uint64_t address, uint64_t capacity, uint32_t id, float p, uint32_t frame,
-              uint32_t duration, bool starts, const uint8_t *piece, size_t length) {
+// The first token of a long recording's next piece always starts a word.
+void tb_token(uint64_t address, uint64_t capacity, uint32_t id, float p, int64_t t0, int64_t t1,
+              uint32_t segment, bool starts, const uint8_t *piece, size_t length) {
     Result *r = (Result *)address;
     r->tokens = rows(r, r->tokens, r->n_tokens, capacity, sizeof *r->tokens);
     if (r->status) return;
     int i = r->n_tokens++;
+    if (i && (uint32_t)r->tokens[i - 1].seg_index != segment) starts = true;
     r->tokens[i] = (struct transcribe_token){
-        .id = (int)id, .p = p, .t0_ms = 80LL * frame, .t1_ms = 80LL * ((int64_t)frame + duration),
+        .id = (int)id, .p = p, .t0_ms = t0, .t1_ms = t1, .seg_index = (int)segment,
         .word_index = i ? r->tokens[i - 1].word_index + starts : 0,
         .text = copy_text(piece, length),
     };
@@ -128,6 +129,7 @@ static Status build_words(Result *r) {
         word->t0_ms = r->tokens[first].t0_ms;
         word->t1_ms = r->tokens[end - 1].t1_ms;
         word->text = text;
+        word->seg_index = r->tokens[first].seg_index;
         if (r->kind == TRANSCRIBE_TIMESTAMPS_TOKEN) {
             word->first_token = first;
             word->n_tokens = end - first;
@@ -152,27 +154,40 @@ Status finish_result(Result *r, const Model *model, transcribe_timestamp_kind re
         r->timings = elapsed;
         return TRANSCRIBE_OK;
     }
-    r->segments = calloc(1, sizeof *r->segments);
-    if (!r->segments) return TRANSCRIBE_ERR_OOM;
-    r->n_segments = 1;
+    if (!r->n_segments) {
+        r->segments = calloc(1, sizeof *r->segments);
+        if (!r->segments) return TRANSCRIBE_ERR_OOM;
+        r->n_segments = 1;
+        r->segments->text = r->text;
+    }
     struct transcribe_segment *seg = r->segments;
-    seg->text = r->text;
     if (model->family == QWEN) {
         seg->t1_ms = samples / 16;
         return TRANSCRIBE_OK;
     }
     r->kind = requested == TRANSCRIBE_TIMESTAMPS_AUTO ? model->caps.max_timestamp_kind : requested;
-    if (r->kind >= TRANSCRIBE_TIMESTAMPS_SEGMENT) {
-        seg->t0_ms = r->tokens[0].t0_ms;
-        seg->t1_ms = r->tokens[r->n_tokens - 1].t1_ms;
-    }
     if (r->kind >= TRANSCRIBE_TIMESTAMPS_WORD) {
         Status status = build_words(r);
         if (status != TRANSCRIBE_OK) return status;
-        seg->n_words = r->n_words;
+    }
+    for (int i = 0; i < r->n_tokens; ++i) {
+        const struct transcribe_token *token = &r->tokens[i];
+        seg = &r->segments[token->seg_index];
+        bool first = !i || token[-1].seg_index != token->seg_index;
+        if (r->kind >= TRANSCRIBE_TIMESTAMPS_SEGMENT) {
+            if (first) seg->t0_ms = token->t0_ms;
+            seg->t1_ms = token->t1_ms;
+        }
+        if (r->kind >= TRANSCRIBE_TIMESTAMPS_WORD) {
+            if (first) seg->first_word = token->word_index;
+            seg->n_words = token->word_index - seg->first_word + 1;
+        }
+        if (r->kind == TRANSCRIBE_TIMESTAMPS_TOKEN) {
+            if (first) seg->first_token = i;
+            seg->n_tokens++;
+        }
     }
     if (r->kind != TRANSCRIBE_TIMESTAMPS_TOKEN) free_tokens(r);
-    seg->n_tokens = r->n_tokens;
     return TRANSCRIBE_OK;
 }
 

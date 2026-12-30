@@ -40,6 +40,28 @@ pub struct Parakeet {
     pub detect_language: bool = false
     // Symmetric local attention radius for offline runs (u32.MAX = full attention).
     pub att_radius: u32 = std.u32.MAX
+    // Ultra shares one symbol allowance across the recording instead of
+    // stopping each frame after PARAKEET_MAX_SYMBOLS.
+    pub global_budget: bool = false
+    // The padding frame is cleared before each pointwise subsampling layer,
+    // whose bias then reaches the last real row.
+    pub kestrel_masking: bool = false
+    pub segmenter: Option<Segmenter> = .None
+}
+
+/// Ultra's speech head, and the pause rules that split long audio with it.
+/// Durations are seconds.
+@derive(Copy)
+pub struct Segmenter {
+    pub hidden: u32
+    pub kernel: u32
+    pub threshold: f32
+    pub min_speech: f64
+    pub min_gap: f64
+    pub max_segment: f64
+    pub min_segment: f64
+    pub min_pause: f64
+    pub scan_block: f64
 }
 
 pub fn Parakeet.is_tdt(m: Parakeet) -> bool { !m.durations.is_empty() }

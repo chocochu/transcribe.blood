@@ -8,14 +8,14 @@ priv extern service Sink {
     fn metadata(out: u64, key: [u8], value: [u8]) = "tb_metadata";
     fn language(out: u64, code: [u8]) = "tb_language";
     fn qwen(out: u64, detect: bool, ctx: u32, kv_elements: u64, hop: u32) = "tb_qwen";
-    fn parakeet(out: u64, streaming: bool, detect: bool) = "tb_parakeet";
+    fn parakeet(out: u64, streaming: bool, detect: bool, long_form: bool) = "tb_parakeet";
     fn vad_model(out: u64, handle: u64) = "tb_vad_model";
     fn whisper_model(out: u64, detect: bool, translate: bool, timestamps: bool) = "tb_whisper";
     fn segment(out: u64, count: u64, start: i64, end: i64, text: [u8]) = "tb_segment";
     fn chunk(out: u64, count: u64, start: i64, end: i64, temperature: f32, compression: f32,
              avg_logprob: f32, no_speech_prob: f32, no_speech: bool, fallbacks: i32) = "tb_chunk";
     fn timings(out: u64, mel: u64, encode: u64, decode: u64) = "tb_timings";
-    fn token(out: u64, capacity: u64, id: u32, p: f32, frame: u32, duration: u32, starts: bool, piece: [u8]) = "tb_token";
+    fn token(out: u64, capacity: u64, id: u32, p: f32, start: i64, end: i64, part: u32, starts: bool, piece: [u8]) = "tb_token";
     fn text(out: u64, text: [u8], raw: [u8], language: [u8]) = "tb_text";
 }
 
@@ -63,7 +63,7 @@ priv fn describe_qwen(out: u64, model: weights.Model) needs { Sink } {
 
 priv fn describe_parakeet(out: u64, model: weights.Parakeet) needs { Sink } {
     languages(out, model.languages)
-    Sink.parakeet(out, model.supports_streaming(), model.detect_language)
+    Sink.parakeet(out, model.supports_streaming(), model.detect_language, model.segmenter.is_some())
 }
 
 priv fn describe_whisper(out: u64, model: whisperenc.Model) needs { Sink } {
@@ -190,27 +190,54 @@ priv fn publish(out: u64, value: transcribe.Transcript, raw: str) needs { Sink }
     Sink.text(out, value.text, raw, value.language)
 }
 
+// Token frames count from the start of their piece. Never point past its end.
+priv fn token_ms(frame: u32, start: u64, end: u64) -> i64 {
+    let at = std.num.min(1280 * frame.to_u64() + start, end)
+    ((at + 8) / 16).to_i64()
+}
+
 // The token ABI exposes the original piece bytes, including a leading word
 // boundary or an individual byte of a multibyte UTF-8 character.
+priv fn parakeet_tokens(out: u64, model: weights.Parakeet, rows: [rnnt.Emission], keep_tags: bool,
+                        capacity: u64, segment: u32 = 0, start: u64 = 0, end: u64 = std.u64.MAX) needs { Sink } {
+    for row in rows {
+        let piece = model.tokens[row.id]
+        if !keep_tags && (piece == "<unk>" || piece == "<blank>") { continue }
+        let t0 = token_ms(row.frame, start, end)
+        let t1 = token_ms(row.frame + row.duration, start, end)
+        if rnnt.byte_piece(piece) is .Some(b) {
+            Sink.token(out, capacity, row.id, row.p, t0, t1, segment, false, [b])
+        } else {
+            Sink.token(out, capacity, row.id, row.p, t0, t1, segment, piece.starts_with("▁"), piece.replace("▁", " "))
+        }
+    }
+}
+
+// Keep special pieces but collapse the spaces around them.
+priv fn tagged(raw: str) -> str { std.text.join([part.clone() for part in raw.split(" ") if !part.is_empty()], " ") }
+
 priv fn parakeet_result(out: u64, model: weights.Parakeet, value: transcribe.Transcript,
-                        ids: [u32], rows: [rnnt.Emission], keep_tags: bool, skipped: [str] = [])
+                        ids: [u32], rows: [rnnt.Emission], keep_tags: bool, skipped: [str] = [],
+                        parts: [parakeet.Part] = [])
     needs { Sink } fails { transcribe.Error } {
     for term in skipped {
         Sink.warning("Parakeet skipped vocabulary term '$term' because it contains characters the model cannot write.")
     }
-    let raw = rnnt.text(model, ids, true)?
-    if keep_tags {
-        let text = std.text.join([part.clone() for part in raw.split(" ") if !part.is_empty()], " ")
-        Sink.text(out, text, raw, value.language)
-    } else { publish(out, value, raw) }
-    for row in rows {
-        let piece = model.tokens[row.id]
-        if !keep_tags && (piece == "<unk>" || piece == "<blank>") { continue }
-        if rnnt.byte_piece(piece) is .Some(b) {
-            Sink.token(out, rows.len(), row.id, row.p, row.frame, row.duration, false, [b])
-        } else {
-            Sink.token(out, rows.len(), row.id, row.p, row.frame, row.duration, piece.starts_with("▁"), piece.replace("▁", " "))
-        }
+    let raws: Vec<str> = if parts.is_empty() { [rnnt.text(model, ids, true)?] } else { [] }
+    for p in parts { raws.push(rnnt.text(model, p.ids, true)?) }
+    let raw = std.text.join(raws, " ")
+    if keep_tags { Sink.text(out, tagged(raw), raw, value.language) } else { publish(out, value, raw) }
+    if parts.is_empty() {
+        parakeet_tokens(out, model, rows, keep_tags, rows.len())
+        return
+    }
+    let count: u64 = 0
+    for p in parts { count += p.emissions.len() }
+    for i in 0..parts.len() {
+        let p = parts[i]
+        // finish_result takes the segment times from its tokens.
+        Sink.segment(out, parts.len(), 0, 0, if keep_tags { tagged(raws[i]) } else { p.text.clone() })
+        parakeet_tokens(out, model, p.emissions, keep_tags, count, i.to_u32(), p.start, p.end)
     }
 }
 
@@ -242,7 +269,7 @@ priv fn decode(model: engine.Checkpoint, out: u64, pcm: [f32], r: Request)
         let e = model.as_parakeet()?
         let result = e.run(pcm, stop, mut trace, r.options.vocabulary)?
         parakeet_result(out, e.model, result.transcript, result.ids, result.emissions,
-                        r.keep_tags, result.skipped_vocabulary)?
+                        r.keep_tags, result.skipped_vocabulary, result.parts)?
     }
     0
 }

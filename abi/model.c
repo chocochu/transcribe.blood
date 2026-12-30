@@ -82,11 +82,12 @@ void tb_qwen(uint64_t address, bool detect, uint32_t context, uint64_t kv_elemen
     m->caps.max_audio_ms = max_audio_ms(m, m->context);
 }
 
-void tb_parakeet(uint64_t address, bool streaming, bool detect) {
+void tb_parakeet(uint64_t address, bool streaming, bool detect, bool long_form) {
     Model *m = (Model *)address;
     m->family = PARAKEET;
     m->caps.max_timestamp_kind = TRANSCRIBE_TIMESTAMPS_TOKEN;
     m->caps.supports_streaming = streaming;
+    m->long_form = long_form;
     m->caps.supports_language_detect = detect;
 }
 
@@ -170,9 +171,10 @@ bool transcribe_model_supports(const Model *m, transcribe_feature feature) {
             return m->family == QWEN || m->family == WHISPER;
         case TRANSCRIBE_FEATURE_INITIAL_PROMPT:
         case TRANSCRIBE_FEATURE_TEMPERATURE_FALLBACK:
-        case TRANSCRIBE_FEATURE_LONG_FORM:
         case TRANSCRIBE_FEATURE_TRANSCRIPT_PREFIX:
             return m->family == WHISPER;
+        case TRANSCRIBE_FEATURE_LONG_FORM:
+            return m->family == WHISPER || m->long_form;
         default:
             return false;
     }

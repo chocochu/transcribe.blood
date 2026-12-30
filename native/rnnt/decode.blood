@@ -126,7 +126,8 @@ priv fn trace_first(net: Network, s: Buffers, mut trace: weights.Trace) {
 
 /// Consume row-major [frames, encoder width] values. Unified advances one
 /// frame at blank or the symbol cap. Offline TDT also advances by the
-/// independently predicted duration, including on blank.
+/// independently predicted duration, including on blank. A global budget
+/// bounds the whole call instead of each frame.
 pub fn decode(
     net: Network, mut s: State, frames: [f32], stop: Atomic<u32>, mut trace: weights.Trace,
     hints: Vocabulary = Vocabulary {},
@@ -150,8 +151,10 @@ pub fn decode(
     // TDT can jump over frames. Only group consecutive Unified projections.
     let grouped = if batch && net.durations.is_empty() { count - count % 4 } else { 0 }
     let first = trace.enabled && s.frame == 0 && s.ids.is_empty()
+    let cap = weights.PARAKEET_MAX_SYMBOLS.to_u64()
+    let budget = if net.global_budget { cap * count } else { std.u64.MAX }
     let t: u64 = 0
-    while t < count {
+    while t < count && budget > 0 {
         let off = t * net.width
         // The original call length selects the reduction even for a short tail.
         let start = if t < grouped { t % 4 * net.enc.bias.len() } else { 0 }
@@ -161,8 +164,9 @@ pub fn decode(
             project_four(net.enc, frames[off..off + 4 * net.width], mut s.buffers.enc)
         }
         let skip: u32 = 0
-        for _ in 0..weights.PARAKEET_MAX_SYMBOLS {
+        for _ in 0..(if net.global_budget { budget } else { cap }) {
             transcribe.check_cancelled(stop)?
+            budget -= 1
             if !s.buffers.ready { predict(net, s.last, mut s.buffers) }
             joint(net, mut s.buffers, start)
             if first {

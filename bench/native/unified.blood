@@ -71,7 +71,7 @@ pub fn main() fails { transcribe.Error, std.sys.IoError, std.json.Bad } {
         if args.len() != 4 { fail transcribe.Error { message: "expected MODEL INPUT_TRACE OUTPUT MODE" } }
         let checkpoint = engine.Checkpoint.open(args[0])?
         defer engine.Checkpoint.close(move checkpoint)
-        let e = checkpoint.as_unified()?
+        let e = checkpoint.as_parakeet()?
         let plan = std.json.decode_bytes<Vec<str>>(std.sys.Fs.read("${args[2]}/plan.json")?)?
         let mode = args[3]
         for id in plan {

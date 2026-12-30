@@ -64,6 +64,7 @@ struct transcribe_model {
     int32_t context;
     int64_t kv_elements;
     int32_t ms_per_token;
+    bool long_form;  // Parakeet splits long audio at pauses.
     float load_ms;
 };
 

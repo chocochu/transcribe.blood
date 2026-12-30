@@ -55,6 +55,30 @@ test "subsampling preserves frequency order and the left halo across time tiles"
     }
 }
 
+test "a masked padding row contributes only the preceding bias" {
+    provide { metal.Api } {
+        let g = metal.Gpu.open()?
+        defer g.close()
+        let x = upload(g, [7.0, 7.0])?
+        defer x.free()
+        // Select the next row at the same frequency.
+        let taps = upload(g, [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0])?
+        defer taps.free()
+        let biases = upload(g, [0.5, 1.0])?
+        defer biases.free()
+        let y = g.buffer(4)?
+        defer y.free()
+        for extent in [1u32, 2] {
+            let e = g.begin()?
+            defer e.discard()
+            e.dispatch("pk_spatial", [x.view(), biases.view(), taps.view(), biases.view(4), y.view()],
+                       [1, 2, 1, extent], [1, 1, 1], [128, 1, 1])?
+            let _ = e.submit()?
+            assert read(y, 1)?[0] == if extent == 1 { 1.0 } else { 2.0 }
+        }
+    }
+}
+
 test "the overhang is masked between GLU and temporal convolution" {
     provide { metal.Api } {
         let g = metal.Gpu.open()?
