@@ -1,11 +1,6 @@
 #include "internal.h"
 
-#include <errno.h>
-#include <fcntl.h>
 #include <limits.h>
-#include <sys/mman.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
 // Shared Blood boxes take an exclusive lease even for a read. Ordinary
 // callers wait, but a callback must never wait on a second model. Concurrent
@@ -13,10 +8,14 @@
 static _Thread_local unsigned lease_depth;
 
 bool acquire_model(const Model *m) {
-    pthread_mutex_t *lock = (pthread_mutex_t *)&m->lease;
-    if (lease_depth ? pthread_mutex_trylock(lock) : pthread_mutex_lock(lock)) return false;
+    tb_mutex_t *lock = (tb_mutex_t *)&m->lease;
+    if (lease_depth) {
+        if (!tb_mutex_trylock(lock)) return false;
+    } else {
+        tb_mutex_lock(lock);
+    }
     if (blood_thread_enter()) {
-        pthread_mutex_unlock(lock);
+        tb_mutex_unlock(lock);
         return false;
     }
     lease_depth++;
@@ -26,7 +25,7 @@ bool acquire_model(const Model *m) {
 void release_model(const Model *m) {
     lease_depth--;
     blood_thread_leave();
-    pthread_mutex_unlock((pthread_mutex_t *)&m->lease);
+    tb_mutex_unlock((tb_mutex_t *)&m->lease);
 }
 
 void drop_handle(uint64_t handle, void (*destroy)(uint64_t)) {
@@ -210,27 +209,12 @@ void transcribe_model_free(Model *m) {
     for (int i = 0; i < m->caps.n_languages; ++i) free(m->languages[i]);
     free(m->languages);
     free(m->metadata);
-    pthread_mutex_destroy(&m->lease);
+    tb_mutex_destroy(&m->lease);
     free(m);
 }
 
 static Status inspect(Model *m, const char *path, bool metadata_only) {
-    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
-    if (fd < 0) return errno == ENOENT || errno == ENOTDIR ? TRANSCRIBE_ERR_FILE_NOT_FOUND : TRANSCRIBE_ERR_GGUF;
-    struct stat st;
-    if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_size < 24) {
-        close(fd);
-        return TRANSCRIBE_ERR_GGUF;
-    }
-    // Same 64 MiB header ceiling as Checkpoint.open. mmap faults in only
-    // pages read by the GGUF parser, even for a small metadata table.
-    const size_t maximum = 64 * 1024 * 1024;
-    size_t bytes = (size_t)st.st_size < maximum ? (size_t)st.st_size : maximum;
-    void *head = mmap(NULL, bytes, PROT_READ, MAP_PRIVATE, fd, 0);
-    close(fd);
-    if (head == MAP_FAILED) return TRANSCRIBE_ERR_GGUF;
-    Status status = checked_call(tb_inspect((uintptr_t)m, head, bytes, st.st_size, metadata_only, &m->tokenizer));
-    munmap(head, bytes);
+    Status status = checked_call(tb_inspect((uintptr_t)m, (const uint8_t *)path, strlen(path), metadata_only, &m->tokenizer));
     return m->oom ? TRANSCRIBE_ERR_OOM : status;
 }
 
@@ -280,22 +264,23 @@ Status transcribe_model_load_file(const char *path, const struct transcribe_mode
         if (HAS(params, metadata_only)) p.metadata_only = *(const unsigned char *)&params->metadata_only != 0;
     }
     if ((unsigned)p.backend > TRANSCRIBE_BACKEND_ROCM) return TRANSCRIBE_ERR_INVALID_ARG;
-    uint64_t began = now_ns();
     Model *m = calloc(1, sizeof *m);
     if (!m) return TRANSCRIBE_ERR_OOM;
-    m->lease = (pthread_mutex_t)PTHREAD_MUTEX_INITIALIZER;
+    tb_mutex_init(&m->lease);
     if (blood_thread_enter()) {
-        pthread_mutex_destroy(&m->lease);
+        tb_mutex_destroy(&m->lease);
         free(m);
         return TRANSCRIBE_ERR_BACKEND;
     }
+    uint64_t began = tb_now_ns();
     Status status = load(m, path, &p);
+    uint64_t finished = tb_now_ns();
     blood_thread_leave();
     if (status != TRANSCRIBE_OK) {
         transcribe_model_free(m);
         return status;
     }
-    m->load_ms = elapsed_ms(began);
+    m->load_ms = (float)(finished - began) / 1.0e6f;
     *out = m;
     return TRANSCRIBE_OK;
 }

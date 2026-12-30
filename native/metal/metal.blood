@@ -9,9 +9,9 @@ pub shareable extern service Api {
     pub fn tanhf(x: f32) -> f32 = "tanhf";
     priv fn last_error(mut dst: [u8], mut kind: u32) -> u64 = "asr_last_error";
     priv fn open() -> u64 = "asr_open";
+    priv fn device_info(mut name: [u8], mut info: RawDeviceInfo) -> i32 = "asr_device_info";
     priv fn prepare(raw: u64) = "asr_prepare";
     priv fn release(raw: u64) = "asr_release";
-    fn aborted() -> bool = "asr_aborted";
     priv fn map_file(g: u64, path: [u8], mut file_len: u64, no_mmap: i32) -> u64 = "asr_map_file";
     priv fn buffer(g: u64, bytes: u64, scratch: i32) -> u64 = "asr_buffer";
     priv fn read(b: u64, off: u64, mut dst: [u8]) -> i32 = "asr_read";
@@ -46,6 +46,38 @@ pub struct View {
 pub struct Span {
     pub start_ns: u64
     pub end_ns: u64
+}
+
+@repr(C) @derive(Copy)
+priv struct RawDeviceInfo {
+    name_len: u64
+    memory_total: u64
+    memory_free: u64
+    unified_memory: bool
+}
+
+pub struct DeviceInfo {
+    pub name: str
+    pub kind: str
+    pub description: str
+    pub unified_memory: bool
+    pub memory_total: u64
+    pub memory_free: u64
+}
+
+pub fn probe_device() -> Option<DeviceInfo> needs { Api } {
+    if !(std.os.target() is .MacOs) { return .None }
+    let raw: [u8; 256] = [0; 256]
+    let info = RawDeviceInfo { name_len: 0, memory_total: 0, memory_free: 0, unified_memory: false }
+    if Api.device_info(mut raw, mut info) == 0 { return .None }
+    .Some(DeviceInfo {
+        name: "MTL0"
+        kind: "metal"
+        description: std.text.from_utf8_lossy(raw[0..info.name_len])
+        unified_memory: info.unified_memory
+        memory_total: info.memory_total
+        memory_free: info.memory_free
+    })
 }
 
 priv fn no_gpu() -> transcribe.Error {

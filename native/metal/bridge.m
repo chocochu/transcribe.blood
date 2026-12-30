@@ -27,9 +27,13 @@ static const char source[] = {
     , 0
 };
 
-// The two @repr(C) records in metal.blood.
+// The @repr(C) records shared with metal.blood.
 typedef struct { uint64_t raw, off; } View;
 typedef struct { uint64_t start_ns, end_ns; } Span;
+typedef struct {
+    uint64_t name_len, memory_total, memory_free;
+    bool unified_memory;
+} ASRDeviceInfo;
 
 @interface ASRPipeline : NSObject {
 @public
@@ -114,6 +118,23 @@ void asr_release(uint64_t h) {
     @autoreleasepool {
         id object = (__bridge_transfer id)(void *)h;
         (void)object;
+    }
+}
+
+int32_t asr_device_info(uint8_t *name, size_t cap, ASRDeviceInfo *info) {
+    @autoreleasepool {
+        id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+        if (!device) return 0;
+        const char *utf8 = device.name.UTF8String ?: "";
+        size_t n = MIN(strlen(utf8), cap);
+        if (n) memcpy(name, utf8, n);
+        uint64_t total = device.recommendedMaxWorkingSetSize;
+        uint64_t used = device.currentAllocatedSize;
+        info->name_len = n;
+        info->memory_total = total;
+        info->memory_free = used < total ? total - used : 0;
+        info->unified_memory = device.hasUnifiedMemory;
+        return 1;
     }
 }
 

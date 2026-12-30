@@ -31,7 +31,7 @@ if [[ ${TRANSCRIBE_ABI_TESTS:-0} == 1 ]]; then
     "$tmp/test-leases"
 fi
 
-"${CC:-clang}" "${flags[@]}" -dynamiclib -fobjc-arc abi/*.c abi/*.m "$tmp/runtime.a" \
+"${CC:-clang}" "${flags[@]}" -dynamiclib abi/*.c "$tmp/runtime.a" \
     -framework Metal -framework Foundation '-Wl,-exported_symbol,_transcribe_*' \
     -install_name @rpath/libtranscribe.0.6.dylib -compatibility_version 0.6.0 \
     -current_version 0.6.0 -o "$tmp/libtranscribe.dylib"

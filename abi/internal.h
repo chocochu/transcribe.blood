@@ -1,12 +1,11 @@
 #pragma once
 
 #include <transcribe/extensions.h>
+#include "platform.h"
 #include "runtime.h"
 
-#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 
 #if TRANSCRIBE_VERSION_NUMBER != 600
 #error "The native ABI requires the transcribe.cpp v0.6.0 headers"
@@ -36,9 +35,6 @@ static inline void copy_prefix(void *dst, const void *src, uint64_t size, size_t
     copy_prefix((out), &(value), (out)->struct_size, sizeof(value)); \
 } while (0)
 
-static inline uint64_t now_ns(void) { return clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW); }
-static inline float elapsed_ms(uint64_t began) { return (float)(now_ns() - began) / 1.0e6f; }
-
 void emit(transcribe_log_level level, const char *message);
 Status checked_call(int status);
 char *copy_text(const uint8_t *bytes, size_t size);
@@ -54,7 +50,7 @@ const char *device_backend_name(transcribe_device_t d);
 Status select_gpu_device(transcribe_backend_request backend, transcribe_device_t requested, transcribe_device_t *out);
 
 struct transcribe_model {
-    pthread_mutex_t lease;
+    tb_mutex_t lease;
     enum Family family;
     transcribe_device_t device;
     uint64_t tokenizer;  // Only metadata-only loads need a separate BPE handle.
@@ -131,5 +127,7 @@ void end_stream(Stream *stream);
 Status validate_run(Session *s, const Run *params, Run *out);
 Status validate_stream_vocabulary(const Session *s, const Run *params);
 Status finish_result(Result *r, const Model *model, transcribe_timestamp_kind requested, int samples);
+#ifdef __APPLE__
 void asr_set_abort_callback(transcribe_abort_callback cb, void *userdata);
+#endif
 bool finite_pcm(const float *pcm, int n);

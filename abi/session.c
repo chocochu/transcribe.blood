@@ -13,11 +13,18 @@ void transcribe_set_abort_callback(Session *s, transcribe_abort_callback cb, voi
 
 // A callback can invoke a second, independent model on the same thread.
 // Restore the outer cancellation hook when that inner call returns.
+static _Thread_local Session *active_session;
+
+bool tb_aborted(void) {
+    return active_session && active_session->abort && active_session->abort(active_session->userdata);
+}
+
 Session *activate_callback(Session *s) {
-    static _Thread_local Session *active;
-    Session *previous = active;
-    active = s;
+    Session *previous = active_session;
+    active_session = s;
+#ifdef __APPLE__
     asr_set_abort_callback(s ? s->abort : NULL, s ? s->userdata : NULL);
+#endif
     return previous;
 }
 
