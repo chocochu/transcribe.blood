@@ -13,7 +13,7 @@ Live dictation and file transcription · transcribe.cpp v0.6.0 C API · Offline 
   <img src="https://img.shields.io/badge/Blood-0.0.26-E81728?style=flat-square" alt="Blood 0.0.26">
   <img src="https://img.shields.io/badge/Apple_Silicon-Metal_3.2-111111?style=flat-square" alt="Apple Silicon Metal 3.2">
   <img src="https://img.shields.io/badge/Qwen3--ASR-93_ms_(--73%25)-E81728?style=flat-square" alt="Qwen3-ASR 93 ms (-73%)">
-  <img src="https://img.shields.io/badge/CLI-1.67_MB-E81728?style=flat-square" alt="1.67 MB CLI">
+  <a href="#download-and-binary-sizes"><img src="https://img.shields.io/badge/CLI_download-799_KB-E81728?style=flat-square" alt="799 KB CLI download"></a>
   <img src="https://img.shields.io/badge/C_ABI-1.16_MB_dylib-111111?style=flat-square" alt="1.16 MB dylib">
   <img src="https://img.shields.io/badge/inference-offline-111111?style=flat-square" alt="Offline inference">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="MIT License"></a>
@@ -130,14 +130,15 @@ Both engines returned the same text and language in all 172 paired trials with b
 
 C++ was faster on [LibriSpeech files of nine seconds or more](bench/results/README.md#librispeech-test-clean).
 
-### Binary & runtime footprint
+### Download and binary sizes
 
-Sizes include embedded Metal shaders and required libraries, excluding model weights.
+Homebrew ships the CLI. The transcribe.cpp Metal archive contains five libraries and no CLI. The builds from source include required libraries and embedded Metal shaders. All sizes exclude model weights and macOS system libraries.
 
-| Artifact (+ required non-system dylibs) | transcribe.blood | transcribe.cpp v0.6.0 | Win vs. C++ |
+| Apple Silicon | transcribe.blood | transcribe.cpp v0.6.0 | Size reduction |
 | --- | ---: | ---: | ---: |
-| C library (`libtranscribe.dylib`) | **1.16 MB** (`1,164,376` B · 1 file) | 10.51 MB (`10,509,448` B · 5 dylibs) | **88.9% smaller (9.0×)** |
-| Standalone CLI (`transcribe`) | **1.67 MB** (`1,668,583` B · 1 binary) | 10.67 MB (`10,674,104` B · CLI + 5 dylibs) | **84.4% smaller (6.4×)** |
+| Download (`.tar.gz`) | **[799 KB](https://github.com/chocochu/homebrew-tap/releases/tag/transcribe-blood-0.1.0)** (`798,544` B · Homebrew CLI) | [2.82 MB](https://github.com/handy-computer/transcribe.cpp/releases/tag/v0.6.0) (`2,823,711` B · Metal libraries) | **71.7%** (2.03 MB) |
+| CLI from source | **1.67 MB** (`1,668,583` B · 1 binary) | 10.67 MB (`10,674,104` B · CLI + 5 dylibs) | **84.4%** (9.01 MB) |
+| C library from source | **1.16 MB** (`1,164,376` B · 1 file) | 10.51 MB (`10,509,448` B · 5 dylibs) | **88.9%** (9.35 MB) |
 
 transcribe.cpp bundles ggml for additional model families and hardware backends. transcribe.blood links only to Apple system frameworks.
 

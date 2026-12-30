@@ -2,6 +2,7 @@
 namespace pages
 
 priv const VERSION: str = "0.1.0 alpha"
+priv const REPOSITORY: str = "https://github.com/chocochu/transcribe.blood"
 
 /// Addresses that depend on where the site is served from.
 pub struct Links {
@@ -286,6 +287,7 @@ pub fn add_page(
                         if here == links.benchmarks { v.aria(.Current("page")) }
                         v.text("Benchmarks")
                     }
+                    v.link(REPOSITORY) { v => v.text("GitHub") }
                     button(mut v, links.install, "Install", here == links.install)
                 }
             }
@@ -304,7 +306,7 @@ priv fn footer(mut v: web.View<()>, links: Links) {
     v.footer { v =>
         v.div(web.Attrs { class: "wrap foot" }) { v =>
             v.nav(web.Attrs { label: "Footer" }) { v =>
-                View.rich(mut v, "[Home](${links.home}) [Install](${links.install}) [CLI](${links.cli}) [Models](${links.install}#model) [Benchmarks](${links.benchmarks})")
+                View.rich(mut v, "[Home](${links.home}) [Install](${links.install}) [CLI](${links.cli}) [Models](${links.install}#model) [Benchmarks](${links.benchmarks}) [GitHub]($REPOSITORY)")
             }
             fold(mut v, "credits", "Credits & licenses", { v =>
                 note(mut v, "transcribe.blood is [MIT licensed](${links.license}). Built with [Blood](https://blood-lang.org/) and [blood-web](https://github.com/anomalyco/blood-web).")

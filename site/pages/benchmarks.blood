@@ -95,7 +95,7 @@ priv fn metric_header(mut v: web.View<()>, metric: Metric) {
         .Wait => ("wait", "From last sample")
         .Duration => ("time per file", "Lower is better")
         .File => ("Speed vs real time", "Higher is faster")
-        .Size => ("Runtime footprint", "Lower is smaller")
+        .Size => ("Size", "Apple Silicon")
         .ErrorRate => ("Error rate", "vs human transcripts")
     }
     if metric == .File || metric == .Size || metric == .ErrorRate {
@@ -207,43 +207,49 @@ priv fn speed_row(mut v: web.View<()>, model: str, sample: str, blood: f32, cpp:
     }
 }
 
+priv const CLI_RELEASE: str = "https://github.com/chocochu/homebrew-tap/releases/tag/transcribe-blood-0.1.0"
+priv const CLI_DOWNLOAD_BYTES: u64 = 798_544
+
+priv fn size_text(bytes: u64) -> str {
+    if bytes < 1_000_000 { return "${(bytes + 500) / 1_000} KB" }
+    "${std.text.fmt_f64_fixed(bytes.to_f64() / 1_000_000.0, 2)} MB"
+}
+
+priv fn size_cell(mut v: web.View<()>, bytes: u64, files: str, smaller: bool) {
+    v.el("td") { v =>
+        reading(mut v, size_text(bytes), smaller)
+        v.el("small") { v => View.rich(mut v, files) }
+        meter(mut v, bytes.to_f32() / 11_000_000.0)
+    }
+}
+
 priv fn size_row(mut v: web.View<()>, item: str, detail: str, blood_bytes: u64, blood_files: str, cpp_bytes: u64, cpp_files: str) {
-    let blood_mb = blood_bytes.to_f64() / 1_000_000.0
-    let cpp_mb = cpp_bytes.to_f64() / 1_000_000.0
-    let scale: f32 = 11.0
-    let saved = std.text.fmt_f64_fixed(100.0 * (cpp_bytes - blood_bytes).to_f64() / cpp_bytes.to_f64(), 1)
-    let ratio = std.text.fmt_f64_fixed(cpp_bytes.to_f64() / blood_bytes.to_f64(), 1)
-    let b_text = std.text.fmt_f64_fixed(blood_mb, 2)
-    let c_text = std.text.fmt_f64_fixed(cpp_mb, 2)
+    let larger = blood_bytes > cpp_bytes
+    let delta = if larger { blood_bytes - cpp_bytes } else { cpp_bytes - blood_bytes }
+    let percent = std.text.fmt_f64_fixed(100.0 * delta.to_f64() / cpp_bytes.to_f64(), 1)
+    let change = if larger { "more" } else { "less" }
     v.el("tr") { v =>
         subject(mut v, item, detail)
-        v.el("td") { v =>
-            reading(mut v, "$b_text MB", blood_bytes < cpp_bytes)
-            v.el("small") { v => v.text(blood_files) }
-            meter(mut v, blood_mb.to_f32() / scale)
-        }
-        v.el("td") { v =>
-            reading(mut v, "$c_text MB", cpp_bytes < blood_bytes)
-            v.el("small") { v => v.text(cpp_files) }
-            meter(mut v, cpp_mb.to_f32() / scale)
-        }
-        difference(mut v, "$saved% smaller", "${ratio}× smaller", blood_bytes > cpp_bytes)
+        size_cell(mut v, blood_bytes, blood_files, blood_bytes < cpp_bytes)
+        size_cell(mut v, cpp_bytes, cpp_files, larger)
+        difference(mut v, "$percent%", "${size_text(delta)} $change", larger)
     }
 }
 
 priv fn footprint_table(mut v: web.View<()>) {
-    para(mut v, "Includes Metal shaders and required libraries. Excludes model weights.")
-    measurements(mut v, .Size, VERSION, "Binary and runtime library footprint", { v =>
-        size_row(mut v, "C library", "libtranscribe.dylib + runtime", 1_164_376, "1 file · 0 extra dylibs", 10_509_448, "5 dylibs (incl. ggml)")
-        size_row(mut v, "Standalone CLI", "transcribe + runtime", 1_668_583, "1 binary · 0 extra dylibs", 10_674_104, "CLI + 5 dylibs")
+    para(mut v, "Sizes exclude model weights and macOS system libraries.")
+    measurements(mut v, .Size, VERSION, "Download and binary sizes on Apple Silicon", { v =>
+        size_row(mut v, "Download", ".tar.gz", CLI_DOWNLOAD_BYTES, "[Homebrew CLI]($CLI_RELEASE)", 2_823_711, "[Libraries only](https://github.com/handy-computer/transcribe.cpp/releases/tag/v0.6.0)")
+        size_row(mut v, "CLI", "Built from source", 1_668_583, "1 binary", 10_674_104, "CLI + 5 dylibs")
+        size_row(mut v, "C library", "Built from source", 1_164_376, "1 dylib", 10_509_448, "5 dylibs")
     })
 }
 
 priv fn footprint(mut v: web.View<()>) {
     v.section(web.Attrs { id: "footprint" }) { v =>
-        v.h2 { v => v.text("Binary footprint") }
+        v.h2 { v => v.text("Download and binary sizes") }
         footprint_table(mut v)
-        note(mut v, "transcribe.cpp bundles ggml for more backends and model families. transcribe.blood links only to Apple system frameworks.")
+        note(mut v, "The transcribe.cpp Metal archive contains five libraries and no CLI. Compare the CLIs in the second row. Both builds include Metal shaders and required libraries, including ggml for transcribe.cpp.")
     }
 }
 
@@ -276,7 +282,7 @@ pub fn add_benchmarks(mut site: web.build.Site, links: Links) {
         { v =>
             guide(mut v, "Benchmarks",
                 "transcribe.blood $VERSION and transcribe.cpp v0.6.0 ran on the same M4 Pro with identical audio and weights. Voice activity detection was off.",
-                "[Dictation](#dictation) [Transcription](#transcription) [Footprint](#footprint) [Longer files](#longer) [Accuracy](#accuracy) [Raw data](#repeat)",
+                "[Dictation](#dictation) [Transcription](#transcription) [Size](#footprint) [Longer files](#longer) [Accuracy](#accuracy) [Raw data](#repeat)",
                 { v =>
                     dictation(mut v)
                     transcription(mut v)

@@ -53,7 +53,7 @@ priv fn compare(mut v: web.View<()>, links: Links) {
         v.div(web.Attrs { class: "pick", role: "tablist", label: "Benchmark" }) { v =>
             tab(mut v, "bench", "dictation", "Dictation", true)
             tab(mut v, "bench", "transcription", "Transcription", false)
-            tab(mut v, "bench", "footprint", "Footprint", false)
+            tab(mut v, "bench", "footprint", "Size", false)
         }
         tab_panel(mut v, "bench", "dictation", true, { v =>
             para(mut v, "We timed the wait from the last audio sample to final text.")
@@ -83,7 +83,7 @@ priv fn panel(mut v: web.View<()>, id: str, on: bool, about: str, text: str, out
 priv fn usage(mut v: web.View<()>, links: Links) {
     v.section(web.Attrs { class: "shell" }) { v =>
         v.h2 { v => v.text("Try it locally") }
-        code(mut v, "Homebrew", BREW_CMD, "")
+        code(mut v, "Homebrew · ${size_text(CLI_DOWNLOAD_BYTES)}", BREW_CMD, "")
         v.div(web.Attrs { class: "pick", role: "tablist", label: "Examples" }) { v =>
             tab(mut v, "use", "file", "File", true)
             tab(mut v, "use", "live", "Live", false)
