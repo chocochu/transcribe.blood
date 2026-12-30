@@ -2,7 +2,7 @@
 
 We compared [transcribe.blood 0.1.0 alpha](#tested-package) with [transcribe.cpp v0.6.0](https://github.com/handy-computer/transcribe.cpp/tree/fcdf11ce393741db1bf7a84c9d3b6d74c6684866) on a 48 GB M4 Pro running macOS 27.3 on AC power. Both engines used Metal, the same Q8_0 weights in memory and identical 16 kHz audio. We ran one request at a time with voice activity detection off.
 
-[Multilingual Qwen3-ASR](../tools/latency/dictation/README.md#multilingual-qwen3-asr) · [Recompute results](#reproduce) · [Earlier package](#earlier-package)
+[Multilingual Qwen3-ASR](../tools/latency/dictation/README.md#multilingual-qwen3-asr) · [Current Parakeet build](#parakeet-after-010) · [Recompute results](#reproduce) · [Earlier package](#earlier-package)
 
 ## Dictation
 
@@ -110,6 +110,29 @@ Each [timing row](rc-checkpoints.tsv) repeats **one recording** ten times in eac
 | Whisper · JFK, 11 s | 62 / 63 ms | 68 / 69 ms | 46 / 48 |
 | Whisper · Spanish auto, 9.72 s | 70 / 73 ms | 80 / 83 ms | 51 / 57 |
 | Whisper · English, 35.33 s | 226 / 229 ms | 242 / 244 ms | 153 / 163 |
+
+## Parakeet after 0.1.0
+
+This run compares the current engine (`57fe6d9`) with the build before Parakeet’s [encoder changes](../../docs/OPTIMIZATIONS.md#o27-keep-encoder-tables-with-the-model) (`2fb861b`) and transcribe.cpp v0.6.0. It used the same Mac on AC power and the 35 English clips above. TDT used ten samples in six languages, up to 34 seconds long. All transcripts matched.
+
+| [Workload](parakeet-57fe6d9.tsv) (median / p95) | Rounds | Blood | Previous Blood | C++ | Blood against C++ |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Unified · live, wait after speech | 3 | **54 / 97 ms** | 57 / 97 ms | 62 / 147 ms | 8 ms shorter, 74/105 pairs |
+| Unified · files | 9 | **37 / 70 ms** (109.6×) | 38 / 70 ms (105.8×) | 48 / 116 ms (80.2×) | 17.8% less time |
+| Unified · unpaced streaming | 9 | **476 / 1,610 ms** | 491 / 1,792 ms | 727 / 2,441 ms | 31.8% less time |
+| TDT · files | 9 | 87 / 274 ms (115.9×) | 89 / 277 ms (114.7×) | 88 / 271 ms (117.8×) | Too close to call |
+
+Against the previous build, files took 3.6% less time, unpaced streaming 6.6% and TDT 1.0%. The live wait showed no clear change (shorter in 53 of 105 pairs).
+
+**Other programs ran in the background.** Engines took turns, but C++ varied more: its total for the 35 files ranged from 1.6 to 3.5 seconds per round, against 1.4 to 1.6 for Blood. The lead over C++ on Unified may be smaller on an idle Mac. On TDT, C++ was faster on three Russian and Ukrainian samples of 8 to 11 seconds.
+
+The [benchmarks](../README.md) handle the timing and the [verdicts](../METRICS.md#comparisons). To repeat them, build `2fb861b` outside the repository in `old`:
+
+```sh
+python3 -B bench/throughput.py --suite full --model unified --model unified-stream --model tdt \
+    --engine blood --engine old/libtranscribe.dylib --engine cpp --rounds 9
+python3 -B bench/latency.py --suite full --model unified --engine blood --engine old/replay --engine cpp --rounds 3
+```
 
 ## Tested package
 

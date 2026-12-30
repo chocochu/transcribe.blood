@@ -200,7 +200,7 @@ The [Conformer encoder](../native/conformer/encoder.blood) groups its query, key
 
 The [Parakeet engine](../native/parakeet/engine.blood) computes the folded BatchNorm coefficients and one position table at load, where every encode used to rebuild both. A table for a smaller radius is the middle of a larger one, so one table of radius 256 serves live windows, local TDT attention and clips up to about 20 seconds. Longer Unified clips still build their own. The tables take 2.3 MB.
 
-[Throughput](../bench/throughput.py) compared builds from before and after this change and O21’s projection groups, in nine rounds on an M4 Pro. [Latency](../bench/latency.py) replayed the clips at speaking speed in three. The Mac was busy with other work, so use these to compare the two builds, not as published speeds.
+[Throughput](../bench/throughput.py) compared builds from before and after this change and O21’s projection groups, in nine rounds on an M4 Pro. [Latency](../bench/latency.py) replayed the clips at speaking speed in three. See the [full results](../bench/results/README.md#parakeet-after-010) for conditions and transcribe.cpp timings.
 
 | Workload | Before, median | After, median | Total time |
 |---|---:|---:|---:|
