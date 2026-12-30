@@ -91,16 +91,17 @@ priv fn check_encoder(tensors: Map<str, Tensor>, hp: Config) fails { transcribe.
     require_tensor(tensors, "enc.conv_out.weight", [width, d], true)?
     for i in 0..hp.enc_n_layers {
         let p = "enc.blocks.$i"
+        // enc_norm, dec_rms and dec_heads read mapped float4 values directly.
         for norm in ["norm_attn", "norm_ffn"] {
-            require_tensor(tensors, "$p.$norm.weight", [d])?
-            require_tensor(tensors, "$p.$norm.bias", [d])?
+            require_tensor(tensors, "$p.$norm.weight", [d], false, 16)?
+            require_tensor(tensors, "$p.$norm.bias", [d], false, 16)?
         }
         for op in ["q", "k", "v", "out"] { affine(tensors, "$p.attn.$op", d, d)? }
         affine(tensors, "$p.ffn.fc1", d, f)?
         affine(tensors, "$p.ffn.fc2", f, d)?
     }
-    require_tensor(tensors, "enc.ln_post.weight", [d])?
-    require_tensor(tensors, "enc.ln_post.bias", [d])?
+    require_tensor(tensors, "enc.ln_post.weight", [d], false, 16)?
+    require_tensor(tensors, "enc.ln_post.bias", [d], false, 16)?
     affine(tensors, "enc.proj1", d, d)?
     affine(tensors, "enc.proj2", d, hp.enc_output_dim)?
 }
@@ -112,13 +113,11 @@ priv fn check_decoder(tensors: Map<str, Tensor>, hp: Config) fails { transcribe.
     let q = hp.dec_head_dim.checked_mul(hp.dec_n_heads) ?? fail invalid("decoder query width")
     let kv = hp.dec_head_dim.checked_mul(hp.dec_n_kv_heads) ?? fail invalid("decoder KV width")
     require_tensor(tensors, "dec.token_embd.weight", [d, hp.dec_vocab_size], true)?
-    require_tensor(tensors, "dec.output_norm.weight", [d])?
+    require_tensor(tensors, "dec.output_norm.weight", [d], false, 16)?
     for i in 0..hp.dec_n_layers {
         let p = "dec.blocks.$i"
-        require_tensor(tensors, "$p.norm_attn.weight", [d])?
-        require_tensor(tensors, "$p.norm_ffn.weight", [d])?
-        require_tensor(tensors, "$p.attn.q_norm.weight", [hp.dec_head_dim])?
-        require_tensor(tensors, "$p.attn.k_norm.weight", [hp.dec_head_dim])?
+        for norm in ["norm_attn", "norm_ffn"] { require_tensor(tensors, "$p.$norm.weight", [d], false, 16)? }
+        for norm in ["q_norm", "k_norm"] { require_tensor(tensors, "$p.attn.$norm.weight", [hp.dec_head_dim], false, 16)? }
         require_tensor(tensors, "$p.attn.q.weight", [d, q], true)?
         require_tensor(tensors, "$p.attn.k.weight", [d, kv], true)?
         require_tensor(tensors, "$p.attn.v.weight", [d, kv], true)?

@@ -74,7 +74,7 @@ source .cuda/env
 NVCC="$root/.cuda/nvcc/bin/nvcc" bash native/compute/cuda/build.sh
 blood pkg fetch
 blood --frozen build asr.main --release -o ./transcribe
-bash abi/build.sh .native/bin/libtranscribe.so
+TRANSCRIBE_ABI_TESTS=1 bash abi/build.sh .native/bin/libtranscribe.so
 blood --frozen build nativebench.warm.main --release -o .cuda/warm
 blood --frozen build nativebench.drafts.main --release -o .cuda/drafts
 ffmpeg -nostdin -v error -y -i site/public/voices/english.mp3 -ar 16000 -ac 1 -c:a pcm_s16le .cuda/english.wav

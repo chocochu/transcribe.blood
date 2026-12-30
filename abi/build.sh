@@ -45,3 +45,13 @@ fi
 
 "${CC:-clang}" "${flags[@]}" "${shared[@]}" "${libraries[@]}" -o "$tmp/library"
 mv "$tmp/library" "$output"
+
+# Apps linked against the library look for the name inside it.
+if [[ $(uname) != Darwin ]]; then
+    [[ $(basename "$output") == libtranscribe.so.0.6 ]] ||
+        ln -sfn "$(basename "$output")" "$(dirname "$output")/libtranscribe.so.0.6"
+    if [[ ${TRANSCRIBE_ABI_TESTS:-0} == 1 ]]; then
+        "${CC:-clang}" -std=gnu23 -I"$include" abi/tests/context.c "$output" -ldl -o "$tmp/test-context"
+        LD_LIBRARY_PATH=$(dirname "$output"):${LD_LIBRARY_PATH:-} "$tmp/test-context"
+    fi
+fi

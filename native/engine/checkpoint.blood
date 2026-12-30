@@ -60,7 +60,9 @@ pub fn Checkpoint.open(path: str, no_mmap: bool = false) -> Checkpoint needs { c
         let start: Vec<u8> = Vec.filled(4, 0)
         file.read(0, mut start)?
         if tiny.is_pack(start) {
-            let e = tiny.Engine.new(contents(gpu, path)?, detector(gpu, path)?)?
+            let bytes = Vec.filled(len, 0u8)
+            file.read(0, mut bytes)?
+            let e = tiny.Engine.new(move bytes, detector(gpu, path)?)?
             // The CPU does all the work from here.
             file.free()
             gpu.close()
