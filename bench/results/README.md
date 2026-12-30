@@ -140,7 +140,7 @@ From the project root, run `python3 -B bench/results/summary.py` to recompute th
 
 ### Repeat on hardware
 
-Start at the repository root and set `pkg` to the absolute path of the directory [unpacked from the archive](../../packaging/INSTALL.md#verify-and-unpack). Run in Bash on Apple Silicon with Blood 0.0.26, Xcode command line tools, Python 3.13, `uv`, Ninja and FFmpeg. Setup fetches [pinned data and models](../phase0/README.md#reproduce-phase-0). Reserve several hours on an otherwise quiet GPU for the paced replays, instrumentation and independent checks.
+Start at the repository root and set `pkg` to the absolute path of the directory [unpacked from the archive](../../packaging/INSTALL.md#verify-and-unpack). Run in Bash on Apple Silicon with Blood 0.0.28, Xcode command line tools, Python 3.13, `uv`, Ninja and FFmpeg. Setup fetches [pinned data and models](../phase0/README.md#reproduce-phase-0). Reserve several hours on an otherwise quiet GPU for the paced replays, instrumentation and independent checks.
 
 ```sh
 set -euo pipefail

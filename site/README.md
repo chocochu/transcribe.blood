@@ -1,6 +1,6 @@
 # transcribe.blood website
 
-Build from the project checkout with [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26), Git and `wasm-ld` (also bundled with Rust). [blood-web](https://github.com/anomalyco/blood-web) renders the HTML and runs the player and correction timeline from one WebAssembly module. Blood UI supplies the theme, control metrics and slider logic.
+Build from the project checkout with [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28), Git and `wasm-ld` (also bundled with Rust). [blood-web](https://github.com/anomalyco/blood-web) renders the HTML and runs the player and correction timeline from one WebAssembly module. Blood UI supplies the theme, control metrics and slider logic.
 
 ```sh
 export PATH="$HOME/.blood/bin:$PATH"

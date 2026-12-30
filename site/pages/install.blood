@@ -46,7 +46,7 @@ priv fn setup(mut v: web.View<()>) {
                 v.attr("name", "setup")
                 v.el("summary") { v => v.text("Build from source") }
                 v.div(web.Attrs { id: "build", class: "more" }) { v =>
-                    para(mut v, "From the [repository root]($REPOSITORY), use [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26), Git and Apple Clang with `#embed` support. This adds `transcribe` to your current terminal session.")
+                    para(mut v, "From the [repository root]($REPOSITORY), use [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28), Git and Apple Clang with `#embed` support. This adds `transcribe` to your current terminal session.")
                     shell(mut v, BUILD)
                     fold(mut v, "dylib", "Build the optional dynamic library", { v =>
                         para(mut v, "For [app switching](#swap), set `TRANSCRIBE_INCLUDE` to the [transcribe.cpp v0.6.0 `include` directory](https://github.com/handy-computer/transcribe.cpp/tree/v0.6.0/include).")

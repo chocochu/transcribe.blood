@@ -12,7 +12,7 @@ Keep pull requests small and focused on one change.
 
 ## Before opening a PR
 
-1. Build and run unit tests with Blood `0.0.26`:
+1. Build and run unit tests with Blood `0.0.28`:
 
    ```sh
    blood pkg fetch

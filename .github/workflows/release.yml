@@ -25,7 +25,7 @@ jobs:
       - name: Install the workspace Blood compiler
         env:
           # macos-arm64 from the pinned Blood release's SHA256SUMS.txt
-          BLOOD_SHA256: d057a989731a975d68da322a5cee546b72dff5a0553ae9a7df0bf3cdbe2bf028
+          BLOOD_SHA256: 67037f4b13d6e8eacfd9f320dac2a02f9f6fe393263bed06d02ba281db2d9ee1
         run: |
           version=$(sed -n 's/.*toolchain: "\([0-9.]*\)".*/\1/p' workspace.blood)
           archive="blood-$version-macos-arm64.tar.gz"
