@@ -1,8 +1,8 @@
+<h1 align="center">
+  <img src="assets/readme/hero.webp" width="100%" alt="transcribe.blood — Speech to text, right on your Mac. Blood, Metal, Apple Silicon.">
+</h1>
+
 <div align="center">
-
-<img src="assets/icon.svg" width="64" height="64" alt="transcribe.blood">
-
-# transcribe.blood
 
 **Local speech-to-text on Apple Silicon, rebuilt from scratch in [Blood `0.0.26`](https://blood-lang.org/) and Metal**
 
@@ -66,6 +66,10 @@ The first run downloads the selected model from Hugging Face and verifies its SH
 
 Add `--live` to replay the WAV at speaking speed. Previews go to `stderr`, final text to `stdout`. The CLI never opens the microphone. If [silence produces text](bench/results/accuracy.md#silence-and-short-replies), try `--live --vad vad.gguf` with [Silero VAD](native/silero/README.md).
 
+<p align="center">
+  <img src="assets/readme/live.webp" width="100%" alt="Live dictation on Apple M4 Pro: speech waveform turning into live text with a 57 ms final wait.">
+</p>
+
 ### Manage models
 
 - `transcribe models list` shows sizes, download status and the cache directory.
@@ -98,6 +102,10 @@ afconvert -f WAVE -d LEI16@16000 -c 1 site/public/voices/english.mp3 english.wav
 ```
 
 ## Benchmarks on an M4 Pro
+
+<p align="center">
+  <img src="assets/readme/benchmarks.webp" width="100%" alt="Apple M4 Pro vs. transcribe.cpp v0.6.0: 93 ms live wait (3.8× faster than 350 ms), 121× real-time file speed on Parakeet, and 1.16 MB C library (89% smaller than 10.51 MB).">
+</p>
 
 We ran transcribe.blood 0.1.0 alpha and transcribe.cpp v0.6.0 on the same 48 GB Mac with Metal, Q8_0 weights in memory and voice detection off.
 
