@@ -124,8 +124,6 @@ This run compares the current engine (`57fe6d9`) with the build before Parakeetâ
 
 Against the previous build, files took 3.6% less time, unpaced streaming 6.6% and TDT 1.0%. The live wait showed no clear change (shorter in 53 of 105 pairs).
 
-**Other programs ran in the background.** Engines took turns, but C++ varied more: its total for the 35 files ranged from 1.6 to 3.5 seconds per round, against 1.4 to 1.6 for Blood. The lead over C++ on Unified may be smaller on an idle Mac. On TDT, C++ was faster on three Russian and Ukrainian samples of 8 to 11 seconds.
-
 The [benchmarks](../README.md) handle the timing and the [verdicts](../METRICS.md#comparisons). To repeat them, build `2fb861b` outside the repository in `old`:
 
 ```sh
