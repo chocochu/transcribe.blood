@@ -142,7 +142,7 @@ C++ was faster on [LibriSpeech files of nine seconds or more](bench/results/READ
 
 ### Download and binary sizes
 
-Homebrew ships the CLI. The transcribe.cpp Metal archive contains five libraries and no CLI. The builds from source include required libraries and embedded Metal shaders. All sizes exclude model weights and macOS system libraries.
+Homebrew ships the CLI. The transcribe.cpp Metal archive contains five libraries and no CLI. The builds from source include required libraries and embedded Metal shaders. All sizes exclude model weights and macOS system libraries. New models make the [0.2.0 download](https://github.com/chocochu/homebrew-tap/releases/tag/transcribe-blood-0.2.0) 1.15 MB.
 
 | Apple Silicon | transcribe.blood | transcribe.cpp v0.6.0 | Size reduction |
 | --- | ---: | ---: | ---: |
