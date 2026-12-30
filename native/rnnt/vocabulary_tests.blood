@@ -30,7 +30,7 @@ test "phrase fallback keeps completed prefixes and counts each continuation once
 }
 
 test "vocabulary leaves blank decisions, durations and raw confidence unchanged" {
-    provide { compute.Api } {
+    provide { compute.Api, std.tasks.PoolTasks } {
         let net = toy()
         net.pred.weight = [0.0, 0.0]
         net.durations = [1]

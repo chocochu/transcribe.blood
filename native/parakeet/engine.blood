@@ -52,7 +52,7 @@ pub struct Output {
 
 /// A fresh predictor for each recording. A Live final never inherits preview state.
 pub fn Engine.run(e: Engine, pcm: [f32], stop: std.sync.Atomic<u32>, mut trace: weights.Trace,
-                  vocabulary: [str] = []) -> Output needs { compute.Api } fails { transcribe.Error } {
+                  vocabulary: [str] = []) -> Output needs { compute.Api, std.tasks.Tasks } fails { transcribe.Error } {
     let hints = rnnt.vocabulary(e.model, vocabulary)?
     let hop = e.model.hp.fe_hop_length.to_u64()
     let tdt = e.model.is_tdt()
@@ -85,7 +85,7 @@ pub fn Engine.run(e: Engine, pcm: [f32], stop: std.sync.Atomic<u32>, mut trace: 
 }
 
 priv fn Engine.decode(e: Engine, pcm: [f32], stop: std.sync.Atomic<u32>, mut trace: weights.Trace,
-                      hints: rnnt.Vocabulary) -> rnnt.State needs { compute.Api } fails { transcribe.Error } {
+                      hints: rnnt.Vocabulary) -> rnnt.State needs { compute.Api, std.tasks.Tasks } fails { transcribe.Error } {
     let window = weights.Window { radius: e.model.att_radius }
     let frames = conformer.encode(e.gpu, e.file, e.model, pcm, window, stop, mut trace)?
     let state = rnnt.new_state(e.net)
@@ -96,7 +96,7 @@ priv fn Engine.decode(e: Engine, pcm: [f32], stop: std.sync.Atomic<u32>, mut tra
 // Find the pauses first, then decode each piece as its own recording.
 priv fn Engine.run_long(e: Engine, s: weights.Segmenter, pcm: [f32], stop: std.sync.Atomic<u32>,
                         mut trace: weights.Trace, hints: rnnt.Vocabulary) -> Vec<Part>
-    needs { compute.Api } fails { transcribe.Error } {
+    needs { compute.Api, std.tasks.Tasks } fails { transcribe.Error } {
     let cutter = Cutter {}
     let at: u64 = 0
     while at < pcm.len() {
@@ -121,7 +121,7 @@ pub fn Engine.start(e: Engine, window: weights.Window = weights.Window.buffered(
 }
 
 pub fn Engine.feed(e: Engine, mut stream: Stream, pcm: [f32], flush: bool, stop: std.sync.Atomic<u32>, mut trace: weights.Trace)
-    -> transcribe.Transcript needs { compute.Api } fails { transcribe.Error } {
+    -> transcribe.Transcript needs { compute.Api, std.tasks.Tasks } fails { transcribe.Error } {
     let text = stream.feed(e.gpu, e.file, e.model, e.net, pcm, flush, stop, mut trace)?
     transcribe.Transcript { text, language: "" }
 }

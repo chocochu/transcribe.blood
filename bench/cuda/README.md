@@ -1,6 +1,6 @@
 # CUDA on Linux
 
-The Linux build uses the same model code as macOS with a [CUDA backend](../../native/compute/cuda). Qwen has all its kernels. Parakeet, Whisper and Cohere do not run on Linux yet.
+The Linux build uses the same model code as macOS with a [CUDA backend](../../native/compute/cuda). Qwen, Parakeet and Cohere run on it. Whisper does not yet.
 
 Open [colab.ipynb](https://colab.research.google.com/github/chocochu/transcribe.blood/blob/cuda-linux/bench/cuda/colab.ipynb) in Colab with an L4 or T4, or run the same steps as root on x86-64 Ubuntu with an NVIDIA driver:
 
@@ -11,6 +11,6 @@ blood --frozen test native/compute native/encoder native/decoder native/qwen nat
 python3 bench/cuda/compare.py --model qwen
 ```
 
-`setup.sh` installs pinned compilers and transcribe.cpp's CUDA build. `compare.py` writes the GPU, both transcripts and timings to `.cuda/result.json`. Both engines run in one process after a warm-up, first on the whole recording, then as dictation with an update every second. Model loading is timed separately.
+`setup.sh` installs pinned compilers and transcribe.cpp's CUDA build. `compare.py` writes the GPU, both transcripts and timings to `.cuda/result.json`. Both engines run in one process after a warm-up, first on the whole recording, then, for Qwen, as dictation with an update every second. `--model` takes any catalog name for these families. Model loading is timed separately.
 
 After changing [kernels.cu](../../native/compute/cuda/kernels.cu), run [build.sh](../../native/compute/cuda/build.sh) before `blood build`. It needs `nvcc`. People running the result need only the NVIDIA driver.

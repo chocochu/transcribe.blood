@@ -51,7 +51,7 @@ pub fn new_state(net: Network) -> State { State { buffers: allocate(net) } }
 /// Snapshot of the committed [layer, h then c, hidden] state.
 pub fn carry(s: State) -> Vec<f32> { s.buffers.committed.clone() }
 
-priv fn predict(net: Network, last: i32, mut s: Buffers) needs { compute.Api } {
+priv fn predict(net: Network, last: i32, mut s: Buffers) needs { compute.Api, std.tasks.Tasks } {
     let h = net.hidden
     for l in 0..net.layers.len() {
         let off = 2 * l * h
@@ -72,7 +72,7 @@ priv fn predict(net: Network, last: i32, mut s: Buffers) needs { compute.Api } {
     s.ready = true
 }
 
-priv fn joint(net: Network, mut s: Buffers, start: u64) {
+priv fn joint(net: Network, mut s: Buffers, start: u64) needs { std.tasks.Tasks } {
     let enc = s.enc[start..start + s.joint.len()]
     for i in 0..s.joint.len() {
         s.joint[i] = std.f32.max(enc[i] + s.pred[i], 0.0)
@@ -131,7 +131,7 @@ priv fn trace_first(net: Network, s: Buffers, mut trace: weights.Trace) {
 pub fn decode(
     net: Network, mut s: State, frames: [f32], stop: Atomic<u32>, mut trace: weights.Trace,
     hints: Vocabulary = Vocabulary {},
-) needs { compute.Api } fails { transcribe.Error } {
+) needs { compute.Api, std.tasks.Tasks } fails { transcribe.Error } {
     transcribe.check_cancelled(stop)?
     let begin = std.perf.now_ns()
     let count = frames.len() / net.width
@@ -159,7 +159,7 @@ pub fn decode(
         // The original call length selects the reduction even for a short tail.
         let start = if t < grouped { t % 4 * net.enc.bias.len() } else { 0 }
         if t >= grouped {
-            project(net.enc, frames[off..off + net.width], mut s.buffers.enc, batch)
+            provide { Few } { project(net.enc, frames[off..off + net.width], mut s.buffers.enc, batch) }
         } else if start == 0 {
             project_four(net.enc, frames[off..off + 4 * net.width], mut s.buffers.enc)
         }
@@ -167,8 +167,10 @@ pub fn decode(
         for _ in 0..(if net.global_budget { budget } else { cap }) {
             transcribe.check_cancelled(stop)?
             budget -= 1
-            if !s.buffers.ready { predict(net, s.last, mut s.buffers) }
-            joint(net, mut s.buffers, start)
+            provide { Few } {
+                if !s.buffers.ready { predict(net, s.last, mut s.buffers) }
+                joint(net, mut s.buffers, start)
+            }
             if first {
                 trace_first(net, s.buffers, mut trace)
                 first = false

@@ -82,34 +82,60 @@ priv fn project_four(p: Projection, frames: [f32], mut out: [f32]) requires fram
     }
 }
 
-priv fn project(p: Projection, x: [f32], mut out: [f32], batch: bool = false) {
+/// Below this many multiply-adds a product stays on its thread.
+const MIN_WORK: u64 = 1 << 19
+
+/// More threads than this add little to steps this short.
+const THREADS: u64 = 4
+
+priv layer Few: std.tasks.Tasks needs { std.tasks.Tasks } {
+    fn width() -> u64 { std.num.min(std.tasks.Tasks.width(), THREADS) }
+    ..
+}
+
+// Rows in each thread's block, always even. A row's value never depends on its block.
+priv fn block(rows: u64, work: u64) -> u64 needs { std.tasks.Tasks } {
+    let w = std.tasks.Tasks.width()
+    if w <= 1 || work < MIN_WORK { return std.num.max(rows, 1) }
+    std.num.max(rows / (4 * w), 1) * 2
+}
+
+priv fn project(p: Projection, x: [f32], mut out: [f32], batch: bool = false) needs { std.tasks.Tasks } {
     let n = x.len()
     let rows = p.bias.len()
-    for i in 0..rows / 2 {
-        let r = 2 * i
-        let off = r * n
-        let (a, b) = dot_pair(p.weight[off..off + n], p.weight[off + n..off + 2 * n], x, batch)
-        out[r] = a + p.bias[r]
-        out[r + 1] = b + p.bias[r + 1]
-    }
-    if rows % 2 != 0 {
-        let r = rows - 1
-        out[r] = dot(p.weight[r * n..r * n + n], x, batch) + p.bias[r]
-    }
+    let size = block(rows, rows * n)
+    std.tasks.par_for_chunks_mut(mut out[..rows], size, { c: u64, mut o: [f32] => {
+        let at = c * size
+        for i in 0..o.len() / 2 {
+            let r = at + 2 * i
+            let off = r * n
+            let (a, b) = dot_pair(p.weight[off..off + n], p.weight[off + n..off + 2 * n], x, batch)
+            o[2 * i] = a + p.bias[r]
+            o[2 * i + 1] = b + p.bias[r + 1]
+        }
+        if o.len() % 2 != 0 {
+            let r = at + o.len() - 1
+            o[r - at] = dot(p.weight[r * n..r * n + n], x, batch) + p.bias[r]
+        }
+    } })
 }
 
 // The gate count is four times the hidden width. Match the two
 // independent matrix products before adding the bias.
-priv fn gates(layer: Layer, x: [f32], h: [f32], mut out: [f32]) {
+priv fn gates(layer: Layer, x: [f32], h: [f32], mut out: [f32]) needs { std.tasks.Tasks } {
     let n = h.len()
-    for i in 0..layer.bias.len() / 2 {
-        let r = 2 * i
-        let off = r * n
-        let (a, b) = dot_pair(layer.wx[off..off + n], layer.wx[off + n..off + 2 * n], x)
-        let (c, d) = dot_pair(layer.wh[off..off + n], layer.wh[off + n..off + 2 * n], h)
-        out[r] = (a + c) + layer.bias[r]
-        out[r + 1] = (b + d) + layer.bias[r + 1]
-    }
+    let rows = layer.bias.len()
+    let size = block(rows, 2 * rows * n)
+    std.tasks.par_for_chunks_mut(mut out[..rows], size, { k: u64, mut o: [f32] => {
+        for i in 0..o.len() / 2 {
+            let r = k * size + 2 * i
+            let off = r * n
+            let (a, b) = dot_pair(layer.wx[off..off + n], layer.wx[off + n..off + 2 * n], x)
+            let (c, d) = dot_pair(layer.wh[off..off + n], layer.wh[off + n..off + 2 * n], h)
+            o[2 * i] = (a + c) + layer.bias[r]
+            o[2 * i + 1] = (b + d) + layer.bias[r + 1]
+        }
+    } })
 }
 
 priv fn sigmoid(x: f32) -> f32 needs { compute.Api } {

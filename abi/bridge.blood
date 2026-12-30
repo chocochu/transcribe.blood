@@ -359,7 +359,7 @@ pub fn end(handle: u64) {
 
 @export("tb_feed")
 pub fn feed(handle: u64, stream: u64, out: u64, pcm: [f32], keep_tags: bool) -> i32 {
-    provide { compute.Api, Sink } {
+    provide { compute.Api, std.tasks.PoolTasks, Sink } {
         std.hot.with_box<engine.Checkpoint, i32>(handle) { model =>
             std.hot.with_box_mut<parakeet.Stream, i32>(stream) { mut state =>
                 if (try model.as_unified()) is .Ok(e) {

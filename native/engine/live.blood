@@ -37,7 +37,7 @@ priv fn run(mut r: Resident, d: transcribe.Decoder, pcm: [f32], language: str, f
 }
 
 priv fn feed(mut r: Resident, d: transcribe.Decoder, pcm: [f32], first: bool, flush: bool)
-    -> transcribe.Transcript needs { compute.Api } fails { transcribe.Error } {
+    -> transcribe.Transcript needs { compute.Api, std.tasks.Tasks } fails { transcribe.Error } {
     // Take the state out before feeding. A cancelled or failed chunk can
     // never leave a half-applied update for the next recording.
     let previous = r.stream.take()

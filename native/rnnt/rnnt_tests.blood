@@ -53,9 +53,35 @@ test "paired projection preserves odd output rows and the scalar tail" {
     }
     for batch in [false, true] {
         let out = [0.0f32; 5]
-        project(p, x, mut out, batch)
+        provide { std.tasks.PoolTasks } { project(p, x, mut out, batch) }
         for r in 0..5 {
             let expected = dot(p.weight[r * 17..r * 17 + 17], x, batch) + p.bias[r]
+            assert out[r].to_bits() == expected.to_bits()
+        }
+    }
+}
+
+test "products split over threads match each row on its own" {
+    provide { std.tasks.PoolTasks } {
+        let n: u64 = 640
+        let rows: u64 = 2560
+        let x: Vec<f32> = [((i * 7) % 29).to_f32() / 13.0 - 1.0 for i in 0..n]
+        let layer = Layer {
+            wx: [((i * 13) % 31).to_f32() / 7.0 - 2.0 for i in 0..rows * n]
+            wh: [((i * 11) % 37).to_f32() / 9.0 - 2.0 for i in 0..rows * n]
+            bias: [r.to_f32() / 64.0 for r in 0..rows]
+        }
+        let out = Vec.filled<f32>(rows, 0.0)
+        gates(layer, x, x, mut out)
+        for r in 0..rows {
+            let row = r * n
+            let expected = (dot(layer.wx[row..row + n], x) + dot(layer.wh[row..row + n], x)) + layer.bias[r]
+            assert out[r].to_bits() == expected.to_bits()
+        }
+        let p = Projection { weight: layer.wx[..(rows - 1) * n].to_vec(), bias: layer.bias[..rows - 1].to_vec() }
+        project(p, x, mut out)
+        for r in 0..rows - 1 {
+            let expected = dot(p.weight[r * n..r * n + n], x) + p.bias[r]
             assert out[r].to_bits() == expected.to_bits()
         }
     }
@@ -72,14 +98,14 @@ test "interleaved encoder projections match independent batch dots bit for bit" 
         project_four(p, frames, mut out)
         for t in 0..4 {
             let expected = [0.0f32; 4]
-            project(p, frames[t * n..t * n + n], mut expected, true)
+            provide { std.tasks.PoolTasks } { project(p, frames[t * n..t * n + n], mut expected, true) }
             for r in 0..4 { assert out[4 * t + r].to_bits() == expected[r].to_bits() }
         }
     }
 }
 
 test "LSTM gates span the hidden width and write h then c" {
-    provide { compute.Api } {
+    provide { compute.Api, std.tasks.PoolTasks } {
         // Unit 0 keeps half the previous cell and adds a new candidate.
         // Unit 1 keeps its cell intact and suppresses its hidden output.
         let next = [0.0f32; 4]
@@ -107,7 +133,7 @@ priv fn toy() -> Network {
 }
 
 test "the first blank exposes the candidate in the trace and only a token commits it" {
-    provide { compute.Api } {
+    provide { compute.Api, std.tasks.PoolTasks } {
         let net = toy()
         let s = new_state(net)
         let stop = Atomic.new(0u32)
@@ -142,7 +168,7 @@ test "the first blank exposes the candidate in the trace and only a token commit
 }
 
 test "every chunk split including empty edges preserves token history and both LSTM layers" {
-    provide { compute.Api } {
+    provide { compute.Api, std.tasks.PoolTasks } {
         let net = toy()
         let stop = Atomic.new(0u32)
         let trace = weights.Trace {}
@@ -167,13 +193,13 @@ test "every chunk split including empty edges preserves token history and both L
 
 @budget(max_heap_allocs: 0)
 priv fn decode_reserved(net: Network, mut s: State, stop: Atomic<u32>, mut trace: weights.Trace)
-    needs { compute.Api } fails { transcribe.Error } {
+    needs { compute.Api, std.tasks.Tasks } fails { transcribe.Error } {
     decode(net, mut s, [0.0, 0.0, 6.0, 0.0], stop, mut trace)?
     decode(net, mut s, [0.0, 0.0, 0.0, 5.0], stop, mut trace)?
 }
 
 test "the predictor and joint reuse their buffers between chunks" {
-    provide { compute.Api } {
+    provide { compute.Api, std.tasks.PoolTasks } {
         let net = toy()
         let s = new_state(net)
         s.ids.reserve(2)
@@ -185,7 +211,7 @@ test "the predictor and joint reuse their buffers between chunks" {
 }
 
 test "ties choose the first class, ten emissions force a frame advance and blank uses the model ID" {
-    provide { compute.Api } {
+    provide { compute.Api, std.tasks.PoolTasks } {
         let net = toy()
         net.out.weight = Vec.filled(6, 0.0)
         net.out.bias = [1.0, 1.0, 1.0]
@@ -203,7 +229,7 @@ test "ties choose the first class, ten emissions force a frame advance and blank
 }
 
 test "cancelled calls, partial rows and overflowing frame counts leave the stream untouched" {
-    provide { compute.Api } {
+    provide { compute.Api, std.tasks.PoolTasks } {
         let net = toy()
         let s = new_state(net)
         let trace = weights.Trace {}
@@ -238,7 +264,7 @@ test "SentencePiece raw boundaries, display spaces, specials and UTF-8 byte fall
 }
 
 test "TDT splits duration and token classes, skips blank frames and preserves the final overhang" {
-    provide { compute.Api } {
+    provide { compute.Api, std.tasks.PoolTasks } {
         let net = toy()
         let stop = Atomic.new(0u32)
         let trace = weights.Trace { enabled: true }
@@ -268,7 +294,7 @@ test "TDT splits duration and token classes, skips blank frames and preserves th
 }
 
 test "TDT zero duration keeps point timestamps, advances stuck blanks and caps repeated symbols" {
-    provide { compute.Api } {
+    provide { compute.Api, std.tasks.PoolTasks } {
         let net = toy()
         net.durations = [0, 2]
         net.out.weight = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
@@ -293,7 +319,7 @@ test "TDT zero duration keeps point timestamps, advances stuck blanks and caps r
 }
 
 test "a global symbol budget lets one frame repeat and ends the whole call" {
-    provide { compute.Api } {
+    provide { compute.Api, std.tasks.PoolTasks } {
         let net = toy()
         net.durations = [0, 2]
         net.global_budget = true
