@@ -17,6 +17,7 @@ pub struct Links {
     pub file_trials: str
     pub file_totals: str
     pub checkpoint_trials: str
+    pub parakeet_trials: str
     pub css: str
     pub wasm: str
     pub audio: str

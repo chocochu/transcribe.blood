@@ -1,7 +1,8 @@
 namespace pages
 
-/// The main run, the Qwen repeat and the earlier joined-file and WenetSpeech tests.
+/// The main run, the Parakeet update, the Qwen repeat and the earlier joined-file and WenetSpeech tests.
 priv const BUILD_ID: str = "c81a4de"
+priv const PARAKEET_BUILD: str = "57fe6d9"
 priv const REPEAT_BUILD: str = "7f7a479"
 priv const EARLIER_BUILD: str = "22dbd1c"
 
@@ -40,8 +41,8 @@ priv fn unified() -> Pair {
     Pair {
         name: "Parakeet Unified"
         sample: "35 English clips"
-        blood: Timing { p50: 57, p95: 100 }
-        cpp: Timing { p50: 60, p95: 103 }
+        blood: Timing { p50: 54, p95: 97 }
+        cpp: Timing { p50: 62, p95: 147 }
     }
 }
 
@@ -282,7 +283,7 @@ pub fn add_benchmarks(mut site: web.build.Site, links: Links) {
         false,
         { v =>
             guide(mut v, "Benchmarks",
-                "transcribe.blood $MEASURED and transcribe.cpp v0.6.0 ran on the same M4 Pro with identical audio and weights. Voice activity detection was off.",
+                "transcribe.blood $MEASURED (with updated Parakeet results from `$PARAKEET_BUILD`) and transcribe.cpp v0.6.0 ran on the same M4 Pro with identical audio and weights. Voice activity detection was off.",
                 "[Dictation](#dictation) [Transcription](#transcription) [Size](#footprint) [Longer files](#longer) [Accuracy](#accuracy) [Raw data](#repeat)",
                 { v =>
                     dictation(mut v)
@@ -321,7 +322,7 @@ priv fn dictation(mut v: web.View<()>) {
         fold(mut v, "parakeet", "Trial setup and results", { v =>
             v.el("table", web.Attrs { class: "matrix", label: "Dictation trial setup and summary" }) { v =>
                 v.el("tbody") { v =>
-                    fact_row(mut v, "Paired wins", "70/70 base Qwen3-ASR · 90/140 Unified · 136/138 Qwen HK (both engine orders)")
+                    fact_row(mut v, "Paired wins", "70/70 base Qwen3-ASR · 74/105 Unified · 136/138 Qwen HK (rotated engine orders)")
                     fact_row(mut v, "First words (Qwen)", "883 ms in Blood vs 904 ms in C++ (median)")
                     fact_row(mut v, "Preview cadence", "20 ms audio frames · Qwen requests a preview every 400 ms")
                     fact_row(mut v, "Preview matched final text", "50/70 Qwen trials in Blood vs 23/70 in C++ by the last audio sample")
@@ -372,17 +373,27 @@ priv fn transcription(mut v: web.View<()>) {
             para(mut v, "For the 717 longer LibriSpeech files, Blood ran at 134.6× and C++ at 139.7×. We chose the nine-second cutoff after seeing the initial results.")
         })
         fold(mut v, "files", "The 104 short files used for tuning", { v =>
-            para(mut v, "Each file ran twice per engine order.")
-            measurements(mut v, .File, MEASURED, "File transcription speed relative to real time, four passes per clip", { v =>
-                speed_row(mut v, u.name, u.sample, 106.4, 79.4, true)
+            para(mut v, "Qwen HK ran twice per engine order; Unified ran nine rounds on `$PARAKEET_BUILD`.")
+            measurements(mut v, .File, MEASURED, "File transcription speed relative to real time", { v =>
+                speed_row(mut v, u.name, u.sample, 109.6, 80.2, true)
                 speed_row(mut v, q.name, q.sample, 23.8, 20.0, true)
             })
             timing_options(mut v, "files")
-            measurements(mut v, .Duration, MEASURED, "Time per short file, four passes per file", { v =>
+            measurements(mut v, .Duration, MEASURED, "Time per short file", { v =>
                 latency(mut v, q.name, "69 files · under 9 s", 166, 309, 198, 353, false)
-                latency(mut v, u.name, "35 files · under 9 s", 39, 69, 48, 122, false)
+                latency(mut v, u.name, "35 files · under 9 s", 37, 70, 48, 116, false)
             })
-            para(mut v, "transcribe.blood finished first in 269/276 Qwen HK trials and 136/140 Unified trials.")
+            para(mut v, "transcribe.blood finished first in 269/276 Qwen HK trials and 315/315 Unified trials.")
+        })
+        fold(mut v, "parakeet-update", "Parakeet after 0.1.0 (files, unpaced streaming & TDT)", { v =>
+            para(mut v, "Nine rotated rounds on `$PARAKEET_BUILD` comparing the current build (cached encoder tables and concurrent projections) against `2fb861b` and transcribe.cpp v0.6.0. All transcripts matched.")
+            timing_options(mut v, "parakeet-update")
+            measurements(mut v, .Duration, PARAKEET_BUILD, "Parakeet file and unpaced streaming time per clip", { v =>
+                latency(mut v, u.name, "Files · 35 clips (109.6×)", 37, 70, 48, 116, false)
+                latency(mut v, u.name, "Unpaced streaming · 35 clips", 476, 1610, 727, 2441, false)
+                latency(mut v, "Parakeet TDT", "Files · 10 clips, 6 languages (115.9×)", 87, 274, 88, 271, false)
+            })
+            note(mut v, "Against the previous Blood build (`2fb861b`), total time fell 3.6% on Unified files, 6.6% on unpaced streaming and 1.0% on TDT. Blood finished first in all 315/315 Unified file and 315/315 unpaced streaming pairs against C++.")
         })
         fold(mut v, "rounds", "Short files by round", { v =>
             para(mut v, "In the first C++ pass, nine Unified calls took over 100 ms. None did in later passes. We kept all trials.")
@@ -548,7 +559,7 @@ priv fn reproduce(mut v: web.View<()>, links: Links) {
     v.section(web.Attrs { id: "repeat" }) { v =>
         v.h2 { v => v.text("Raw data") }
         v.nav(web.Attrs { class: "data-links", label: "Timing tables in TSV format" }) { v =>
-            View.rich(mut v, "[Qwen3-ASR](${links.base_trials}) [Unified & Qwen HK](${links.live_trials}) [Full files](${links.file_totals}) [Short files](${links.file_trials}) [TDT & Whisper](${links.checkpoint_trials})")
+            View.rich(mut v, "[Qwen3-ASR](${links.base_trials}) [Unified & Qwen HK](${links.live_trials}) [Parakeet ($PARAKEET_BUILD)](${links.parakeet_trials}) [Full files](${links.file_totals}) [Short files](${links.file_trials}) [TDT & Whisper](${links.checkpoint_trials})")
         }
         note(mut v, "Original runs (PNG) · [Short dictation](${links.benchmarks}share.png) · [Longer English clips](${links.benchmarks}earnings22.png)")
         fold(mut v, "method", "Reproduce the results", { v =>
@@ -556,7 +567,7 @@ priv fn reproduce(mut v: web.View<()>, links: Links) {
                 v.el("tbody") { v =>
                     fact_row(mut v, "Hardware & OS", "48 GB Apple M4 Pro · macOS 27.3 · Metal · 1 request at a time · Q8_0 resident")
                     fact_row(mut v, "Builds", "transcribe.blood $MEASURED (Blood 0.0.26) vs [transcribe.cpp v0.6.0](https://github.com/handy-computer/transcribe.cpp/tree/fcdf11ce393741db1bf7a84c9d3b6d74c6684866)")
-                    fact_row(mut v, "Revisions", "Main run `$BUILD_ID` · Qwen repeat `$REPEAT_BUILD` · earlier tests `$EARLIER_BUILD`")
+                    fact_row(mut v, "Revisions", "Main run `$BUILD_ID` · Parakeet update `$PARAKEET_BUILD` · Qwen repeat `$REPEAT_BUILD` · earlier tests `$EARLIER_BUILD`")
                     fact_row(mut v, "Models", "Base Qwen3-ASR 1.7B (`auto`), Koelony HK v2.1 (`yue`), Parakeet Unified EN (`en`) · [Checkpoints](${links.install}#checkpoints)")
                     fact_row(mut v, "Run order", "Odd passes C++ first, even passes Blood first · warmups excluded · median and nearest-rank p95")
                     fact_row(mut v, "Recompute", "Run `python3 -B bench/results/summary.py` (no GPU required)")
