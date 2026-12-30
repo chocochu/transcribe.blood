@@ -200,17 +200,16 @@ The [Conformer encoder](../native/conformer/encoder.blood) groups its query, key
 
 The [Parakeet engine](../native/parakeet/engine.blood) computes the folded BatchNorm coefficients and one position table at load, where every encode used to rebuild both. A table for a smaller radius is the middle of a larger one, so one table of radius 256 serves live windows, local TDT attention and clips up to about 20 seconds. Longer Unified clips still build their own. The tables take 2.3 MB.
 
-Three builds took turns on an M4 Pro that was busy with other work. Values are the median change in each round's fastest run.
+[Throughput](../bench/throughput.py) compared builds from before and after this change and O21’s projection groups, in nine rounds on an M4 Pro. [Latency](../bench/latency.py) replayed the clips at speaking speed in three. The Mac was busy with other work, so use these to compare the two builds, not as published speeds.
 
-| Workload | Before | Tables | Tables and O21 |
+| Workload | Before, median | After, median | Total time |
 |---|---:|---:|---:|
-| Unified stream, 3.6 s | 434 ms | −8.6 ms (4 of 5 rounds) | −37.1 ms (5 of 5) |
-| Unified stream, 1.3 s | 98 ms | −4.6 ms (5 of 5) | −9.4 ms (5 of 5) |
-| Unified file, 3.6 s | 38 ms | −0.7 ms (10 of 15) | −2.2 ms (12 of 15) |
-| Unified file, 11 s | 96 ms | −3.0 ms (10 of 15) | −1.4 ms (8 of 15) |
-| Ultra file, 3.6 s | 38 ms | −0.5 ms (8 of 15) | −1.8 ms (10 of 15) |
+| Unified files, 35 clips | 38 ms | 37 ms | −3.6% (−4.2 to −2.0% by round) |
+| Unified stream, unpaced, 35 clips | 491 ms | 476 ms | −6.6% (−8.8 to −5.6%) |
+| TDT files, 10 clips | 89 ms | 87 ms | −1.0% (−2.5 to +0.4%) |
+| Unified live, wait after speech, 35 clips | 57 ms | 54 ms | No clear change (shorter in 53 of 105 pairs) |
 
-Before is the 25th percentile. A separate six-round run measured 4.2% on the 3.6-second stream and no clear change on files. Traces of 10 Unified files, 5 Unified streams and 9 Ultra files matched the previous build bit for bit.
+All text matched the previous build and transcribe.cpp. Traces of 10 Unified files, 5 Unified streams and 9 Ultra files matched the previous build bit for bit.
 
 ### Audio features, transducers and tokenization
 
