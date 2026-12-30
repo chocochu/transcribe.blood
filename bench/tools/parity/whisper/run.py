@@ -241,7 +241,7 @@ def execute(args, cases, reference, output, scratch):
     if args.dump:
         args.dump.mkdir(parents=True)
         os.environ["TRANSCRIBE_DUMP_DIR"] = str(args.dump.resolve())
-    changed, drift, truth = {}, {}, labels()
+    changed, drift, truth, compared = {}, {}, labels(), len(cases)
     with open_session(args.engine, args.library) as (tc, session):
         for case in cases:
             if args.engine.endswith("probe"):
@@ -267,8 +267,9 @@ def execute(args, cases, reference, output, scratch):
                 )
             if reference and LINUX and is_sampled(reference[case.id]):
                 print(case.id, "is sampled at random, so its text is not compared")
+                compared -= 1
                 if row["status"] != reference[case.id]["status"]:
-                    changed[case.id] = ["status"]
+                    raise ValueError(f"{case.id} returned status {row['status']}")
             elif reference:
                 # Even the stock dumper changes graph scheduling. Pin CPU
                 # confidence bit-for-bit only on the normal graph.
@@ -293,7 +294,7 @@ def execute(args, cases, reference, output, scratch):
             )
     if reference:
         print(
-            f"{len(cases) - len(changed)}/{len(cases)} match {args.reference}",
+            f"{compared - len(changed)}/{compared} match {args.reference}",
             "max absolute drift",
             drift,
         )
