@@ -48,6 +48,7 @@ priv fn check_product(g: Gpu, kind: u32, k: u64, n: u64, m: u64) needs { Api } f
     }
 }
 
+@target(os: "macos")
 test "Q8_0, F16 and F32 products cover odd columns, short rows and tile tails" {
     provide { Api } {
         let g = Gpu.open()?
@@ -73,6 +74,7 @@ test "Q8_0, F16 and F32 products cover odd columns, short rows and tile tails" {
     }
 }
 
+@target(os: "macos")
 test "a later dispatch reads an earlier result before one blocking submit" {
     provide { Api } {
         let g = Gpu.open()?
@@ -100,6 +102,7 @@ test "a later dispatch reads an earlier result before one blocking submit" {
     }
 }
 
+@target(os: "macos")
 test "pipelined batches retain dependencies and drain before a CPU read" {
     provide { Api } {
         let g = Gpu.open()?
@@ -123,6 +126,7 @@ test "pipelined batches retain dependencies and drain before a CPU read" {
     }
 }
 
+@target(os: "macos")
 test "an abandoned pipeline drains the committed batch and discards its successor" {
     provide { Api } {
         let g = Gpu.open()?
@@ -147,6 +151,7 @@ test "an abandoned pipeline drains the committed batch and discards its successo
     }
 }
 
+@target(os: "macos")
 test "reject invalid ranges, shapes and dispatches before submitting" {
     provide { Api } {
         let g = Gpu.open()?
@@ -175,11 +180,17 @@ test "reject invalid ranges, shapes and dispatches before submitting" {
         assert (try dispatch(e, "mv_f32", [w, x, y], [2, 2, 1], [1, 1, 1], [0, 1, 1])).is_err()
         assert (try dispatch(e, "mv_f32", [w, x, y], [2, 2], [1, 1, 1], [128, 1, 1])).is_err()
         assert (try dispatch(e, "mv_f32", [w, x, y], [], [1, 1, 1], [128, 1, 1])).is_err()
+        assert (try e.copy_f32(w, y, 6)).is_err()
+        assert (try e.swiglu(w, y, 6)).is_err()
+        assert (try e.to_half_padded(w, y, 6, 8)).is_err()
+        assert (try e.to_half_padded(w, y, 4, 6)).is_err()
+        assert (try e.whisper_kv_cache(w, w, w, y, y, 1, 6)).is_err()
         // Adjacent views of one buffer are legal. Abandon this batch without executing it.
         e.matmul(w, 0, x, y, 2, 2, 1)?
     }
 }
 
+@target(os: "macos")
 test "mapped and copied weights are read-only and end at the real file length" {
     provide { Api, std.sys.Host } {
         let g = Gpu.open()?
@@ -208,6 +219,7 @@ test "mapped and copied weights are read-only and end at the real file length" {
     }
 }
 
+@target(os: "macos")
 test "Q8_0 prompt products round both operands at the reference's 17-row boundary" {
     provide { Api } {
         let g = Gpu.open()?
@@ -243,6 +255,7 @@ test "Q8_0 prompt products round both operands at the reference's 17-row boundar
     }
 }
 
+@target(os: "macos")
 test "scratch leases are disjoint and shrink their visible range on reuse" {
     provide { Api } {
         let g = Gpu.open()?
@@ -275,6 +288,7 @@ test "scratch leases are disjoint and shrink their visible range on reuse" {
     }
 }
 
+@target(os: "macos")
 test "one-token attention matches the general reduction across block and stream boundaries" {
     provide { Api } {
         let g = Gpu.open()?

@@ -1,5 +1,6 @@
 namespace conformer
 
+@target(os: "macos")
 test "subsampling preserves frequency order and the left halo across time tiles" {
     provide { metal.Api } {
         let g = metal.Gpu.open()?
@@ -55,6 +56,7 @@ test "subsampling preserves frequency order and the left halo across time tiles"
     }
 }
 
+@target(os: "macos")
 test "a masked padding row contributes only the preceding bias" {
     provide { metal.Api } {
         let g = metal.Gpu.open()?
@@ -78,6 +80,7 @@ test "a masked padding row contributes only the preceding bias" {
     }
 }
 
+@target(os: "macos")
 test "the overhang is masked between GLU and temporal convolution" {
     provide { metal.Api } {
         let g = metal.Gpu.open()?
@@ -105,6 +108,7 @@ test "the overhang is masked between GLU and temporal convolution" {
     }
 }
 
+@target(os: "macos")
 test "batched relative scores match per-head products at every reachable offset" {
     provide { metal.Api } {
         let g = metal.Gpu.open()?
@@ -150,6 +154,7 @@ test "batched relative scores match per-head products at every reachable offset"
     }
 }
 
+@target(os: "macos")
 test "only short attention fuses the content scale and position mask" {
     provide { metal.Api } {
         let g = metal.Gpu.open()?
@@ -174,7 +179,9 @@ test "only short attention fuses the content scale and position mask" {
             let e = g.begin()?
             defer e.discard()
             let shape = Layout { stride: 0, frames: 0, rows, valid: 2, radius: rows - 1 }
-            attend(e, [packed.view(), scores.view(), dst.view()], shape, weights.Window.buffered(), 128, 0, 1)?
+            let window = weights.Window.buffered()
+            e.conformer_attention(packed.view(), scores.view(), dst.view(), shape.rows, 128, 0, 1,
+                                  shape.valid, window.left, window.chunk, window.right, shape.radius)?
             let _ = e.submit()?
             let out = read(dst, 1)?
             let scale = 1.0f32 / std.f32.sqrt(128.0)
@@ -186,6 +193,7 @@ test "only short attention fuses the content scale and position mask" {
     }
 }
 
+@target(os: "macos")
 test "both attention paths apply the relative shift and mask padded queries and keys" {
     provide { metal.Api } {
         let g = metal.Gpu.open()?
@@ -224,10 +232,12 @@ test "both attention paths apply the relative shift and mask padded queries and 
                 // Long clips dispatch successive batches into one output.
                 for h in 0..2 {
                     let offset = h * t * span * 4
-                    attend(e, [packed.view(), scores.view(offset), dst.view()], shape, window, 256, h.to_u32(), 1)?
+                    e.conformer_attention(packed.view(), scores.view(offset), dst.view(), shape.rows, 256,
+                                          h.to_u32(), 1, shape.valid, window.left, window.chunk, window.right, shape.radius)?
                 }
             } else {
-                attend(e, [packed.view(), scores.view(), dst.view()], shape, window, 256, 0, 2)?
+                e.conformer_attention(packed.view(), scores.view(), dst.view(), shape.rows, 256, 0, 2,
+                                      shape.valid, window.left, window.chunk, window.right, shape.radius)?
             }
             let _ = e.submit()?
             let out = read(dst, rows * 256)?

@@ -14,7 +14,7 @@ A short example shows why offline and streaming modes have separate references. 
 
 The [loader](../../../../native/weights/parakeet_parse.blood) validates the frontend, FastConformer graph, token roles and streaming options. The supported checkpoint has 961 tensors. Encoder weights stay in the read-only Metal mapping. The [recurrent decoder](../../../../native/rnnt/network.blood) unpacks the predictor and joint weights once on the CPU.
 
-The [frontend](../../../../native/conformer/mel.blood) computes a paired 512-point real FFT and 128 mel bins. It excludes the last padding frame from normalization. Offline mode drops that frame before subsampling, while buffered mode keeps it and masks the extra encoder row. The [Metal encoder](../../../../native/conformer/encoder.blood) applies three stride-two convolutions, 24 FastConformer blocks and relative attention. The [RNN-T decoder](../../../../native/rnnt/decode.blood) commits its two LSTM layers only on a non-blank emission. macOS single-precision math preserves the checkpoint's reference rounding.
+The [frontend](../../../../native/conformer/mel.blood) computes a paired 512-point real FFT and 128 mel bins. It excludes the last padding frame from normalization. Offline mode drops that frame before subsampling, while buffered mode keeps it and masks the extra encoder row. The [Metal encoder](../../../../native/conformer/encoder.blood) applies three stride-two convolutions, 24 FastConformer blocks and relative attention (computing relative sinusoidal positions with Blood's portable `std.f32.sin_cos`). The [RNN-T decoder](../../../../native/rnnt/decode.blood) commits its two LSTM layers only on a non-blank emission.
 
 ## First native build
 

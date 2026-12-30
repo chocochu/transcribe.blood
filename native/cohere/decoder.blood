@@ -144,10 +144,6 @@ priv fn adjacent(a: weights.Tensor, b: weights.Tensor) -> bool {
     a.ggml_type == 8 && b.ggml_type == 8 && a.off + a.byte_len == b.off
 }
 
-priv fn attend(e: metal.Enc, views: [metal.View], heads: u32, kv_heads: u32, rows: u32, past: u32) needs { metal.Api } fails { transcribe.Error } {
-    e.causal_attention(views[0], views[1], views[2], views[3], heads, kv_heads, rows, past, 0, true)?
-}
-
 priv fn Decoder.causal(s: Decoder, e: metal.Enc, a: Attention, layer: u64, rows: u32, past: u32) needs { metal.Api } fails { transcribe.Error } {
     let hp = s.net.hp
     let row = rows.to_u64() * 4
@@ -169,7 +165,7 @@ priv fn Decoder.causal(s: Decoder, e: metal.Enc, a: Attention, layer: u64, rows:
     let values = s.cache.view((2 * layer + 1) * s.causal_plane)
     e.decoder_heads(q, k, v, a.q_norm, a.k_norm, keys, values,
                     hp.dec_n_heads, hp.dec_n_kv_heads, rows, past, hp.dec_rms_eps, hp.dec_rope_theta)?
-    attend(e, [q, keys, values, s.attended.view()], hp.dec_n_heads, hp.dec_n_kv_heads, rows, past)?
+    e.causal_attention(q, keys, values, s.attended.view(), hp.dec_n_heads, hp.dec_n_kv_heads, rows, past, 0, true)?
     s.project(e, a.out, s.attended.view(), s.residual.view(), rows)?
 }
 
@@ -184,8 +180,8 @@ priv fn Decoder.cross(s: Decoder, e: metal.Enc, a: Attention, layer: u64, rows: 
     for i in 0..rows {
         let off = i.to_u64() * row
         if i != 0 { e.independent() }
-        attend(e, [s.qkv.view(queries + off), s.cross_view(layer, 0), s.cross_view(layer, 1), s.attended.view(off)],
-               hp.dec_n_heads, hp.dec_n_heads, 1, s.frames - 1)?
+        e.causal_attention(s.qkv.view(queries + off), s.cross_view(layer, 0), s.cross_view(layer, 1),
+                           s.attended.view(off), hp.dec_n_heads, hp.dec_n_heads, 1, s.frames - 1, 0, true)?
     }
     s.project(e, a.out, s.attended.view(), s.residual.view(), rows)?
 }

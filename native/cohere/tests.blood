@@ -39,6 +39,7 @@ test "one row covers 80 ms of audio" {
 }
 
 // 70 rows need two blocks of keys and leave the last eight-row tile partly filled.
+@target(os: "macos")
 test "encoder attention matches a direct evaluation with 96-wide heads" {
     provide { metal.Api } {
         let DIM: u64 = 96

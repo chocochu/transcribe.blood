@@ -269,11 +269,6 @@ priv fn Transformer.residual(s: Transformer, e: metal.Enc, tensors: Map<str, wei
     e.add_residual(s.state.view(), delta, s.file.view(weights.tensor(tensors, "$name.bias")?.off), n, w.dims[1])?
 }
 
-priv fn attention(e: metal.Enc, qkvo: [metal.View], rows: u32, d: u32, heads: u32)
-    needs { metal.Api } fails { transcribe.Error } {
-    e.encoder_attention(qkvo[0], qkvo[1], qkvo[2], qkvo[3], rows, d, heads)?
-}
-
 pub fn Transformer.block(s: Transformer, e: metal.Enc, tensors: Map<str, weights.Tensor>, index: u32)
     needs { metal.Api } fails { transcribe.Error } {
     let p = "enc.blocks.$index"
@@ -288,7 +283,7 @@ pub fn Transformer.block(s: Transformer, e: metal.Enc, tensors: Map<str, weights
     s.linear(e, tensors, "$p.attn.q", tmp, q)?
     s.linear(e, tensors, "$p.attn.k", tmp, k)?
     s.linear(e, tensors, "$p.attn.v", tmp, v)?
-    attention(e, [q, k, v, tmp], s.rows, d, heads)?
+    e.encoder_attention(q, k, v, tmp, s.rows, d, heads)?
     // Once the heads have been combined, the FFN can reuse the Q/K/V buffer.
     s.residual(e, tensors, "$p.attn.out", tmp, s.work.view())?
     s.normalize(e, tensors, "$p.norm_ffn")?

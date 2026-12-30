@@ -150,11 +150,6 @@ priv fn Graph.rms(s: Graph, e: metal.Enc, weight: metal.View, rows: u32, offset:
                rows, s.hp.dec_hidden, s.hp.dec_rms_norm_eps, add)?
 }
 
-priv fn attention(e: metal.Enc, buffers: [metal.View], heads: u32, kv_heads: u32, rows: u32, past: u32, window: u64, steps: bool = false)
-    needs { metal.Api } fails { transcribe.Error } {
-    e.causal_attention(buffers[0], buffers[1], buffers[2], buffers[3], heads, kv_heads, rows, past, window, steps)?
-}
-
 // GGUF permits reordering and padding between tensors. Join projections only
 // when the next matrix starts at the next row of the same Q8_0 layout.
 priv fn adjacent_q8(a: weights.Tensor, b: weights.Tensor) -> bool {
@@ -193,11 +188,11 @@ priv fn Graph.attend(s: Graph, e: metal.Enc, b: Block, i: u32, rows: u32, draft:
     // A cached header shifts the prompt's absolute positions. Proposed
     // tokens still use the single-step reduction regardless of batch size.
     let prompt = rows - draft
-    attention(e, [q, keys, values, s.attention.view()], heads, kv_heads, prompt, past, s.window)?
+    e.causal_attention(q, keys, values, s.attention.view(), heads, kv_heads, prompt, past, s.window)?
     if draft != 0 {
         let off = prompt.to_u64() * heads.to_u64() * hp.dec_head_dim.to_u64() * 4
         e.independent()
-        attention(e, [s.qkv.view(off), keys, values, s.attention.view(off)], heads, kv_heads, draft, past + prompt, s.window, true)?
+        e.causal_attention(s.qkv.view(off), keys, values, s.attention.view(off), heads, kv_heads, draft, past + prompt, s.window, true)?
     }
     let combined = input_rows(e, s.packed, s.attention, b.o.dims[0], rows, draft)?
     project(e, s.file, b.o, combined, s.residual)?

@@ -23,9 +23,17 @@ pub fn Enc.matmul_step(e: Enc, w: View, kind: u32, x: View, y: View, k: u32, n: 
     dispatch(e, kernel, [w, x, y], [k, n, rows], [columns, groups, 1], [128, 1, 1])?
 }
 
+priv fn vec4_count(op: str, elements: u32) -> u32 fails { transcribe.Error } {
+    if elements % 4 != 0 {
+        fail transcribe.Error { kind: .InvalidInput, message: "$op requires a multiple of 4 elements, got $elements" }
+    }
+    elements / 4
+}
+
+/// Copy `elements` f32 values; `elements` must be a multiple of 4.
 pub fn Enc.copy_f32(e: Enc, src: View, dst: View, elements: u32)
     needs { Api } fails { transcribe.Error } {
-    let n = elements / 4
+    let n = vec4_count("copy_f32", elements)?
     dispatch(e, "dec_copy", [src, dst], [n], [ceil_div(n, 256), 1, 1], [256, 1, 1])?
 }
 
@@ -55,16 +63,18 @@ pub fn Enc.scaled_residual(e: Enc, x: View, delta: View, b: View, n: u32, width:
     dispatch(e, "pk_residual", [x, delta, b], [n, width, scale.to_bits()], [ceil_div(n, 256), 1, 1], [256, 1, 1])?
 }
 
+/// Convert `live_elements` f32 values to f16 and zero-pad to `total_elements`; both must be multiples of 4.
 pub fn Enc.to_half_padded(e: Enc, x: View, y: View, live_elements: u32, total_elements: u32)
     needs { Api } fails { transcribe.Error } {
-    let live = live_elements / 4
-    let total = total_elements / 4
+    let live = vec4_count("to_half_padded", live_elements)?
+    let total = vec4_count("to_half_padded", total_elements)?
     dispatch(e, "co_half", [x, y], [live, total], [ceil_div(total, 256), 1, 1], [256, 1, 1])?
 }
 
+/// Apply SwiGLU over `elements` f32 values; `elements` must be a multiple of 4.
 pub fn Enc.swiglu(e: Enc, gate: View, up: View, elements: u32)
     needs { Api } fails { transcribe.Error } {
-    let count = elements / 4
+    let count = vec4_count("swiglu", elements)?
     dispatch(e, "dec_swiglu", [gate, up], [count], [ceil_div(count, 256), 1, 1], [256, 1, 1])?
 }
 
@@ -186,6 +196,8 @@ pub fn Enc.decoder_heads(e: Enc, q: View, k: View, v: View, q_norm: View, k_norm
 pub fn Enc.causal_attention(e: Enc, q: View, keys: View, values: View, out: View,
                             heads: u32, kv_heads: u32, rows: u32, past: u32, window: u64, steps: bool = false)
     needs { Api } fails { transcribe.Error } {
+    // The stock Metal reduction order depends on the query count and the
+    // step graph's full KV window, even when most positions are still masked.
     if steps || rows < 20 {
         let streams: u32 = if past == 0 || window <= 2048 { 1 } else if window <= 4096 { 2 } else { 4 }
         let chunk = 32 * streams
@@ -230,10 +242,12 @@ pub fn Enc.conformer_attention(e: Enc, qkv: View, rel: View, out: View,
     }
 }
 
+/// Pack Whisper K/V cache rows; `width` must be a multiple of 4.
 pub fn Enc.whisper_kv_cache(e: Enc, k: View, v: View, v_bias: View, keys: View, values: View, rows: u32, width: u32)
     needs { Api } fails { transcribe.Error } {
-    let count = rows * width / 4
-    dispatch(e, "wh_cache", [k, v, v_bias, keys, values], [count, width / 4], [ceil_div(count, 256), 1, 1], [256, 1, 1])?
+    let width4 = vec4_count("whisper_kv_cache", width)?
+    let count = rows * width4
+    dispatch(e, "wh_cache", [k, v, v_bias, keys, values], [count, width4], [ceil_div(count, 256), 1, 1], [256, 1, 1])?
 }
 
 pub fn Enc.whisper_attention(e: Enc, q: View, q_bias: View, k: View, v: View, v_bias: View, out: View,

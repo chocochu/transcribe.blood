@@ -20,6 +20,7 @@ test "Whisper pads short PCM before reflection and transposes normalized mel row
     assert result is .Err(e) && e.message == "cancelled"
 }
 
+@target(os: "macos")
 test "Whisper packs channel-major triples and zeros taps outside the supplied window" {
     provide { metal.Api, std.sys.Host } {
         let g = metal.Gpu.open()?

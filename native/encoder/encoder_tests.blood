@@ -92,6 +92,7 @@ test "silence uses the absolute log floor and cancellation interrupts the fronte
     assert err is .Err(e) && e.message == "cancelled"
 }
 
+@target(os: "macos")
 test "the first convolution pads each chunk independently on both axes" {
     provide { metal.Api } {
         let g = metal.Gpu.open()?
@@ -116,6 +117,7 @@ test "the first convolution pads each chunk independently on both axes" {
     }
 }
 
+@target(os: "macos")
 test "all queries attend to the last valid row across the short and tiled paths" {
     provide { metal.Api } {
         let g = metal.Gpu.open()?
@@ -143,7 +145,7 @@ test "all queries attend to the last valid row across the short and tiled paths"
             defer out.free()
             let e = g.begin()?
             defer e.discard()
-            attention(e, [q.view(), k.view(), v.view(), out.view()], rows, 128, 2)?
+            e.encoder_attention(q.view(), k.view(), v.view(), out.view(), rows, 128, 2)?
             let _ = e.submit()?
             let actual = floats(out, 0, n)?
             for i in 0..n {

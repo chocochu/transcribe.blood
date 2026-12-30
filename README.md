@@ -229,12 +229,13 @@ Call `session.begin("auto", .Live)?` → `session.feed(frame)?` → `session.pol
 
 ## Offline inference
 
-The engine and C library use local files. Only the CLI downloads models, on first use of a model name or when you run `models pull`. It uses the system `curl` for downloads and `openssl` for verification. Neither tool receives your recording.
+The engine and C library use local files. Only the CLI downloads models, on first use of a model name or when you run `models pull`. It uses the system `curl` for downloads and verifies SHA-256 digests in process. `curl` never receives your recording.
 
 | Layer | Blood caps | Compiled symbols (`nm -u`) | Linked libraries (`otool -L`) |
 | --- | --- | --- | --- |
-| Engine & C library (`src/`, `native/`, `abi/`, `libtranscribe.dylib`) | `.Scheduler` for CPU threads (no `.Net`, no `.Process`) | **0** network symbols | Apple system frameworks only |
-| CLI (`cmd/`, `./transcribe`) | No `.Net`, uses `.Process` for model downloads and verification | **0** network symbols | Apple system frameworks only |
+| Engine (`src/`, `native/`) | `.Scheduler` for CPU threads (no `.Net`, no `.Process`) | **0** network symbols | Apple system frameworks only |
+| C library (`abi/`, `libtranscribe.dylib`) | `.Env`, `.Fs`, `.Scheduler`, `.Random` (no `.Net`, no `.Process`) | **0** network symbols | Apple system frameworks only |
+| CLI (`cmd/`, `./transcribe`) | No `.Net`, uses `.Process` for model downloads | **0** network symbols | Apple system frameworks only |
 
 Verify both compiled Mach-O binaries (covering the Objective-C Metal bridge and C ABI wrapper outside Blood’s capability checker):
 

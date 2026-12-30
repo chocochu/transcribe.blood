@@ -49,6 +49,7 @@ priv fn check_product(g: metal.Gpu, kind: u32, k: u32, draft: u32, prompt: u32 =
     assert batch == reference
 }
 
+@target(os: "macos")
 test "draft projections match the one-token reductions byte for byte" {
     provide { metal.Api } {
         let g = metal.Gpu.open()?
@@ -63,6 +64,7 @@ test "draft projections match the one-token reductions byte for byte" {
     }
 }
 
+@target(os: "macos")
 test "packed prompts and full-precision drafts match separate projections byte for byte" {
     provide { metal.Api } {
         let g = metal.Gpu.open()?
@@ -191,6 +193,7 @@ test "audio rows replace exactly one contiguous run of placeholders" {
     assert (try audio_prefix([1, 3], 2, 4, 0)).is_err()
 }
 
+@target(os: "macos")
 test "causal GQA uses the correct KV head and prefix across tile boundaries and token steps" {
     provide { metal.Api } {
         let g = metal.Gpu.open()?
@@ -216,11 +219,11 @@ test "causal GQA uses the correct KV head and prefix across tile boundaries and 
         values.write(0, data)?
         let e = g.begin()?
         defer e.discard()
-        attention(e, [q.view(), keys.view(), values.view(), output.view()], 4, 2, 65, 0, 1024)?
+        e.causal_attention(q.view(), keys.view(), values.view(), output.view(), 4, 2, 65, 0, 1024)?
         let windows: [u64; 3] = [1024, 4096, 8192]
         for i in 0..windows.len() {
             let dst = output.view((65 + i) * width * 4)
-            attention(e, [q.view(), keys.view(), values.view(), dst], 4, 2, 1, 65, windows[i])?
+            e.causal_attention(q.view(), keys.view(), values.view(), dst, 4, 2, 1, 65, windows[i])?
         }
         let _ = e.submit()?
         let out = Vec.filled<f32>(68 * width, 0.0)
@@ -233,6 +236,7 @@ test "causal GQA uses the correct KV head and prefix across tile boundaries and 
     }
 }
 
+@target(os: "macos")
 test "greedy selection picks the first maximum across SIMD groups and vocabulary strides" {
     provide { metal.Api } {
         let g = metal.Gpu.open()?
@@ -271,6 +275,7 @@ test "only consecutive Q8_0 projections with the same input width can share a di
     assert !adjacent_q8(a, weights.Tensor { dims: [32, 64, 1, 1], ..b })
 }
 
+@target(os: "macos")
 test "fused Q8_0 gate and up projections match separate matrices and SwiGLU" {
     provide { metal.Api } {
         let g = metal.Gpu.open()?

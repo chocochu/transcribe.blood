@@ -270,16 +270,11 @@ priv fn Encoder.attention(s: Encoder, e: metal.Enc, model: weights.Parakeet, pre
         } else {
             e.conformer_relative(s.projected.view(), s.tmp.view(), s.scores.view(), rows, d, start, batch, count)?
         }
-        attend(e, [s.qkv.view(), s.scores.view(), s.work.view()], s.t, s.window, d, start, batch)?
+        e.conformer_attention(s.qkv.view(), s.scores.view(), s.work.view(), s.t.rows, d, start, batch,
+                              s.t.valid, s.window.left, s.window.chunk, s.window.right, s.t.radius)?
         start += batch
     }
     s.residual(e, model, "$p.linear_out", 1.0)?
-}
-
-priv fn attend(e: metal.Enc, args: [metal.View], t: Layout, window: weights.Window,
-               d: u32, start: u32, heads: u32) needs { metal.Api } fails { transcribe.Error } {
-    e.conformer_attention(args[0], args[1], args[2], t.rows, d, start, heads, t.valid,
-                          window.left, window.chunk, window.right, t.radius)?
 }
 
 priv fn Encoder.run(mut s: Encoder, g: metal.Gpu, model: weights.Parakeet, stop: Atomic<u32>,
