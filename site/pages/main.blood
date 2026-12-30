@@ -32,6 +32,7 @@ priv fn build() needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys
     let links = Links {
         home: site.url("/")
         install: site.url("/install/")
+        cli: site.url("/cli/")
         benchmarks: site.url("/benchmarks/")
         base_trials: site.add_asset("qwen-live.tsv", "../bench/m4/qwen-live.tsv")?
         live_trials: site.add_asset("dictation-$BUILD_ID.tsv", "../bench/results/rc-live.tsv")?
@@ -54,6 +55,7 @@ priv fn build() needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys
     }
     add_home(mut site, links)
     add_install(mut site, links)
+    add_cli(mut site, links)
     add_benchmarks(mut site, links)
     add_missing(mut site, links)
     let report = site.build()?

@@ -1,0 +1,191 @@
+namespace pages
+
+pub fn add_cli(mut site: web.build.Site, links: Links) {
+    add_page(
+        mut site,
+        "/cli/",
+        links,
+        links.cli,
+        "CLI | transcribe.blood",
+        "Command-line reference for transcribe.blood $VERSION: flags, model management, 16 kHz mono WAV conversion, live replay, Silero VAD and exit codes.",
+        [],
+        false,
+        { v =>
+            guide(mut v, "CLI",
+                "Transcribe local 16 kHz mono WAV files and manage verified GGUF models from the terminal.",
+                "[Usage](#usage) [Flags](#flags) [Models](#models) [Audio](#audio) [Live & VAD](#live) [Scripting](#scripting)",
+                { v =>
+                    cli_usage(mut v, links)
+                    cli_flags(mut v)
+                    cli_models(mut v, links)
+                    cli_audio(mut v)
+                    cli_live(mut v, links)
+                    cli_scripting(mut v)
+                },
+            )
+        },
+    )
+}
+
+priv fn kv_row(mut v: web.View<()>, key: str, hint: str, detail: str) {
+    v.el("tr") { v =>
+        v.el("th") { v =>
+            v.attr("scope", "row")
+            View.rich(mut v, key)
+            if !hint.is_empty() { v.el("small") { v => v.text(hint) } }
+        }
+        v.el("td") { v => View.rich(mut v, detail) }
+    }
+}
+
+priv fn cli_usage(mut v: web.View<()>, links: Links) {
+    v.section(web.Attrs { id: "usage" }) { v =>
+        v.h2 { v => v.text("Usage") }
+        para(mut v, "Install with [Homebrew or from source](${links.install}#setup), then pass a model name or local GGUF path and a WAV file.")
+        shell(mut v, CLI_SYNOPSIS)
+        para(mut v, "Common invocations:")
+        shell(mut v, CLI_EXAMPLES)
+        note(mut v, "The CLI reads a WAV file and never opens your microphone. Run `transcribe --help` or `transcribe models --help` for built-in usage.")
+    }
+}
+
+priv fn cli_flags(mut v: web.View<()>) {
+    v.section(web.Attrs { id: "flags" }) { v =>
+        v.h2 { v => v.text("Flags & arguments") }
+        v.el("table", web.Attrs { class: "matrix kv", label: "CLI flags and positional arguments" }) { v =>
+            v.el("thead") { v =>
+                v.el("tr") { v =>
+                    column_heading(mut v, "Flag", "Short / long")
+                    column_heading(mut v, "Behavior", "")
+                }
+            }
+            v.el("tbody") { v =>
+                kv_row(mut v, "`-m, --model <MODEL>`", "Required", "Catalog name (`parakeet`, `qwen`, `qwen-hk`) or local `.gguf` path. Any value containing `/` or `.`, or matching an existing file, opens directly as a local path.")
+                kv_row(mut v, "`-l, --language <CODE>`", "Default: auto", "ISO language hint such as `en`, `yue`, `es`, `fr` or `auto` for automatic detection.")
+                kv_row(mut v, "`--live`", "Optional", "Replay the WAV at speaking speed in 20 ms frames, printing replaceable partial transcripts to `stderr` and the final transcript to `stdout`.")
+                kv_row(mut v, "`--vad <PATH>`", "Requires --live", "Silero VAD v6.2 GGUF (up to 64 MiB). Runs on CPU; skips GPU recognition and prints an empty final if no speech is detected.")
+                kv_row(mut v, "`<FILE>`", "Required", "Path to a non-empty 16 kHz mono PCM WAV file. One file per invocation.")
+                kv_row(mut v, "`-h, --help`", "Optional", "Print usage and option summary for `transcribe` or `transcribe models`.")
+            }
+        }
+    }
+}
+
+priv fn cli_models(mut v: web.View<()>, links: Links) {
+    v.section(web.Attrs { id: "models" }) { v =>
+        v.h2 { v => v.text("Model management") }
+        para(mut v, "Catalog models download from Hugging Face on first use over HTTPS, verify their pinned SHA-256 digest and stay cached offline in `~/Library/Application Support/transcribe.blood/models`.")
+        v.el("table", web.Attrs { class: "matrix kv", label: "transcribe models subcommands" }) { v =>
+            v.el("thead") { v =>
+                v.el("tr") { v =>
+                    column_heading(mut v, "Subcommand", "")
+                    column_heading(mut v, "Effect", "")
+                }
+            }
+            v.el("tbody") { v =>
+                kv_row(mut v, "`models list`", "transcribe models", "Print catalog names, install status (`available`, `installed`, `unverified`), download sizes and the cache directory.")
+                kv_row(mut v, "`models pull <NAME>`", "transcribe models", "Download and SHA-256-verify a model ahead of time, then print its local path.")
+                kv_row(mut v, "`models remove <NAME>`", "transcribe models", "Delete the cached `.gguf` and `.verified` receipt. Safe if the model is not installed.")
+            }
+        }
+        v.el("table", web.Attrs { class: "matrix kv", label: "Built-in model catalog" }) { v =>
+            v.el("thead") { v =>
+                v.el("tr") { v =>
+                    column_heading(mut v, "Name", "Download size")
+                    column_heading(mut v, "Checkpoint", "")
+                }
+            }
+            v.el("tbody") { v =>
+                kv_row(mut v, "`parakeet`", "731 MB", "Parakeet Unified English 0.6B (`Q8_0`) · live & file")
+                kv_row(mut v, "`qwen`", "2.19 GB", "Qwen3-ASR 1.7B multilingual (`Q8_0`) · live & file, auto language")
+                kv_row(mut v, "`qwen-hk`", "2.19 GB", "Koelony Qwen3-ASR 1.7B Cantonese HK v2.1 (`Q8_0`) · live & file")
+            }
+        }
+        shell(mut v, "transcribe models list\ntranscribe models pull qwen\ntranscribe -m ./local-model.gguf recording.wav")
+        note(mut v, "Passing a local GGUF path works fully offline with any supported architecture, including [Parakeet TDT and Whisper](${links.install}#checkpoints).")
+    }
+}
+
+priv fn cli_audio(mut v: web.View<()>) {
+    v.section(web.Attrs { id: "audio" }) { v =>
+        v.h2 { v => v.text("Audio input") }
+        para(mut v, "The CLI requires a non-empty 16 kHz, 1-channel (mono) PCM WAV file. Stereo files and other sample rates are rejected rather than implicitly resampled or downmixed.")
+        para(mut v, "Convert MP3, M4A, AAC or stereo WAV with macOS’s built-in `afconvert` (no extra install):")
+        shell(mut v, "afconvert -f WAVE -d LEI16@16000 -c 1 input.m4a output.wav")
+        fold(mut v, "ffmpeg", "Convert with ffmpeg", { v =>
+            para(mut v, "For Opus, WebM, FLAC or video containers, convert with `ffmpeg`:")
+            shell(mut v, "ffmpeg -i input.mp4 -ar 16000 -ac 1 -c:a pcm_s16le output.wav")
+        })
+    }
+}
+
+priv fn cli_live(mut v: web.View<()>, links: Links) {
+    v.section(web.Attrs { id: "live" }) { v =>
+        v.h2 { v => v.text("Live replay & Silero VAD") }
+        para(mut v, "`--live` feeds 20 ms chunks at real-time pace so you can test dictation behavior from a recorded WAV. Supported with `parakeet`, `qwen` and `qwen-hk`.")
+        v.el("table", web.Attrs { class: "matrix kv", label: "Live replay and VAD behavior" }) { v =>
+            v.el("thead") { v =>
+                v.el("tr") { v =>
+                    column_heading(mut v, "Behavior", "")
+                    column_heading(mut v, "Details", "")
+                }
+            }
+            v.el("tbody") { v =>
+                kv_row(mut v, "Partial updates", "stderr", "Each line is the full draft so far and replaces the previous draft.")
+                kv_row(mut v, "Final transcript", "stdout", "Printed once after the last sample finishes decoding.")
+                kv_row(mut v, "Preview cadence", "By model", "Qwen requests a preview every 400 ms; Parakeet Unified uses 160 ms chunks with 160 ms lookahead.")
+                kv_row(mut v, "Silero VAD (`--vad`)", "CPU filter", "Runs Silero v6.2 on CPU alongside capture. Once speech is confirmed, the full recording is transcribed; otherwise it skips GPU work and outputs an empty line.")
+            }
+        }
+        shell(mut v, "transcribe -m qwen --live english.wav\ntranscribe -m qwen-hk -l yue --live --vad vad.gguf recording.wav")
+        note(mut v, "Silero suppresses silence and desk noise, but can reject very short or quiet replies. See [silence benchmarks](${links.benchmarks}#silence) and the [Silero download link](${links.install}#vad).")
+    }
+}
+
+priv fn cli_scripting(mut v: web.View<()>) {
+    v.section(web.Attrs { id: "scripting" }) { v =>
+        v.h2 { v => v.text("Streams, exit codes & scripting") }
+        v.el("table", web.Attrs { class: "matrix kv", label: "Output streams and exit codes" }) { v =>
+            v.el("thead") { v =>
+                v.el("tr") { v =>
+                    column_heading(mut v, "Channel / code", "")
+                    column_heading(mut v, "Meaning", "")
+                }
+            }
+            v.el("tbody") { v =>
+                kv_row(mut v, "`stdout`", "Data", "Final transcript followed by a newline (`models` commands write tables, paths or removal status).")
+                kv_row(mut v, "`stderr`", "Diagnostics", "Live partial drafts (`--live`), download/SHA-256 progress and `transcribe: ...` error messages.")
+                kv_row(mut v, "Exit `0`", "Success", "Transcription or model command completed cleanly.")
+                kv_row(mut v, "Exit `1`", "Error", "Invalid WAV format, missing file, `--vad` without `--live`, SHA-256 mismatch or inference failure.")
+                kv_row(mut v, "Exit `130`", "Cancelled", "Interrupted by `SIGINT` (`Ctrl-C`); in-progress model downloads discard their staging file.")
+            }
+        }
+        para(mut v, "Because `stdout` carries only the final transcript, `transcribe` composes directly with shell pipes:")
+        shell(mut v, CLI_PIPES)
+    }
+}
+
+priv const CLI_SYNOPSIS: str = """
+transcribe -m <MODEL> [-l <CODE>] [--live] [--vad <VAD_GGUF>] <FILE.wav>
+transcribe models <list | pull <NAME> | remove <NAME>>
+"""
+
+priv const CLI_EXAMPLES: str = """
+transcribe -m parakeet english.wav
+transcribe -m qwen english.wav
+transcribe -m qwen-hk -l yue recording.wav
+transcribe -m parakeet --live --vad vad.gguf english.wav
+"""
+
+priv const CLI_PIPES: str = """
+# Copy final transcript to the macOS clipboard
+transcribe -m parakeet english.wav | pbcopy
+
+# Save final text while watching live drafts in the terminal
+transcribe -m qwen --live english.wav > transcript.txt
+
+# Transcribe a directory of 16 kHz mono WAVs
+for f in *.wav; do
+  printf '%s\t%s\n' "$$f" "$$(transcribe -m parakeet "$$f")"
+done
+"""

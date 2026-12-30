@@ -7,6 +7,7 @@ priv const VERSION: str = "0.1.0 alpha"
 pub struct Links {
     pub home: str
     pub install: str
+    pub cli: str
     pub benchmarks: str
     pub base_trials: str
     pub live_trials: str
@@ -277,6 +278,10 @@ pub fn add_page(
                     v.span { v => v.text(VERSION) }
                 }
                 v.nav(web.Attrs { label: "Main" }) { v =>
+                    v.link(links.cli) { v =>
+                        if here == links.cli { v.aria(.Current("page")) }
+                        v.text("CLI")
+                    }
                     v.link(links.benchmarks) { v =>
                         if here == links.benchmarks { v.aria(.Current("page")) }
                         v.text("Benchmarks")
@@ -299,7 +304,7 @@ priv fn footer(mut v: web.View<()>, links: Links) {
     v.footer { v =>
         v.div(web.Attrs { class: "wrap foot" }) { v =>
             v.nav(web.Attrs { label: "Footer" }) { v =>
-                View.rich(mut v, "[Home](${links.home}) [Install](${links.install}) [Models](${links.install}#model) [Benchmarks](${links.benchmarks})")
+                View.rich(mut v, "[Home](${links.home}) [Install](${links.install}) [CLI](${links.cli}) [Models](${links.install}#model) [Benchmarks](${links.benchmarks})")
             }
             fold(mut v, "credits", "Credits & licenses", { v =>
                 note(mut v, "transcribe.blood is [MIT licensed](${links.license}). Built with [Blood](https://blood-lang.org/) and [blood-web](https://github.com/anomalyco/blood-web).")

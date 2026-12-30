@@ -143,7 +143,7 @@ priv fn transcribe_file(mut v: web.View<()>, links: Links) {
         para(mut v, "Run once as a file, then at speaking speed with `--live`.")
         shell(mut v, "$FILE_CMD\n$LIVE_CMD")
         v.p(web.Attrs { class: "sample" }) { v => v.text("“${replay.unified().text}”") }
-        note(mut v, "Final text goes to stdout. `--live` also sends partial results to stderr. The CLI never opens your mic. [Check for silence.](${links.benchmarks}#silence)")
+        note(mut v, "Final text goes to stdout. `--live` also sends partial results to stderr. The CLI never opens your mic. See the [CLI reference](${links.cli}) or [silence checks](${links.benchmarks}#silence).")
         fold(mut v, "qwen", "Transcribe with multilingual Qwen3-ASR", { v =>
             para(mut v, "The [base model](https://huggingface.co/Qwen/Qwen3-ASR-1.7B) detects the language automatically. To give it a hint, add `-l es` for Spanish or `-l fr` for French.")
             shell(mut v, "transcribe -m qwen english.wav\ntranscribe -m qwen --live english.wav")
