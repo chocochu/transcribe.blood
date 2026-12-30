@@ -141,34 +141,18 @@ priv fn project(e: metal.Enc, file: metal.Buf, w: weights.Tensor, x: Input, y: m
 
 priv fn step_project(e: metal.Enc, weight: metal.View, kind: u32, x: metal.View, y: metal.View, k: u32, n: u32, rows: u32)
     needs { metal.Api } fails { transcribe.Error } {
-    let batch = kind == 8 && rows > 1
-    let kernel = if batch { "dec_batch_q8" } else if kind == 8 { "mv_q8" } else if kind == 1 { "mv_f16" } else { "mv_f32" }
-    let groups = if batch { (rows + 7) / 8 } else { rows }
-    let columns = if batch { (n + 7) / 8 } else { (n + 1) / 2 }
-    e.dispatch(kernel, [weight, x, y], [k, n, rows], [columns, groups, 1], [128, 1, 1])?
+    e.matmul_step(weight, kind, x, y, k, n, rows)?
 }
 
 priv fn Graph.rms(s: Graph, e: metal.Enc, weight: metal.View, rows: u32, offset: u64, add: bool)
     needs { metal.Api } fails { transcribe.Error } {
-    let h = s.hp.dec_hidden
-    let flags: u32 = if add { 1 } else { 0 }
-    e.dispatch("dec_rms", [s.x.view(offset), s.residual.view(offset), weight, s.norm.view(offset)],
-               [h, s.hp.dec_rms_norm_eps.to_bits(), flags], [rows, 1, 1], [h / 4, 1, 1])?
+    e.rms_norm(s.x.view(offset), s.residual.view(offset), weight, s.norm.view(offset),
+               rows, s.hp.dec_hidden, s.hp.dec_rms_norm_eps, add)?
 }
 
 priv fn attention(e: metal.Enc, buffers: [metal.View], heads: u32, kv_heads: u32, rows: u32, past: u32, window: u64, steps: bool = false)
     needs { metal.Api } fails { transcribe.Error } {
-    // The stock Metal reduction order depends on the query count and the
-    // step graph's full KV window, even when most positions are still masked.
-    if steps || rows < 20 {
-        let streams: u32 = if past == 0 || window <= 2048 { 1 } else if window <= 4096 { 2 } else { 4 }
-        let chunk = 32 * streams
-        let parts = std.num.min(32, (past + rows + chunk - 1) / chunk)
-        let kernel = if rows == 1 { "dec_step_one" } else { "dec_step" }
-        e.dispatch(kernel, buffers, [heads, kv_heads, streams, past], [heads, rows, 1], [32 * parts, 1, 1])?
-    } else {
-        e.dispatch("dec_attention", buffers, [heads, kv_heads, rows, past], [heads, (rows + 7) / 8, 1], [128, 1, 1])?
-    }
+    e.causal_attention(buffers[0], buffers[1], buffers[2], buffers[3], heads, kv_heads, rows, past, window, steps)?
 }
 
 // GGUF permits reordering and padding between tensors. Join projections only
@@ -204,9 +188,8 @@ priv fn Graph.attend(s: Graph, e: metal.Enc, b: Block, i: u32, rows: u32, draft:
     let values = s.cache.view(start + s.cache_stride)
     let heads = hp.dec_n_heads
     let kv_heads = hp.dec_n_kv_heads
-    e.dispatch("dec_heads", [q, k, v, b.q_norm, b.k_norm, keys, values],
-               [heads, kv_heads, rows, past, hp.dec_rms_norm_eps.to_bits(), hp.dec_rope_theta.to_bits()],
-               [heads + kv_heads, rows, 1], [32, 1, 1])?
+    e.decoder_heads(q, k, v, b.q_norm, b.k_norm, keys, values,
+                    heads, kv_heads, rows, past, hp.dec_rms_norm_eps, hp.dec_rope_theta)?
     // A cached header shifts the prompt's absolute positions. Proposed
     // tokens still use the single-step reduction regardless of batch size.
     let prompt = rows - draft
@@ -225,15 +208,14 @@ priv fn Graph.ffn(s: Graph, e: metal.Enc, b: Block, next_norm: metal.View, rows:
     s.rms(e, b.ffn_norm, rows, offset, true)?
     let n = s.hp.dec_intermediate
     if rows == 1 && b.gate.ggml_type == 8 && b.up.ggml_type == 8 {
-        e.dispatch("dec_gate_pair", [s.file.view(b.gate.off), s.file.view(b.up.off), s.norm.view(offset), s.gate.view()],
-                   [s.hp.dec_hidden, n], [n / 2, 1, 1], [128, 1, 1])?
+        e.fused_gate_up(s.file.view(b.gate.off), s.file.view(b.up.off), s.norm.view(offset), s.gate.view(),
+                        s.hp.dec_hidden, n)?
     } else {
         let norm = input_rows(e, s.packed, s.norm, s.hp.dec_hidden, rows, draft, offset)?
         project(e, s.file, b.gate, norm, s.gate)?
         e.independent()
         project(e, s.file, b.up, norm, s.up)?
-        let count = rows * n / 4
-        e.dispatch("dec_swiglu", [s.gate.view(), s.up.view()], [count], [(count + 255) / 256, 1, 1], [256, 1, 1])?
+        e.swiglu(s.gate.view(), s.up.view(), rows * n)?
     }
     let gated = input_rows(e, s.packed, s.gate, n, rows, draft)?
     project(e, s.file, b.down, gated, s.residual, offset)?
@@ -242,8 +224,7 @@ priv fn Graph.ffn(s: Graph, e: metal.Enc, b: Block, next_norm: metal.View, rows:
 
 priv fn copy_rows(e: metal.Enc, src: metal.View, dst: metal.View, elements: u32)
     needs { metal.Api } fails { transcribe.Error } {
-    let n = elements / 4
-    e.dispatch("dec_copy", [src, dst], [n], [(n + 255) / 256, 1, 1], [256, 1, 1])?
+    e.copy_f32(src, dst, elements)?
 }
 
 /// The last prompt row predicts the first token. Each appended draft row
@@ -266,8 +247,7 @@ priv fn Graph.forward(s: Graph, g: metal.Gpu, rows: u32, draft: u32, past: u32, 
         let e = if rows > 1 { g.overlap()? } else { g.begin()? }
         defer e.discard()
         if first == 0 {
-            e.dispatch("dec_embed", [s.ids.view(), s.file.view(s.embedding.off), s.x.view()],
-                       [h, s.embedding.ggml_type], [(h + 255) / 256, rows, 1], [256, 1, 1])?
+            e.embed(s.ids.view(), s.file.view(s.embedding.off), s.x.view(), rows, h, s.embedding.ggml_type)?
             if audio_len != 0 {
                 if capture { copy_rows(e, s.x.view(), s.x.view(bytes), elements)? }
                 // Before the first norm its buffer holds the encoder's contiguous output.
@@ -291,7 +271,7 @@ priv fn Graph.forward(s: Graph, g: metal.Gpu, rows: u32, draft: u32, past: u32, 
         if end == layers {
             let state = input_rows(e, s.packed, s.norm, h, outputs, draft, last)?
             project(e, s.file, s.embedding, state, s.logits)?
-            e.dispatch("dec_argmax", [s.logits.view(), s.ids.view()], [s.hp.dec_vocab_size], [outputs, 1, 1], [1024, 1, 1])?
+            e.argmax(s.logits.view(), s.ids.view(), outputs, s.hp.dec_vocab_size)?
         }
         transcribe.check_cancelled(stop)?
         gpu_ns += pipeline.submit(e, end == layers)?

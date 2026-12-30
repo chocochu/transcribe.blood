@@ -1,0 +1,259 @@
+namespace metal
+
+// Semantic GPU operations. Kernel names, subgroup/SIMD widths and threadgroup
+// geometry stay inside the backend package so model graphs stay hardware-agnostic.
+
+priv fn ceil_div(a: u32, b: u32) -> u32 {
+    if a == 0 { 0 } else { 1 + (a - 1) / b }
+}
+
+/// Force the tiled f32 matrix kernel (used by spatial convolutions even on small batches).
+pub fn Enc.matmul_tiled_f32(e: Enc, w: View, x: View, y: View, k: u32, n: u32, m: u32)
+    needs { Api } fails { transcribe.Error } {
+    dispatch(e, "mm_f32", [w, x, y], [k, n, m], [ceil_div(n, 64), ceil_div(m, 32), 1], [128, 1, 1])?
+}
+
+/// Matrix projection preserving the single-token reduction order for draft verification.
+pub fn Enc.matmul_step(e: Enc, w: View, kind: u32, x: View, y: View, k: u32, n: u32, rows: u32)
+    needs { Api } fails { transcribe.Error } {
+    let batch = kind == 8 && rows > 1
+    let kernel = if batch { "dec_batch_q8" } else if kind == 8 { "mv_q8" } else if kind == 1 { "mv_f16" } else { "mv_f32" }
+    let groups = if batch { ceil_div(rows, 8) } else { rows }
+    let columns = if batch { ceil_div(n, 8) } else { ceil_div(n, 2) }
+    dispatch(e, kernel, [w, x, y], [k, n, rows], [columns, groups, 1], [128, 1, 1])?
+}
+
+pub fn Enc.copy_f32(e: Enc, src: View, dst: View, elements: u32)
+    needs { Api } fails { transcribe.Error } {
+    let n = elements / 4
+    dispatch(e, "dec_copy", [src, dst], [n], [ceil_div(n, 256), 1, 1], [256, 1, 1])?
+}
+
+pub fn Enc.add_bias(e: Enc, x: View, b: View, n: u32, period: u32, gelu: bool = false)
+    needs { Api } fails { transcribe.Error } {
+    let activate: u32 = if gelu { 1 } else { 0 }
+    dispatch(e, "enc_bias", [x, b], [n, period, activate], [ceil_div(n, 256), 1, 1], [256, 1, 1])?
+}
+
+pub fn Enc.add_residual(e: Enc, x: View, delta: View, b: View, n: u32, period: u32)
+    needs { Api } fails { transcribe.Error } {
+    dispatch(e, "enc_residual", [x, delta, b], [n, period], [ceil_div(n, 256), 1, 1], [256, 1, 1])?
+}
+
+pub fn Enc.scale(e: Enc, x: View, n: u32, factor: f32)
+    needs { Api } fails { transcribe.Error } {
+    dispatch(e, "pk_scale", [x], [n, factor.to_bits()], [ceil_div(n, 256), 1, 1], [256, 1, 1])?
+}
+
+pub fn Enc.bias_silu(e: Enc, x: View, b: View, n: u32, width: u32)
+    needs { Api } fails { transcribe.Error } {
+    dispatch(e, "pk_silu", [x, b], [n, width], [ceil_div(n, 256), 1, 1], [256, 1, 1])?
+}
+
+pub fn Enc.scaled_residual(e: Enc, x: View, delta: View, b: View, n: u32, width: u32, scale: f32)
+    needs { Api } fails { transcribe.Error } {
+    dispatch(e, "pk_residual", [x, delta, b], [n, width, scale.to_bits()], [ceil_div(n, 256), 1, 1], [256, 1, 1])?
+}
+
+pub fn Enc.to_half_padded(e: Enc, x: View, y: View, live_elements: u32, total_elements: u32)
+    needs { Api } fails { transcribe.Error } {
+    let live = live_elements / 4
+    let total = total_elements / 4
+    dispatch(e, "co_half", [x, y], [live, total], [ceil_div(total, 256), 1, 1], [256, 1, 1])?
+}
+
+pub fn Enc.swiglu(e: Enc, gate: View, up: View, elements: u32)
+    needs { Api } fails { transcribe.Error } {
+    let count = elements / 4
+    dispatch(e, "dec_swiglu", [gate, up], [count], [ceil_div(count, 256), 1, 1], [256, 1, 1])?
+}
+
+pub fn Enc.cohere_swiglu(e: Enc, gate: View, up: View, gate_bias: View, up_bias: View, n: u32, width: u32)
+    needs { Api } fails { transcribe.Error } {
+    dispatch(e, "co_swiglu", [gate, up, gate_bias, up_bias], [n, width], [ceil_div(n, 256), 1, 1], [256, 1, 1])?
+}
+
+pub fn Enc.fused_gate_up(e: Enc, gate_w: View, up_w: View, x: View, out: View, k: u32, n: u32)
+    needs { Api } fails { transcribe.Error } {
+    dispatch(e, "dec_gate_pair", [gate_w, up_w, x, out], [k, n], [n / 2, 1, 1], [128, 1, 1])?
+}
+
+pub fn Enc.layer_norm(e: Enc, x: View, weight: View, b: View, out: View, rows: u32, width: u32)
+    needs { Api } fails { transcribe.Error } {
+    dispatch(e, "enc_norm", [x, weight, b, out], [width], [rows, 1, 1], [256, 1, 1])?
+}
+
+pub fn Enc.rms_norm(e: Enc, x: View, residual: View, weight: View, out: View, rows: u32, width: u32, eps: f32, add: bool)
+    needs { Api } fails { transcribe.Error } {
+    let flags: u32 = if add { 1 } else { 0 }
+    dispatch(e, "dec_rms", [x, residual, weight, out], [width, eps.to_bits(), flags], [rows, 1, 1], [width / 4, 1, 1])?
+}
+
+pub fn Enc.embed(e: Enc, ids: View, table: View, out: View, rows: u32, width: u32, kind: u32)
+    needs { Api } fails { transcribe.Error } {
+    dispatch(e, "dec_embed", [ids, table, out], [width, kind], [ceil_div(width, 256), rows, 1], [256, 1, 1])?
+}
+
+pub fn Enc.argmax(e: Enc, logits: View, ids: View, rows: u32, vocab: u32)
+    needs { Api } fails { transcribe.Error } {
+    dispatch(e, "dec_argmax", [logits, ids], [vocab], [rows, 1, 1], [1024, 1, 1])?
+}
+
+pub fn Enc.qwen_conv0(e: Enc, mel: View, w: View, b: View, out: View,
+                      channels: u32, chunk: u32, bins: u32, frames: u32, first: u32, batch: u32)
+    needs { Api } fails { transcribe.Error } {
+    dispatch(e, "enc_conv0", [mel, w, b, out], [channels, chunk, bins, frames, first],
+             [ceil_div(channels, 128), chunk / 2, ((bins + 1) / 2) * batch], [128, 1, 1])?
+}
+
+pub fn Enc.qwen_im2col(e: Enc, image: View, patch: View, channels: u32, in_width: u32, in_height: u32, batch: u32)
+    needs { Api } fails { transcribe.Error } {
+    dispatch(e, "enc_im2col", [image, patch], [channels, in_width, in_height],
+             [ceil_div(channels, 128), (in_width + 1) / 2, ((in_height + 1) / 2) * batch], [128, 1, 1])?
+}
+
+pub fn Enc.qwen_flatten(e: Enc, image: View, b: View, flat: View, channels: u32, width: u32, height: u32, batch: u32)
+    needs { Api } fails { transcribe.Error } {
+    dispatch(e, "enc_flatten", [image, b, flat], [channels, width, height],
+             [ceil_div(channels, 128), width, height * batch], [128, 1, 1])?
+}
+
+pub fn Enc.whisper_im2col(e: Enc, input: View, patch: View, channels: u32, available: u32, stride: u32, rows: u32)
+    needs { Api } fails { transcribe.Error } {
+    dispatch(e, "whisper_im2col", [input, patch], [channels, available, stride],
+             [ceil_div(channels, 128), rows, 1], [128, 1, 1])?
+}
+
+pub fn Enc.conformer_patch(e: Enc, mel: View, patch: View, bins: u32, frames: u32, stride: u32, start: u32)
+    needs { Api } fails { transcribe.Error } {
+    let w = bins / 2
+    let h = (frames + 1) / 2
+    dispatch(e, "pk_patch", [mel, patch], [bins, frames, stride, start], [ceil_div(w, 64), h, 1], [64, 1, 1])?
+}
+
+pub fn Enc.conformer_spatial(e: Enc, x: View, prev_bias: View, w: View, b: View, y: View,
+                             channels: u32, in_w: u32, in_h: u32, extent: u32)
+    needs { Api } fails { transcribe.Error } {
+    dispatch(e, "pk_spatial", [x, prev_bias, w, b, y], [channels, in_w, in_h, extent],
+             [ceil_div(channels, 128), in_w / 2, (in_h + 1) / 2], [128, 1, 1])?
+}
+
+pub fn Enc.conformer_flatten(e: Enc, x: View, b: View, flat: View, channels: u32, w: u32, h: u32, skip: u32)
+    needs { Api } fails { transcribe.Error } {
+    dispatch(e, "pk_flatten", [x, b, flat], [channels, w, skip], [ceil_div(channels, 128), w, h - skip], [128, 1, 1])?
+}
+
+pub fn Enc.cohere_spatial(e: Enc, x: View, prev_bias: View, w: View, b: View, y: View,
+                          channels: u32, in_w: u32, in_h: u32)
+    needs { Api } fails { transcribe.Error } {
+    dispatch(e, "co_spatial", [x, prev_bias, w, b, y], [channels, in_w, in_h],
+             [ceil_div(channels, 128), in_w / 2, (in_h + 1) / 2], [128, 1, 1])?
+}
+
+pub fn Enc.cohere_flatten(e: Enc, x: View, b: View, flat: View, channels: u32, w: u32, h: u32, skip: u32)
+    needs { Api } fails { transcribe.Error } {
+    dispatch(e, "co_flatten", [x, b, flat], [channels, w, skip], [ceil_div(channels, 128), w, h - skip], [128, 1, 1])?
+}
+
+pub fn Enc.conformer_glu(e: Enc, x: View, b: View, y: View, d: u32, rows: u32, valid: u32)
+    needs { Api } fails { transcribe.Error } {
+    dispatch(e, "pk_glu", [x, b, y], [d, valid], [ceil_div(d, 128), rows, 1], [128, 1, 1])?
+}
+
+pub fn Enc.conformer_temporal(e: Enc, x: View, w: View, b: View, scale: View, y: View, d: u32, rows: u32, taps: u32)
+    needs { Api } fails { transcribe.Error } {
+    dispatch(e, "pk_temporal", [x, w, b, scale, y], [d, rows, taps], [ceil_div(d, 128), rows, 1], [128, 1, 1])?
+}
+
+pub fn Enc.encoder_attention(e: Enc, q: View, k: View, v: View, out: View, rows: u32, d: u32, heads: u32)
+    needs { Api } fails { transcribe.Error } {
+    // Match the reference reduction order on each side of its 20-row cutoff.
+    if rows < 20 {
+        dispatch(e, "enc_short", [q, k, v, out], [rows, d], [heads, rows, 1], [32, 1, 1])?
+    } else {
+        dispatch(e, "enc_attention", [q, k, v, out], [rows, d], [heads, ceil_div(rows, 8), 1], [256, 1, 1])?
+    }
+}
+
+pub fn Enc.decoder_heads(e: Enc, q: View, k: View, v: View, q_norm: View, k_norm: View, keys: View, values: View,
+                         heads: u32, kv_heads: u32, rows: u32, past: u32, eps: f32, rope_theta: f32)
+    needs { Api } fails { transcribe.Error } {
+    dispatch(e, "dec_heads", [q, k, v, q_norm, k_norm, keys, values],
+             [heads, kv_heads, rows, past, eps.to_bits(), rope_theta.to_bits()],
+             [heads + kv_heads, rows, 1], [32, 1, 1])?
+}
+
+pub fn Enc.causal_attention(e: Enc, q: View, keys: View, values: View, out: View,
+                            heads: u32, kv_heads: u32, rows: u32, past: u32, window: u64, steps: bool = false)
+    needs { Api } fails { transcribe.Error } {
+    if steps || rows < 20 {
+        let streams: u32 = if past == 0 || window <= 2048 { 1 } else if window <= 4096 { 2 } else { 4 }
+        let chunk = 32 * streams
+        let parts = std.num.min(32, (past + rows + chunk - 1) / chunk)
+        let kernel = if rows == 1 { "dec_step_one" } else { "dec_step" }
+        dispatch(e, kernel, [q, keys, values, out], [heads, kv_heads, streams, past],
+                 [heads, rows, 1], [32 * parts, 1, 1])?
+    } else {
+        dispatch(e, "dec_attention", [q, keys, values, out], [heads, kv_heads, rows, past],
+                 [heads, ceil_div(rows, 8), 1], [128, 1, 1])?
+    }
+}
+
+pub fn Enc.conformer_qkv(e: Enc, raw: View, qb: View, kb: View, vb: View, u: View, v: View, qkv: View, relative: View,
+                         rows: u32, d: u32, padded: u32, heads: u32, kv_kind: u32)
+    needs { Api } fails { transcribe.Error } {
+    dispatch(e, "pk_qkv", [raw, qb, kb, vb, u, v, qkv, relative], [rows, d, padded, kv_kind],
+             [heads, padded, 1], [32, 1, 1])?
+}
+
+pub fn Enc.conformer_positions(e: Enc, src: View, dst: View, heads: u32, count: u32)
+    needs { Api } fails { transcribe.Error } {
+    dispatch(e, "pk_positions", [src, dst], [count], [heads, count, 1], [32, 1, 1])?
+}
+
+pub fn Enc.conformer_relative(e: Enc, pos: View, query: View, scores: View,
+                              rows: u32, d: u32, head_start: u32, head_batch: u32, count: u32)
+    needs { Api } fails { transcribe.Error } {
+    dispatch(e, "pk_relative", [pos, query, scores], [rows, d, head_start, count],
+             [ceil_div(count, 16), ceil_div(rows, 16), head_batch], [32, 1, 1])?
+}
+
+pub fn Enc.conformer_attention(e: Enc, qkv: View, rel: View, out: View,
+                               rows: u32, d: u32, head_start: u32, head_batch: u32,
+                               valid: u32, left: u32, chunk: u32, right: u32, radius: u32)
+    needs { Api } fails { transcribe.Error } {
+    let p = [rows, d, head_start, valid, left, chunk, right, radius]
+    if rows < 20 {
+        dispatch(e, "pk_short", [qkv, rel, out], p, [head_batch, rows, 1], [32, 1, 1])?
+    } else {
+        dispatch(e, "pk_attention", [qkv, rel, out], p, [head_batch, ceil_div(rows, 8), 1], [256, 1, 1])?
+    }
+}
+
+pub fn Enc.whisper_kv_cache(e: Enc, k: View, v: View, v_bias: View, keys: View, values: View, rows: u32, width: u32)
+    needs { Api } fails { transcribe.Error } {
+    let count = rows * width / 4
+    dispatch(e, "wh_cache", [k, v, v_bias, keys, values], [count, width / 4], [ceil_div(count, 256), 1, 1], [256, 1, 1])?
+}
+
+pub fn Enc.whisper_attention(e: Enc, q: View, q_bias: View, k: View, v: View, v_bias: View, out: View,
+                             heads: u32, limit: u32, past: u32, rows: u32)
+    needs { Api } fails { transcribe.Error } {
+    let end = if limit != 0 { limit } else { past + rows }
+    let parts = std.num.min(32, (end + 31) / 32)
+    dispatch(e, "wh_attention", [q, q_bias, k, v, v_bias, out], [heads, limit, past, rows],
+             [heads, rows, 1], [32 * parts, 1, 1])?
+}
+
+pub fn Enc.cohere_heads(e: Enc, x: View, weight: View, out: View,
+                        dim: u32, heads: u32, rows: u32, padded: u32, eps: f32, theta: f32, half_out: bool)
+    needs { Api } fails { transcribe.Error } {
+    let kernel = if half_out { "co_heads_half" } else { "co_heads_float" }
+    dispatch(e, kernel, [x, weight, out], [dim, heads, rows, eps.to_bits(), theta.to_bits()],
+             [heads, padded, 1], [32, 1, 1])?
+}
+
+pub fn Enc.cohere_attention(e: Enc, q: View, k: View, v: View, out: View, dim: u32, heads: u32, rows: u32)
+    needs { Api } fails { transcribe.Error } {
+    dispatch(e, "co_attention", [q, k, v, out], [dim, heads, rows], [heads, ceil_div(rows, 8), 1], [128, 1, 1])?
+}

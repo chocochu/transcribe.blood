@@ -56,13 +56,13 @@ priv fn positions(rows: u32, width: u32, stop: Atomic<u32>) -> Vec<f32>
     for p in 0..=zero {
         transcribe.check_cancelled(stop)?
         for k in 0..d / 2 {
-            let angle = metal.Api.sincosf(p.to_f32() * rates[k])
+            let (sin, cos) = std.f32.sin_cos(p.to_f32() * rates[k])
             let a = (zero - p) * d + 2 * k
             let b = (zero + p) * d + 2 * k
-            table[b] = -angle.sin
-            table[b + 1] = angle.cos
-            table[a] = angle.sin
-            table[a + 1] = angle.cos
+            table[b] = -sin
+            table[b + 1] = cos
+            table[a] = sin
+            table[a + 1] = cos
         }
     }
     table
@@ -94,8 +94,7 @@ priv fn product(e: metal.Enc, file: metal.Buf, w: weights.Tensor, x: metal.View,
 
 priv fn bias(e: metal.Enc, x: metal.View, b: metal.View, rows: u32, width: u32)
     needs { metal.Api } fails { transcribe.Error } {
-    let n = rows * width
-    e.dispatch("enc_bias", [x, b], [n, width, 0], [(n + 255) / 256, 1, 1], [256, 1, 1])?
+    e.add_bias(x, b, rows * width, width)?
 }
 
 priv fn bn_bytes(hp: weights.ParakeetConfig) -> u64 {
@@ -183,24 +182,20 @@ priv fn Encoder.norm(s: Encoder, e: metal.Enc, model: weights.Parakeet, name: st
     needs { metal.Api } fails { transcribe.Error } {
     let weight = parameter(s.file, model, "$name.weight")?
     let b = parameter(s.file, model, "$name.bias")?
-    e.dispatch("enc_norm", [s.state.view(), weight, b, s.tmp.view()], [model.hp.enc_d_model],
-               [s.t.rows, 1, 1], [256, 1, 1])?
+    e.layer_norm(s.state.view(), weight, b, s.tmp.view(), s.t.rows, model.hp.enc_d_model)?
 }
 
 priv fn silu(e: metal.Enc, x: metal.View, b: metal.View, rows: u32, width: u32)
     needs { metal.Api } fails { transcribe.Error } {
-    let n = rows * width
-    e.dispatch("pk_silu", [x, b], [n, width], [(n + 255) / 256, 1, 1], [256, 1, 1])?
+    e.bias_silu(x, b, rows * width, width)?
 }
 
 priv fn Encoder.residual(s: Encoder, e: metal.Enc, model: weights.Parakeet, name: str, scale: f32)
     needs { metal.Api } fails { transcribe.Error } {
     let width = model.hp.enc_d_model
-    let n = width * s.t.rows
     product(e, s.file, model.tensor("$name.weight")?, s.work.view(), s.tmp.view(), s.t.rows)?
     let b = s.block_bias(model, name)?
-    e.dispatch("pk_residual", [s.state.view(), s.tmp.view(), b], [n, width, scale.to_bits()],
-               [(n + 255) / 256, 1, 1], [256, 1, 1])?
+    e.scaled_residual(s.state.view(), s.tmp.view(), b, width * s.t.rows, width, scale)?
 }
 
 priv fn Encoder.feed_forward(s: Encoder, e: metal.Enc, model: weights.Parakeet, prefix: str, unit: str)
@@ -218,16 +213,14 @@ priv fn Encoder.convolution(s: Encoder, e: metal.Enc, model: weights.Parakeet, p
     let p = "$prefix.conv"
     let d = model.hp.enc_d_model
     let rows = s.t.rows
-    let groups = [(d + 127) / 128, rows, 1]
     let x = s.tmp.view()
     let y = s.work.view()
     product(e, s.file, model.tensor("$p.pointwise1.weight")?, x, y, rows)?
-    e.dispatch("pk_glu", [y, s.block_bias(model, "$p.pointwise1")?, x],
-               [d, s.t.valid], groups, [128, 1, 1])?
+    e.conformer_glu(y, s.block_bias(model, "$p.pointwise1")?, x, d, rows, s.t.valid)?
     let off = layer.to_u64() * d.to_u64() * 8
-    e.dispatch("pk_temporal", [x, parameter(s.file, model, "$p.depthwise.weight")?,
-               s.block_bias(model, "$p.depthwise")?, s.bn.view(off), y],
-               [d, rows, model.hp.enc_conv_kernel], groups, [128, 1, 1])?
+    e.conformer_temporal(x, parameter(s.file, model, "$p.depthwise.weight")?,
+                         s.block_bias(model, "$p.depthwise")?, s.bn.view(off), y,
+                         d, rows, model.hp.enc_conv_kernel)?
     silu(e, y, s.bn.view(off + d.to_u64() * 4), rows, d)?
     s.residual(e, model, "$p.pointwise2", 1.0)?
 }
@@ -253,15 +246,14 @@ priv fn Encoder.attention(s: Encoder, e: metal.Enc, model: weights.Parakeet, pre
     product(e, s.file, model.tensor("$p.linear_pos.weight")?, s.positions, s.projected.view(), count)?
     let padded = (rows + 7) / 8 * 8
     let kv_kind = model.tensor("$p.linear_k.weight")?.ggml_type
-    e.dispatch("pk_qkv", [s.work.view(), s.block_bias(model, "$p.linear_q")?,
-               s.block_bias(model, "$p.linear_k")?, s.block_bias(model, "$p.linear_v")?,
-               parameter(s.file, model, "$p.pos_bias_u")?, parameter(s.file, model, "$p.pos_bias_v")?,
-               s.qkv.view(), s.tmp.view()], [rows, d, padded, kv_kind],
-               [heads, padded, 1], [32, 1, 1])?
+    e.conformer_qkv(s.work.view(), s.block_bias(model, "$p.linear_q")?,
+                    s.block_bias(model, "$p.linear_k")?, s.block_bias(model, "$p.linear_v")?,
+                    parameter(s.file, model, "$p.pos_bias_u")?, parameter(s.file, model, "$p.pos_bias_v")?,
+                    s.qkv.view(), s.tmp.view(), rows, d, padded, heads, kv_kind)?
     let small = rows <= 16 || count < 16
     if small {
         // The first plane receives attention results.
-        e.dispatch("pk_positions", [s.projected.view(), s.work.view(2 * plane)], [count], [heads, count, 1], [32, 1, 1])?
+        e.conformer_positions(s.projected.view(), s.work.view(2 * plane), heads, count)?
     }
     let start: u32 = 0
     while start < heads {
@@ -276,8 +268,7 @@ priv fn Encoder.attention(s: Encoder, e: metal.Enc, model: weights.Parakeet, pre
                 e.matmul(r, 0, q, y, 128, count, rows)?
             }
         } else {
-            e.dispatch("pk_relative", [s.projected.view(), s.tmp.view(), s.scores.view()], [rows, d, start, count],
-                       [(count + 15) / 16, (rows + 15) / 16, batch], [32, 1, 1])?
+            e.conformer_relative(s.projected.view(), s.tmp.view(), s.scores.view(), rows, d, start, batch, count)?
         }
         attend(e, [s.qkv.view(), s.scores.view(), s.work.view()], s.t, s.window, d, start, batch)?
         start += batch
@@ -287,12 +278,8 @@ priv fn Encoder.attention(s: Encoder, e: metal.Enc, model: weights.Parakeet, pre
 
 priv fn attend(e: metal.Enc, args: [metal.View], t: Layout, window: weights.Window,
                d: u32, start: u32, heads: u32) needs { metal.Api } fails { transcribe.Error } {
-    let p = [t.rows, d, start, t.valid, window.left, window.chunk, window.right, t.radius]
-    if t.rows < 20 {
-        e.dispatch("pk_short", args, p, [heads, t.rows, 1], [32, 1, 1])?
-    } else {
-        e.dispatch("pk_attention", args, p, [heads, (t.rows + 7) / 8, 1], [256, 1, 1])?
-    }
+    e.conformer_attention(args[0], args[1], args[2], t.rows, d, start, heads, t.valid,
+                          window.left, window.chunk, window.right, t.radius)?
 }
 
 priv fn Encoder.run(mut s: Encoder, g: metal.Gpu, model: weights.Parakeet, stop: Atomic<u32>,
@@ -317,8 +304,7 @@ priv fn Encoder.run(mut s: Encoder, g: metal.Gpu, model: weights.Parakeet, stop:
                 if !inspect || part == 0 {
                     if i == 0 && model.hp.enc_xscaling {
                         let scale = std.f32.sqrt(model.hp.enc_d_model.to_f32())
-                        e.dispatch("pk_scale", [s.state.view()], [n, scale.to_bits()],
-                                   [(n + 255) / 256, 1, 1], [256, 1, 1])?
+                        e.scale(s.state.view(), n, scale)?
                     }
                     s.feed_forward(e, model, p, "ff1")?
                 }

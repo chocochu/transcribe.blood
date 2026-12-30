@@ -2,7 +2,7 @@ Package {
     name: "nativebench"
     entry: "nativebench.main"
     ffi: Ffi {}
-    caps: [.Env, .Stdio, .Fs, .Clock, .Scheduler]
+    caps: [.Env, .Stdio, .Fs, .Clock, .Scheduler, .Random]
     deps: [
         Dep { name: "transcribe" }
         Dep { name: "metal", allow_ffi: true }

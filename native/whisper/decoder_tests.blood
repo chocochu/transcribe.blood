@@ -120,3 +120,16 @@ test "Whisper gates silence only on low confidence, before retrying" {
     o.logprob_thold = std.f32.NEG_INFINITY
     assert decide(o, 0.0, 0.3, -2.0, 1.0) is .Accept
 }
+
+priv layer TestRandom: std.sys.Random {
+    fn bytes(_n: u64) -> Vec<u8> fails { std.os.Errno } { [0x78, 0x56, 0x34, 0x12] }
+}
+
+test "Whisper random_seed reads four little-endian bytes from std.sys.Random" {
+    provide { TestRandom } {
+        assert random_seed() == 0x1234_5678
+    }
+    provide { std.sys.Random.Fixed } {
+        assert random_seed() == random_seed()
+    }
+}

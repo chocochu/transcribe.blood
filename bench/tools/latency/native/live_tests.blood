@@ -1,7 +1,7 @@
 namespace nativebench
 
 test "Silero suppresses silent Live results and keeps late speech intact across recordings" {
-    provide { std.sys.SystemFs, std.sys.Threads.Live, metal.Api, std.tasks.PoolTasks, engine.Live } {
+    provide { std.sys.SystemFs, std.sys.Threads.Live, std.sys.Random.Live, metal.Api, std.tasks.PoolTasks, engine.Live } {
         let path = ".bench/models/vad.gguf"
         if std.sys.Fs.exists(path)? {
             let bytes = std.sys.Fs.read(path)?
@@ -43,7 +43,7 @@ test "Silero suppresses silent Live results and keeps late speech intact across 
 // Exercise the actual model handle when the optional benchmark file is
 // installed. A partial feed stores PCM but is too short to run the encoder.
 test "Unified drops uncommitted audio on interruption, offline decode and decoder close" {
-    provide { std.sys.SystemFs, metal.Api, std.tasks.PoolTasks, engine.Live } {
+    provide { std.sys.SystemFs, std.sys.Random.Live, metal.Api, std.tasks.PoolTasks, engine.Live } {
         let path = ".bench/models/unified.gguf"
         if std.sys.Fs.exists(path)? {
             let loaded = transcribe.Backend.load(path)?

@@ -23,7 +23,7 @@ priv struct ResultRow {
     chunks: Vec<whisper.Chunk>
 }
 
-priv fn observe(e: whisper.Engine, c: Case, dir: str) needs { std.sys.Fs, std.sys.Stdio, metal.Api }
+priv fn observe(e: whisper.Engine, c: Case, dir: str) needs { std.sys.Fs, std.sys.Stdio, std.sys.Random, metal.Api }
     fails { transcribe.Error, std.sys.IoError } {
     let pcm = nativebench.read_f32("$dir/input.f32")?
     let trace = weights.Trace { enabled: c.dump }

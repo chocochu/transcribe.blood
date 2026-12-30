@@ -7,8 +7,6 @@ pub shareable extern service Api {
     pub fn logf(x: f32) -> f32 = "logf";
     pub fn expf(x: f32) -> f32 = "expf";
     pub fn tanhf(x: f32) -> f32 = "tanhf";
-    pub fn sincosf(x: f32) -> SinCos = "__sincosf_stret";
-    pub fn random_seed() -> u32 = "arc4random";
     priv fn last_error(mut dst: [u8], mut kind: u32) -> u64 = "asr_last_error";
     priv fn open() -> u64 = "asr_open";
     priv fn prepare(raw: u64) = "asr_prepare";
@@ -28,10 +26,6 @@ pub shareable extern service Api {
     priv fn commit(e: u64) -> u64 = "asr_commit";
     priv fn wait(pending: u64, mut span: Span) -> i32 = "asr_wait";
 }
-
-// The two floats returned by Darwin's paired sin/cos operation in <math.h>.
-@repr(C) @derive(Copy)
-pub struct SinCos { pub sin: f32, pub cos: f32 }
 
 @derive(Copy)
 pub struct Gpu { priv raw: u64 }
@@ -54,7 +48,12 @@ pub struct Span {
     pub end_ns: u64
 }
 
+priv fn no_gpu() -> transcribe.Error {
+    transcribe.Error { kind: .Backend, message: "no GPU backend available on this platform" }
+}
+
 priv fn last_error() -> transcribe.Error needs { Api } {
+    if !(std.os.target() is .MacOs) { return no_gpu() }
     let raw: [u8; 2048] = [0; 2048]
     let code: u32 = 0
     let n = Api.last_error(mut raw, mut code)
@@ -77,70 +76,90 @@ priv fn check(status: i32) needs { Api } fails { transcribe.Error } {
 }
 
 pub fn Gpu.open() -> Gpu needs { Api } fails { transcribe.Error } {
+    if !(std.os.target() is .MacOs) { fail no_gpu() }
     Gpu { raw: handle(Api.open())? }
 }
 
-pub fn Gpu.close(g: Gpu) needs { Api } { Api.release(g.raw) }
+pub fn Gpu.close(g: Gpu) needs { Api } {
+    if std.os.target() is .MacOs { Api.release(g.raw) }
+}
 
 /// By default the read-only buffer borrows the file until the last submission.
 /// With no_mmap the device owns an independent copy before this call returns.
 pub fn Gpu.map_file(g: Gpu, path: str, mut file_len: u64, no_mmap: bool = false)
     -> Buf needs { Api } fails { transcribe.Error } {
+    if !(std.os.target() is .MacOs) { fail no_gpu() }
     Buf { raw: handle(Api.map_file(g.raw, path, mut file_len, if no_mmap { 1 } else { 0 }))? }
 }
 
 pub fn Gpu.buffer(g: Gpu, bytes: u64) -> Buf needs { Api } fails { transcribe.Error } {
+    if !(std.os.target() is .MacOs) { fail no_gpu() }
     Buf { raw: handle(Api.buffer(g.raw, bytes, 0))? }
 }
 
 /// Borrow write-before-read storage. Free only after the last submission
 /// using it has completed, or after abandoning the unsubmitted encoder.
 pub fn Gpu.scratch(g: Gpu, bytes: u64) -> Buf needs { Api } fails { transcribe.Error } {
+    if !(std.os.target() is .MacOs) { fail no_gpu() }
     Buf { raw: handle(Api.buffer(g.raw, bytes, 1))? }
 }
 
 /// Request availability of a mapped checkpoint before the next submission.
-pub fn Buf.prepare(b: Buf) needs { Api } { Api.prepare(b.raw) }
+pub fn Buf.prepare(b: Buf) needs { Api } {
+    if std.os.target() is .MacOs { Api.prepare(b.raw) }
+}
 
-pub fn Buf.free(b: Buf) needs { Api } { Api.release(b.raw) }
+pub fn Buf.free(b: Buf) needs { Api } {
+    if std.os.target() is .MacOs { Api.release(b.raw) }
+}
 
 /// All offsets are in bytes, including offsets into arrays of floats.
 pub fn Buf.view(b: Buf, off: u64 = 0) -> View { View { raw: b.raw, off } }
 
 pub fn Buf.read(b: Buf, off: u64, mut dst: [u8]) needs { Api } fails { transcribe.Error } {
+    if !(std.os.target() is .MacOs) { fail no_gpu() }
     check(Api.read(b.raw, off, mut dst))?
 }
 
 pub fn Buf.write(b: Buf, off: u64, src: [u8]) needs { Api } fails { transcribe.Error } {
+    if !(std.os.target() is .MacOs) { fail no_gpu() }
     check(Api.write(b.raw, off, src))?
 }
 
 pub fn Buf.read_f32(b: Buf, off: u64, mut dst: [f32]) needs { Api } fails { transcribe.Error } {
+    if !(std.os.target() is .MacOs) { fail no_gpu() }
     check(Api.read_f32(b.raw, off, mut dst))?
 }
 
 pub fn Buf.write_f32(b: Buf, off: u64, src: [f32]) needs { Api } fails { transcribe.Error } {
+    if !(std.os.target() is .MacOs) { fail no_gpu() }
     check(Api.write_f32(b.raw, off, src))?
 }
 
 /// The next dispatch can run alongside the preceding group. Only use for
 /// disjoint writes whose inputs were ready before the group started.
-pub fn Enc.independent(e: Enc) needs { Api } { Api.independent(e.raw) }
+pub fn Enc.independent(e: Enc) needs { Api } {
+    if std.os.target() is .MacOs { Api.independent(e.raw) }
+}
 
 pub fn Gpu.overlap(g: Gpu) -> Enc needs { Api } fails { transcribe.Error } {
+    if !(std.os.target() is .MacOs) { fail no_gpu() }
     Enc { raw: handle(Api.overlap(g.raw))? }
 }
 
 /// Always defer e.discard(), including after successful submission.
 pub fn Gpu.begin(g: Gpu) -> Enc needs { Api } fails { transcribe.Error } {
+    if !(std.os.target() is .MacOs) { fail no_gpu() }
     Enc { raw: handle(Api.begin(g.raw))? }
 }
 
-pub fn Enc.discard(e: Enc) needs { Api } { Api.release(e.raw) }
+pub fn Enc.discard(e: Enc) needs { Api } {
+    if std.os.target() is .MacOs { Api.release(e.raw) }
+}
 
-/// Dispatch in order. Kernels receive the views followed by one optional constant array.
-/// The caller supplies the kernel-specific grid, argument layout and buffer extents.
-pub fn Enc.dispatch(e: Enc, name: str, bindings: [View], args: [u32], groups: [u32; 3], threads: [u32; 3]) needs { Api } fails { transcribe.Error } {
+/// Backend-internal raw kernel dispatch. Model graphs call semantic ops in ops.blood.
+priv fn dispatch(e: Enc, name: str, bindings: [View], args: [u32], groups: [u32; 3], threads: [u32; 3]) needs { Api } fails { transcribe.Error } {
+    if !(std.os.target() is .MacOs) { fail no_gpu() }
     check(Api.dispatch(e.raw, name, bindings, args, groups, threads))?
 }
 
@@ -157,16 +176,17 @@ pub fn Enc.pack(e: Enc, scratch: Option<Buf>, x: View, k: u32, m: u32)
     let .Some(b) = scratch else { return .None }
     if m <= 16 || k % 32 != 0 { return .None }
     let groups = (k * ((m + 7) / 8) + 127) / 128
-    e.dispatch("mm_pack", [x, b.view()], [k, 0, m], [groups, 1, 1], [128, 1, 1])?
+    dispatch(e, "mm_pack", [x, b.view()], [k, 0, m], [groups, 1, 1], [128, 1, 1])?
     .Some(b.view())
 }
 
 /// Y[m,n] = X[m,k] * W[n,k]^T. X and Y are f32, kind is the GGML type of W.
 pub fn Enc.matmul(e: Enc, w: View, kind: u32, x: View, y: View, k: u32, n: u32, m: u32, packed: Option<View> = .None)
     needs { Api } fails { transcribe.Error } {
+    if !(std.os.target() is .MacOs) { fail no_gpu() }
     // The packed kernel indexes the input tiles and Q8_0 blocks with uint.
     if kind == 8 && n % 16 == 0 && packed is .Some(data) && n.to_u64() * (k / 32).to_u64() <= std.u32.MAX {
-        e.dispatch("mm_packed_q8", [w, data, y], [k, n, m], [(m + 15) / 16, n / 16, 1], [32, 1, 1])?
+        dispatch(e, "mm_packed_q8", [w, data, y], [k, n, m], [(m + 15) / 16, n / 16, 1], [32, 1, 1])?
     } else {
         check(Api.matmul(e.raw, w, kind, x, y, k, n, m))?
     }
@@ -174,12 +194,13 @@ pub fn Enc.matmul(e: Enc, w: View, kind: u32, x: View, y: View, k: u32, n: u32, 
 
 priv fn wait(pending: u64) -> Span needs { Api } fails { transcribe.Error } {
     let span = Span { start_ns: 0, end_ns: 0 }
-    if pending != 0 { check(Api.wait(pending, mut span))? }
+    if std.os.target() is .MacOs && pending != 0 { check(Api.wait(pending, mut span))? }
     span
 }
 
 /// Wait for all encoded kernels. Times are the GPU's start and finish in nanoseconds.
 pub fn Enc.submit(e: Enc) -> Span needs { Api } fails { transcribe.Error } {
+    if !(std.os.target() is .MacOs) { fail no_gpu() }
     wait(handle(Api.commit(e.raw))?)?
 }
 
@@ -192,6 +213,7 @@ pub fn Pipeline.new() -> Pipeline { Pipeline { pending: 0 } }
 /// Commit before waiting on the previous batch. At most two are in flight.
 /// Drain also waits on this batch. Return completed GPU time in nanoseconds.
 pub fn Pipeline.submit(mut p: Pipeline, e: Enc, drain: bool) -> u64 needs { Api } fails { transcribe.Error } {
+    if !(std.os.target() is .MacOs) { fail no_gpu() }
     let next = handle(Api.commit(e.raw))?
     let prev = wait(std.mem.replace(mut p.pending, next))?
     let elapsed = prev.end_ns - prev.start_ns
@@ -206,7 +228,7 @@ pub fn Pipeline.close(move p: Pipeline) needs { Api } {
     let Pipeline { pending } = move p
     // Only early exits leave pending work. Drain it without masking the
     // cancellation or earlier error that caused the worker to unwind.
-    if pending != 0 {
+    if std.os.target() is .MacOs && pending != 0 {
         let ignored = Span { start_ns: 0, end_ns: 0 }
         let _ = Api.wait(pending, mut ignored)
     }

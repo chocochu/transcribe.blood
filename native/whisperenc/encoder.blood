@@ -73,8 +73,7 @@ priv fn stem(g: metal.Gpu, model: Model, s: encoder.Transformer, window: [f32],
         let rows = frames / stride
         let e = g.begin()?
         defer e.discard()
-        e.dispatch("whisper_im2col", [input.view(), s.work.view()], [channels, available, stride],
-                   [(channels + 127) / 128, rows, 1], [128, 1, 1])?
+        e.whisper_im2col(input.view(), s.work.view(), channels, available, stride, rows)?
         e.matmul(s.file.view(w.off), w.ggml_type, s.work.view(), output.view(), 3 * channels, s.width, rows)?
         encoder.bias(e, output.view(), s.file.view(b.off), rows * s.width, s.width, true)?
         let _ = e.submit()?

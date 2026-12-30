@@ -32,8 +32,7 @@ test "Whisper packs channel-major triples and zeros taps outside the supplied wi
         for stride in [1u32, 2] {
             let e = g.begin()?
             defer e.discard()
-            e.dispatch("whisper_im2col", [input.view(), patches.view()], [2, 3, stride],
-                       [1, 4, 1], [128, 1, 1])?
+            e.whisper_im2col(input.view(), patches.view(), 2, 3, stride, 4)?
             let _ = e.submit()?
             let packed = floats(patches, 0, 24)?
             assert packed[..6].eq([0.0, 1.0, 2.0, 0.0, 10.0, 20.0])

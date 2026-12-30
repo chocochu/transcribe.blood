@@ -126,16 +126,16 @@ priv fn Decoder.cross_view(s: Decoder, layer: u64, plane: u64) -> metal.View {
 priv fn Decoder.listen(s: Decoder, e: metal.Enc) needs { metal.Api } fails { transcribe.Error } {
     let hp = s.net.hp
     let values = s.cross_plane * 2
-    let quarter = s.frames * hp.dec_d_model / 4
+    let elements = s.frames * hp.dec_d_model
     for i in 0..s.net.blocks.len() {
         let a = s.net.blocks[i].cross
         s.project(e, a.k, s.audio.view(), s.qkv.view(), s.frames)?
         e.independent()
         s.project(e, a.v, s.audio.view(), s.qkv.view(values), s.frames)?
-        e.dispatch("co_heads_half", [s.qkv.view(), a.k_norm, s.cross_view(i, 0)],
-                   [128, hp.dec_n_heads, s.frames, hp.dec_rms_eps.to_bits(), 0], [hp.dec_n_heads, s.frames, 1], [32, 1, 1])?
+        e.cohere_heads(s.qkv.view(), a.k_norm, s.cross_view(i, 0),
+                       128, hp.dec_n_heads, s.frames, s.frames, hp.dec_rms_eps, 0.0, true)?
         e.independent()
-        each(e, "co_half", [s.qkv.view(values), s.cross_view(i, 1)], [quarter, quarter], quarter)?
+        e.to_half_padded(s.qkv.view(values), s.cross_view(i, 1), elements, elements)?
     }
 }
 
@@ -145,8 +145,7 @@ priv fn adjacent(a: weights.Tensor, b: weights.Tensor) -> bool {
 }
 
 priv fn attend(e: metal.Enc, views: [metal.View], heads: u32, kv_heads: u32, rows: u32, past: u32) needs { metal.Api } fails { transcribe.Error } {
-    let parts = std.num.min(32, (past + rows + 31) / 32)
-    e.dispatch(if rows == 1 { "dec_step_one" } else { "dec_step" }, views, [heads, kv_heads, 1, past], [heads, rows, 1], [32 * parts, 1, 1])?
+    e.causal_attention(views[0], views[1], views[2], views[3], heads, kv_heads, rows, past, 0, true)?
 }
 
 priv fn Decoder.causal(s: Decoder, e: metal.Enc, a: Attention, layer: u64, rows: u32, past: u32) needs { metal.Api } fails { transcribe.Error } {
@@ -168,9 +167,8 @@ priv fn Decoder.causal(s: Decoder, e: metal.Enc, a: Attention, layer: u64, rows:
     }
     let keys = s.cache.view(2 * layer * s.causal_plane)
     let values = s.cache.view((2 * layer + 1) * s.causal_plane)
-    e.dispatch("dec_heads", [q, k, v, a.q_norm, a.k_norm, keys, values],
-               [hp.dec_n_heads, hp.dec_n_kv_heads, rows, past, hp.dec_rms_eps.to_bits(), hp.dec_rope_theta.to_bits()],
-               [hp.dec_n_heads + hp.dec_n_kv_heads, rows, 1], [32, 1, 1])?
+    e.decoder_heads(q, k, v, a.q_norm, a.k_norm, keys, values,
+                    hp.dec_n_heads, hp.dec_n_kv_heads, rows, past, hp.dec_rms_eps, hp.dec_rope_theta)?
     attend(e, [q, keys, values, s.attended.view()], hp.dec_n_heads, hp.dec_n_kv_heads, rows, past)?
     s.project(e, a.out, s.attended.view(), s.residual.view(), rows)?
 }
@@ -181,8 +179,8 @@ priv fn Decoder.cross(s: Decoder, e: metal.Enc, a: Attention, layer: u64, rows: 
     let row = hp.dec_d_model.to_u64() * 4
     let queries = row * rows.to_u64()
     s.project(e, a.q, s.norm.view(), s.qkv.view(), rows)?
-    e.dispatch("co_heads_float", [s.qkv.view(), a.q_norm, s.qkv.view(queries)],
-               [128, hp.dec_n_heads, rows, hp.dec_rms_eps.to_bits(), 0], [hp.dec_n_heads, rows, 1], [32, 1, 1])?
+    e.cohere_heads(s.qkv.view(), a.q_norm, s.qkv.view(queries),
+                   128, hp.dec_n_heads, rows, rows, hp.dec_rms_eps, 0.0, false)?
     for i in 0..rows {
         let off = i.to_u64() * row
         if i != 0 { e.independent() }
@@ -197,8 +195,8 @@ priv fn Decoder.forward(s: Decoder, e: metal.Enc, rows: u32, past: u32) needs { 
     let hp = s.net.hp
     let h = hp.dec_d_model
     let n = hp.dec_d_ff
-    e.dispatch("dec_embed", [s.ids.view(past.to_u64() * 4), s.net.file.view(s.net.embedding.off), s.x.view()],
-               [h, s.net.embedding.ggml_type], [(h + 255) / 256, rows, 1], [256, 1, 1])?
+    e.embed(s.ids.view(past.to_u64() * 4), s.net.file.view(s.net.embedding.off), s.x.view(),
+            rows, h, s.net.embedding.ggml_type)?
     for i in 0..s.net.blocks.len() {
         let b = s.net.blocks[i]
         s.normalize(e, b.causal.norm, rows, i != 0)?
@@ -207,19 +205,18 @@ priv fn Decoder.forward(s: Decoder, e: metal.Enc, rows: u32, past: u32) needs { 
         s.cross(e, b.cross, i, rows)?
         s.normalize(e, b.norm, rows, true)?
         if rows == 1 && b.gate.ggml_type == 8 && b.up.ggml_type == 8 {
-            e.dispatch("dec_gate_pair", [s.net.file.view(b.gate.off), s.net.file.view(b.up.off), s.norm.view(), s.gate.view()],
-                       [h, n], [n / 2, 1, 1], [128, 1, 1])?
+            e.fused_gate_up(s.net.file.view(b.gate.off), s.net.file.view(b.up.off), s.norm.view(), s.gate.view(), h, n)?
         } else {
             s.project(e, b.gate, s.norm.view(), s.gate.view(), rows)?
             e.independent()
             s.project(e, b.up, s.norm.view(), s.up.view(), rows)?
-            each(e, "dec_swiglu", [s.gate.view(), s.up.view()], [rows * n / 4], rows * n / 4)?
+            e.swiglu(s.gate.view(), s.up.view(), rows * n)?
         }
         s.project(e, b.down, s.gate.view(), s.residual.view(), rows)?
     }
     s.normalize(e, s.net.norm, rows, true)?
     s.project(e, s.net.embedding, s.norm.view(((rows - 1) * h).to_u64() * 4), s.logits.view(), 1)?
-    e.dispatch("dec_argmax", [s.logits.view(), s.ids.view((past + rows).to_u64() * 4)], [hp.vocab], [1, 1, 1], [1024, 1, 1])?
+    e.argmax(s.logits.view(), s.ids.view((past + rows).to_u64() * 4), 1, hp.vocab)?
 }
 
 /// Append the most likely token at each step, up to the end of text. True if

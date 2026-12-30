@@ -109,8 +109,7 @@ test "the first convolution pads each chunk independently on both axes" {
         defer out.free()
         let e = g.begin()?
         defer e.discard()
-        e.dispatch("enc_conv0", [mel.view(), kernel.view(), bias.view(), out.view()],
-                   [1, 4, 3, 5, 0], [1, 2, 4], [128, 1, 1])?
+        e.qwen_conv0(mel.view(), kernel.view(), bias.view(), out.view(), 1, 4, 3, 5, 0, 2)?
         let _ = e.submit()?
         let actual = floats(out, 0, 8)?
         assert actual.view_of().eq([160.0, 330.0, 360.0, 630.0, 150.0, 0.0, 250.0, 0.0])

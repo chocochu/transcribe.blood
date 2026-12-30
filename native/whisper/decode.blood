@@ -100,10 +100,17 @@ priv fn decode_window(e: Engine, s: Graph, audio: Option<metal.Buf>, ids: [u32],
     }
 }
 
+priv fn random_seed() -> u32 needs { std.sys.Random } {
+    if (try std.sys.Random.bytes(4)) is .Ok(raw) && raw.len() == 4 {
+        return std.bytes.load_u32_le(raw, 0)
+    }
+    std.perf.now_ns().to_u32()
+}
+
 /// Transcribe complete mono PCM at 16 kHz. A hint conditions generation but
 /// only an automatic detection populates the detected-language result.
 pub fn Engine.run(e: Engine, pcm: [f32], language: str, stop: Atomic<u32>, mut trace: weights.Trace,
-                  options: Options = Options {}) -> Output needs { metal.Api } fails { transcribe.Error } {
+                  options: Options = Options {}) -> Output needs { metal.Api, std.sys.Random } fails { transcribe.Error } {
     let out = Output {}
     e.run_into(pcm, language, stop, mut trace, mut out, options)?
     out
@@ -120,13 +127,13 @@ priv fn finish(tokens: [str], eos: u32, start: u32, prefix: [u32], timed: bool, 
 /// Expose the same result as run(), with the partial result also available on
 /// failure. Never publish an unfinished window or a rejected fallback tier.
 pub fn Engine.run_into(e: Engine, pcm: [f32], language: str, stop: Atomic<u32>, mut trace: weights.Trace,
-                       mut out: Output, options: Options = Options {}) needs { metal.Api } fails { transcribe.Error } {
+                       mut out: Output, options: Options = Options {}) needs { metal.Api, std.sys.Random } fails { transcribe.Error } {
     transcribe.check_cancelled(stop)?
     let hp = e.model.hp
     let lang = hint(e, language)?
     let c = context(e.model, options)?
     out = Output {}
-    let rng = sampler(if options.seed == 0 { metal.Api.random_seed() } else { options.seed })
+    let rng = sampler(if options.seed == 0 { random_seed() } else { options.seed })
     let begin = std.perf.now_ns()
     let mel = whisperenc.mel(e.file, e.model, pcm, stop)?
     trace.mel_ns += std.perf.now_ns() - begin

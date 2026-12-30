@@ -298,7 +298,7 @@ priv fn cohere_result(out: u64, result: cohere.Output, segments: bool) needs { S
 }
 
 priv fn decode(model: engine.Checkpoint, out: u64, pcm: [f32], r: Request)
-    -> i32 needs { metal.Api, std.tasks.Tasks, Sink } fails { transcribe.Error } {
+    -> i32 needs { metal.Api, std.tasks.Tasks, std.sys.Random, Sink } fails { transcribe.Error } {
     let stop = std.sync.Atomic.new<u32>(0)
     let trace = weights.Trace {}
     defer Sink.timings(out, trace.mel_ns, trace.encode_ns, trace.decode_ns)
@@ -334,7 +334,7 @@ priv fn decode(model: engine.Checkpoint, out: u64, pcm: [f32], r: Request)
 
 @export("tb_decode")
 pub fn run(handle: u64, request: u64, out: u64, pcm: [f32]) -> i32 {
-    provide { metal.Api, std.tasks.PoolTasks, Sink } {
+    provide { metal.Api, std.tasks.PoolTasks, std.sys.Random.Live, Sink } {
         std.hot.with_box<engine.Checkpoint, i32>(handle) { model =>
             std.hot.with_box<Request, i32>(request) { r =>
                 try { decode(model, out, pcm, r)? } catch { err => report(err, BACKEND) }
