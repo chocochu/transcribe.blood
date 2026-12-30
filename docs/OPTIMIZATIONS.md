@@ -46,12 +46,13 @@ Follow a technique to its implementation and evidence. **High** means the same d
 | [O18. Prepare weights during capture](#o18-prepare-weights-during-capture) | Qwen, Unified | llama.blood, C++, project | Medium for resident Metal models with idle periods |
 | [O19. Reuse one large scratch buffer](#o19-reuse-one-large-scratch-buffer) | Qwen, Whisper | Project, Hex | High for pipelines with disjoint buffer lifetimes |
 | [O20. Pipeline GPU submissions](#o20-pipeline-gpu-submissions) | Qwen, Unified, TDT | llama.blood, project | High for multi-layer inference with cancellation |
-| [O21. Schedule independent projections together](#o21-schedule-independent-projections-together) | Qwen | llama.blood, project | Medium for parallel Transformer projections on Metal |
+| [O21. Schedule independent projections together](#o21-schedule-independent-projections-together) | Qwen, Unified, TDT | llama.blood, Hex, project | Medium for parallel Transformer projections on Metal |
 | [O22. Process four 400-point FFTs together](#o22-process-four-400-point-ffts-together) | Qwen, Whisper | Hex, C++, project | High for 400-point speech frontends |
 | [O23. Pack real samples for 512-point FFTs](#o23-pack-real-samples-for-512-point-ffts) | Unified, TDT | Hex, C++, project | High for NeMo-style 512-point speech frontends |
 | [O24. Reuse prediction state and vectorize projections](#o24-reuse-prediction-state-and-vectorize-projections) | Unified, TDT | Hex, C++, ggml, project | High for RNN-T and duration transducers |
 | [O25. Avoid repeated window and token work](#o25-avoid-repeated-window-and-token-work) | Unified, Qwen, Whisper | Project, C++ | High for buffered streaming or byte-pair tokenization |
 | [O26. Separate model ownership from session control](#o26-separate-model-ownership-from-session-control) | All | Project, Blood | High for native engines with a shared model and C callers |
+| [O27. Keep encoder tables with the model](#o27-keep-encoder-tables-with-the-model) | Unified, TDT | Hex, project | High for buffered streaming with relative positions |
 
 ## 3. Implementation notes
 
@@ -151,7 +152,7 @@ The [score allocation](../native/conformer/encoder.blood) targets 64 MiB by grou
 
 #### O15. Tile subsampling and fold normalization
 
-[Subsampling](../native/conformer/subsample.blood) processes strips of up to 128 output rows with an overlap at the boundary. This bounds the convolution workspace as input length grows. The [encoder](../native/conformer/encoder.blood) computes a scale and shift from the stored BatchNorm statistics once per encode. [Temporal convolution and SiLU](../native/metal/kernels/conformer.metal) apply them without a separate normalization pass.
+[Subsampling](../native/conformer/subsample.blood) processes strips of up to 128 output rows with an overlap at the boundary. This bounds the convolution workspace as input length grows. The [encoder](../native/conformer/encoder.blood) computes a scale and shift from the stored BatchNorm statistics when the model loads. [Temporal convolution and SiLU](../native/metal/kernels/conformer.metal) apply them without a separate normalization pass.
 
 Other fused operations combine spatial convolution with activation, flattening with layout changes, attention bias with KV conversion and gated activation with padding masks. A development comparison matched 781 frozen tensors, about 32.8 million floats. Specializing the score calculation at compile time changed its rounding. The runtime branch preserves the tested arithmetic.
 
@@ -192,6 +193,24 @@ Smaller batches limit the time a cancelled preview can hold up a final result. A
 The [bridge](../native/metal/bridge.m) uses a concurrent compute encoder. In the [Qwen decoder](../native/decoder/decoder.blood), `e.independent()` allows a dispatch to share a scheduling group when its inputs were ready before the group and its writes are disjoint. Examples include query, key and value projections, gate and up projections, and separate prompt and draft work.
 
 Dependent reads still need a buffer barrier. Removing unnecessary barriers saved about 7 ms in an 18-clip development test. Actual overlap depends on GPU resources and matrix shape.
+
+The [Conformer encoder](../native/conformer/encoder.blood) groups its query, key, value and position projections. The projected positions have their own buffer because the value projection occupies the space they used before. See O27 for timings.
+
+#### O27. Keep encoder tables with the model
+
+The [Parakeet engine](../native/parakeet/engine.blood) computes the folded BatchNorm coefficients and one position table at load, where every encode used to rebuild both. A table for a smaller radius is the middle of a larger one, so one table of radius 256 serves live windows, local TDT attention and clips up to about 20 seconds. Longer Unified clips still build their own. The tables take 2.3 MB.
+
+Three builds took turns on an M4 Pro that was busy with other work. Values are the median change in each round's fastest run.
+
+| Workload | Before | Tables | Tables and O21 |
+|---|---:|---:|---:|
+| Unified stream, 3.6 s | 434 ms | −8.6 ms (4 of 5 rounds) | −37.1 ms (5 of 5) |
+| Unified stream, 1.3 s | 98 ms | −4.6 ms (5 of 5) | −9.4 ms (5 of 5) |
+| Unified file, 3.6 s | 38 ms | −0.7 ms (10 of 15) | −2.2 ms (12 of 15) |
+| Unified file, 11 s | 96 ms | −3.0 ms (10 of 15) | −1.4 ms (8 of 15) |
+| Ultra file, 3.6 s | 38 ms | −0.5 ms (8 of 15) | −1.8 ms (10 of 15) |
+
+Before is the 25th percentile. A separate six-round run measured 4.2% on the 3.6-second stream and no clear change on files. Traces of 10 Unified files, 5 Unified streams and 9 Ultra files matched the previous build bit for bit.
 
 ### Audio features, transducers and tokenization
 
@@ -280,7 +299,7 @@ These are experiments to consider. Estimates from kernel tests do not establish 
 | Candidate | Model | What would justify adopting it? |
 |---|---|---|
 | 1. Compare 16-, 32- and 64-row products and K-slice register prefetching | Unified, TDT, Whisper | Measure the trade between fewer weight reads and padding in O9 for 73–80 rows, long Conformer files and Whisper’s 1,500–3,000-row encoder projections (leaving short Qwen prompts on the 16/24-row tiles from section 4). Test 64×64 tiles with padded shared-memory strides and K-slice register prefetching inside `mm_tile` across Q8_0 and F16 reductions while preserving exact reduction order. |
-| 2. Reuse encoder workspace and precompute normalization or position projections | Unified, TDT | Separate static parameters from length-dependent rows. Measure per-call allocation, startup, retained memory and exact outputs across different windows. |
+| 2. Reuse encoder workspace and precompute position projections | Unified, TDT | O27 covers the static tables. Measure per-call allocation, startup, retained memory and exact outputs across different windows. |
 | 3. Resolve block offsets, pipeline IDs and Metal function constants once | All | Profile GGUF lookups and per-dispatch kernel lookup (Metal `NSString`/`@synchronized` dictionary lookup in `asr_dispatch` and CUDA name lookup) before replacing them with pre-resolved handles. Test `MTLFunctionConstantValues` for fusing bias and activation epilogues into matrix stores without duplicating kernels, checking rounding on each specialized kernel (see O15). |
 | 4. Fuse contiguous QKV, temporal activation or register-cached residual normalization | Unified, TDT, Whisper, Qwen | Check each candidate independently. For `enc_norm` (where `d / 4 <= 256` fits one `float4` per thread), cache the row in registers instead of reading `x` three times from device memory, and test fusing `enc_residual` + `enc_norm` (as in O11’s `dec_rms` and `whisper.blood`’s `add_ln`). Verify checkpoint layout, window masks, boundaries and `float4` reduction order on all affected models. |
 | 5. Batch likely blank frames and cache the initial predictor state | Unified, TDT | Compare speculative output projection, packed CPU weights and cached state separately. Include symbol bursts, duration jumps, streaming resets and memory costs. |

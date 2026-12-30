@@ -258,3 +258,14 @@ test "both attention paths apply the relative shift and mask padded queries and 
         }
     }
 }
+
+test "shorter position tables are the middle of a longer one" {
+    provide { metal.Api } {
+        let long = positions(257, 64, Atomic.new(0u32))?
+        for radius in [0u64, 1, 76, 255] {
+            let short = positions((radius + 1).to_u32(), 64, Atomic.new(0u32))?
+            let at = (256 - radius) * 64
+            for i in 0..short.len() { assert short[i].to_bits() == long[at + i].to_bits() }
+        }
+    }
+}

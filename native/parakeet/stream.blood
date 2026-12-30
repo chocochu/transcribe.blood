@@ -76,7 +76,7 @@ priv fn decode_span(chunk: Chunk, len: u64, width: u64) -> (u64, u64) fails { tr
 /// Append new samples and return the whole hypothesis. Flush also decodes
 /// retained lookahead when the final feed itself is empty.
 pub fn Stream.feed(mut s: Stream, g: metal.Gpu, file: metal.Buf, model: weights.Parakeet,
-    net: rnnt.Network, pcm: [f32], flush: bool, stop: std.sync.Atomic<u32>, mut trace: weights.Trace) -> str
+    net: rnnt.Network, tables: conformer.Tables, pcm: [f32], flush: bool, stop: std.sync.Atomic<u32>, mut trace: weights.Trace) -> str
     needs { metal.Api } fails { transcribe.Error } {
     let stride = model.hp.fe_hop_length.to_u64() * model.hp.enc_subsampling_factor.to_u64()
     let mask = s.audio.window
@@ -90,7 +90,7 @@ pub fn Stream.feed(mut s: Stream, g: metal.Gpu, file: metal.Buf, model: weights.
         let .Some(chunk) = next_chunk(mut s.audio, pcm, mut at, flush, stride) else { break }
         let local = weights.Trace { enabled: trace.enabled, profile: trace.profile }
         let input = s.audio.pcm[chunk.pcm_start..]
-        let encoded = conformer.encode(g, file, model, input, chunk.mask, stop, mut local)?
+        let encoded = conformer.encode(g, file, model, tables, input, chunk.mask, stop, mut local)?
         transcribe.check_cancelled(stop)?
         let (start, end) = decode_span(chunk, encoded.len(), model.hp.enc_d_model.to_u64())?
         trace.mel_ns += local.mel_ns
