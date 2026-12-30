@@ -1,8 +1,8 @@
 namespace conformer
 
 test "subsampling preserves frequency order and the left halo across time tiles" {
-    provide { metal.Api } {
-        let g = metal.Gpu.open()?
+    provide { compute.Api } {
+        let g = compute.Gpu.open()?
         defer g.close()
         let hp = unified_config()
         hp.enc_subsampling_channels = 1
@@ -56,8 +56,8 @@ test "subsampling preserves frequency order and the left halo across time tiles"
 }
 
 test "the overhang is masked between GLU and temporal convolution" {
-    provide { metal.Api } {
-        let g = metal.Gpu.open()?
+    provide { compute.Api } {
+        let g = compute.Gpu.open()?
         defer g.close()
         let raw = upload(g, [2.0, 2.0, 2.0, 0.0, 0.0, 0.0, 4.0, 4.0, 4.0, 0.0, 0.0, 0.0,
                              100.0, 100.0, 100.0, 0.0, 0.0, 0.0, 200.0, 200.0, 200.0, 0.0, 0.0, 0.0])?
@@ -84,8 +84,8 @@ test "the overhang is masked between GLU and temporal convolution" {
 }
 
 test "batched relative scores match per-head products at every reachable offset" {
-    provide { metal.Api } {
-        let g = metal.Gpu.open()?
+    provide { compute.Api } {
+        let g = compute.Gpu.open()?
         defer g.close()
         for rows in [17u32, 19, 20, 24, 32, 33, 45, 65, 75, 77, 111, 258, 299, 540] {
             let radius = std.num.min(256, rows - 1)
@@ -130,8 +130,8 @@ test "batched relative scores match per-head products at every reachable offset"
 }
 
 test "only short attention fuses the content scale and position mask" {
-    provide { metal.Api } {
-        let g = metal.Gpu.open()?
+    provide { compute.Api } {
+        let g = compute.Gpu.open()?
         defer g.close()
         for rows in [2u32, 20] {
             let t = rows.to_u64()
@@ -166,8 +166,8 @@ test "only short attention fuses the content scale and position mask" {
 }
 
 test "both attention paths apply the relative shift and mask padded queries and keys" {
-    provide { metal.Api } {
-        let g = metal.Gpu.open()?
+    provide { compute.Api } {
+        let g = compute.Gpu.open()?
         defer g.close()
         for rows in [1u32, 5, 13, 19, 20, 64, 65, 77, 141] {
             let t = rows.to_u64()

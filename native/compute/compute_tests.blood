@@ -1,4 +1,4 @@
-namespace metal
+namespace compute
 
 // Exactly representable values expose layout, stride, sign and edge-tile errors
 // without making the test depend on a particular floating point reduction tree.
@@ -208,7 +208,8 @@ test "mapped and copied weights are read-only and end at the real file length" {
     }
 }
 
-test "Q8_0 prompt products round both operands at the reference's 17-row boundary" {
+// Metal follows its reference, which rounds larger batches. CUDA never rounds.
+test "Q8_0 prompt products round only on Metal, from 17 rows" {
     provide { Api } {
         let g = Gpu.open()?
         defer g.close()
@@ -238,8 +239,9 @@ test "Q8_0 prompt products round both operands at the reference's 17-row boundar
         y.read_f32(0, mut result)?
         let weight = scale.to_f32() * 119.0
         assert result[0] == weight * v
-        assert result[16] == weight.to_f16().to_f32() * v.to_f16().to_f32()
-        assert result[0] != result[16]
+        let rounded = weight.to_f16().to_f32() * v.to_f16().to_f32()
+        assert rounded != result[0]
+        assert result[16] == if std.os.target() is .MacOs { rounded } else { result[0] }
     }
 }
 
@@ -272,5 +274,48 @@ test "scratch leases are disjoint and shrink their visible range on reuse" {
         let _ = e.submit()?
         y.read_f32(0, mut values)?
         assert values[0] == 3.0 && values[1] == 3.0
+    }
+}
+
+// Draft verification on CUDA relies on this for every batch size.
+test "a CUDA product row has the same bits alone and in any batch" {
+    if std.os.target() is .MacOs { return }
+    provide { Api } {
+        let g = Gpu.open()?
+        defer g.close()
+        let k: u64 = 1184
+        let n: u64 = 67
+        let m: u64 = 35
+        let packed: Vec<u8> = []
+        for i in 0..n * k {
+            if i % 32 == 0 { packed.push_u16_le((0.001 + (i % 97).to_f32() * 0.0003).to_f16().to_bits()) }
+            packed.push((i * 7919 % 251).to_u8())
+        }
+        let input: Vec<f32> = [((i * 6007 % 1999).to_f32() - 999.0) / 777.0 for i in 0..m * k]
+        let w = g.buffer(packed.len())?
+        defer w.free()
+        let x = g.buffer(input.len() * 4)?
+        defer x.free()
+        let y = g.buffer(3 * m * n * 4)?
+        defer y.free()
+        w.write(0, packed)?
+        x.write_f32(0, input)?
+        let e = g.begin()?
+        defer e.discard()
+        let plane = m * n * 4
+        e.matmul(w.view(), 8, x.view(), y.view(), k.to_u32(), n.to_u32(), m.to_u32())?
+        for i in 0..m {
+            e.matmul(w.view(), 8, x.view(i * k * 4), y.view(plane + i * n * 4), k.to_u32(), n.to_u32(), 1)?
+        }
+        for i in 0..m / 7 {
+            e.matmul(w.view(), 8, x.view(i * 7 * k * 4), y.view(2 * plane + i * 7 * n * 4), k.to_u32(), n.to_u32(), 7)?
+        }
+        let _ = e.submit()?
+        let out = Vec.filled<f32>(3 * m * n, 0.0)
+        y.read_f32(0, mut out)?
+        for i in 0..m * n {
+            assert out[i].to_bits() == out[m * n + i].to_bits()
+            assert out[i].to_bits() == out[2 * m * n + i].to_bits()
+        }
     }
 }

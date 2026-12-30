@@ -87,7 +87,7 @@ priv fn compare_logits(label: str, greedy: weights.Trace, trace: weights.Trace, 
     }
 }
 
-priv fn run(e: qwen.Engine, path: str, language: str) needs { std.sys.Fs, std.sys.Stdio, metal.Api }
+priv fn run(e: qwen.Engine, path: str, language: str) needs { std.sys.Fs, std.sys.Stdio, compute.Api }
     fails { transcribe.Error, std.sys.IoError, audio.Error } {
     let wav = audio.decode_wav_mono(std.sys.Fs.read(path)?)?
     let period = 400 * transcribe.SAMPLE_RATE / 1000
@@ -137,7 +137,7 @@ priv fn run(e: qwen.Engine, path: str, language: str) needs { std.sys.Fs, std.sy
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, metal.Api } {
+    provide { std.sys.Host, compute.Api } {
         let problem = try {
             let args = std.os.args()
             if args.len() < 3 { fail transcribe.Error { message: "expected MODEL LANGUAGE|auto WAV..." } }

@@ -46,17 +46,17 @@ priv fn layout(hp: weights.ParakeetConfig, samples: u64, window: weights.Window)
 // Relative offsets descend from radius to -radius. A query q and key k
 // therefore read row radius-q+k of the projected table.
 priv fn positions(rows: u32, width: u32, stop: Atomic<u32>) -> Vec<f32>
-    needs { metal.Api } fails { transcribe.Error } {
+    needs { compute.Api } fails { transcribe.Error } {
     let d = width.to_u64()
     let zero = rows.to_u64() - 1
-    let step = -metal.Api.logf(10000.0) / width.to_f32()
+    let step = -compute.Api.logf(10000.0) / width.to_f32()
     let rates = Vec.with_capacity<f32>(d / 2)
-    for k in 0..d / 2 { rates.push(metal.Api.expf((2 * k).to_f32() * step)) }
+    for k in 0..d / 2 { rates.push(compute.Api.expf((2 * k).to_f32() * step)) }
     let table = Vec.filled<f32>((2 * zero + 1) * d, 0.0)
     for p in 0..=zero {
         transcribe.check_cancelled(stop)?
         for k in 0..d / 2 {
-            let angle = metal.Api.sincosf(p.to_f32() * rates[k])
+            let angle = compute.Api.sincosf(p.to_f32() * rates[k])
             let a = (zero - p) * d + 2 * k
             let b = (zero + p) * d + 2 * k
             table[b] = -angle.sin
@@ -68,32 +68,32 @@ priv fn positions(rows: u32, width: u32, stop: Atomic<u32>) -> Vec<f32>
     table
 }
 
-priv fn upload(g: metal.Gpu, data: [f32]) -> metal.Buf needs { metal.Api } fails { transcribe.Error } {
+priv fn upload(g: compute.Gpu, data: [f32]) -> compute.Buf needs { compute.Api } fails { transcribe.Error } {
     let b = g.buffer(data.len() * 4)?
     errdefer b.free()
     b.write_f32(0, data)?
     b
 }
 
-priv fn read(b: metal.Buf, count: u32) -> Vec<f32> needs { metal.Api } fails { transcribe.Error } {
+priv fn read(b: compute.Buf, count: u32) -> Vec<f32> needs { compute.Api } fails { transcribe.Error } {
     let data = Vec.filled<f32>(count.to_u64(), 0.0)
     b.read_f32(0, mut data)?
     data
 }
 
-priv fn parameter(file: metal.Buf, model: weights.Parakeet, name: str) -> metal.View fails { transcribe.Error } {
+priv fn parameter(file: compute.Buf, model: weights.Parakeet, name: str) -> compute.View fails { transcribe.Error } {
     file.view(model.tensor(name)?.off)
 }
 
-priv fn product(e: metal.Enc, file: metal.Buf, w: weights.Tensor, x: metal.View, y: metal.View, rows: u32)
-    needs { metal.Api } fails { transcribe.Error } {
+priv fn product(e: compute.Enc, file: compute.Buf, w: weights.Tensor, x: compute.View, y: compute.View, rows: u32)
+    needs { compute.Api } fails { transcribe.Error } {
     // Pointwise convolutions store a singleton kernel axis before [in, out].
     let axis: u64 = if w.rank == 3 { 1 } else { 0 }
     e.matmul(file.view(w.off), w.ggml_type, x, y, w.dims[axis], w.dims[axis + 1], rows)?
 }
 
-priv fn bias(e: metal.Enc, x: metal.View, b: metal.View, rows: u32, width: u32)
-    needs { metal.Api } fails { transcribe.Error } {
+priv fn bias(e: compute.Enc, x: compute.View, b: compute.View, rows: u32, width: u32)
+    needs { compute.Api } fails { transcribe.Error } {
     let n = rows * width
     e.dispatch("enc_bias", [x, b], [n, width, 0], [(n + 255) / 256, 1, 1], [256, 1, 1])?
 }
@@ -104,8 +104,8 @@ priv fn bn_bytes(hp: weights.ParakeetConfig) -> u64 {
 
 // Compute the two float coefficients per channel with the same rounding as
 // the CPU-side batch norm fold in transcribe.cpp. Reuse the read buffers.
-priv fn batch_norm(g: metal.Gpu, file: metal.Buf, model: weights.Parakeet, stop: Atomic<u32>) -> metal.Buf
-    needs { metal.Api } fails { transcribe.Error } {
+priv fn batch_norm(g: compute.Gpu, file: compute.Buf, model: weights.Parakeet, stop: Atomic<u32>) -> compute.Buf
+    needs { compute.Api } fails { transcribe.Error } {
     let d = model.hp.enc_d_model.to_u64()
     let scale = Vec.filled<f32>(d, 0.0)
     let shift = Vec.filled<f32>(d, 0.0)
@@ -136,40 +136,40 @@ priv fn batch_norm(g: metal.Gpu, file: metal.Buf, model: weights.Parakeet, stop:
 }
 
 priv struct Encoder {
-    priv file: metal.Buf
+    priv file: compute.Buf
     priv t: Layout
     priv window: weights.Window
-    priv state: metal.Buf
-    priv tmp: metal.Buf
-    priv work: metal.Buf
-    priv positions: metal.Buf
-    priv qkv: metal.Buf
-    priv scores: metal.Buf
+    priv state: compute.Buf
+    priv tmp: compute.Buf
+    priv work: compute.Buf
+    priv positions: compute.Buf
+    priv qkv: compute.Buf
+    priv scores: compute.Buf
     priv head_batch: u32
-    priv bn: metal.Buf
+    priv bn: compute.Buf
 }
 
-priv fn Encoder.block_bias(s: Encoder, model: weights.Parakeet, name: str) -> metal.View fails { transcribe.Error } {
+priv fn Encoder.block_bias(s: Encoder, model: weights.Parakeet, name: str) -> compute.View fails { transcribe.Error } {
     if !model.hp.enc_use_bias { return s.bn.view(bn_bytes(model.hp)) }
     parameter(s.file, model, "$name.bias")?
 }
 
-priv fn Encoder.norm(s: Encoder, e: metal.Enc, model: weights.Parakeet, name: str)
-    needs { metal.Api } fails { transcribe.Error } {
+priv fn Encoder.norm(s: Encoder, e: compute.Enc, model: weights.Parakeet, name: str)
+    needs { compute.Api } fails { transcribe.Error } {
     let weight = parameter(s.file, model, "$name.weight")?
     let b = parameter(s.file, model, "$name.bias")?
     e.dispatch("enc_norm", [s.state.view(), weight, b, s.tmp.view()], [model.hp.enc_d_model],
                [s.t.rows, 1, 1], [256, 1, 1])?
 }
 
-priv fn silu(e: metal.Enc, x: metal.View, b: metal.View, rows: u32, width: u32)
-    needs { metal.Api } fails { transcribe.Error } {
+priv fn silu(e: compute.Enc, x: compute.View, b: compute.View, rows: u32, width: u32)
+    needs { compute.Api } fails { transcribe.Error } {
     let n = rows * width
     e.dispatch("pk_silu", [x, b], [n, width], [(n + 255) / 256, 1, 1], [256, 1, 1])?
 }
 
-priv fn Encoder.residual(s: Encoder, e: metal.Enc, model: weights.Parakeet, name: str, scale: f32)
-    needs { metal.Api } fails { transcribe.Error } {
+priv fn Encoder.residual(s: Encoder, e: compute.Enc, model: weights.Parakeet, name: str, scale: f32)
+    needs { compute.Api } fails { transcribe.Error } {
     let width = model.hp.enc_d_model
     let n = width * s.t.rows
     product(e, s.file, model.tensor("$name.weight")?, s.work.view(), s.tmp.view(), s.t.rows)?
@@ -178,8 +178,8 @@ priv fn Encoder.residual(s: Encoder, e: metal.Enc, model: weights.Parakeet, name
                [(n + 255) / 256, 1, 1], [256, 1, 1])?
 }
 
-priv fn Encoder.feed_forward(s: Encoder, e: metal.Enc, model: weights.Parakeet, prefix: str, unit: str)
-    needs { metal.Api } fails { transcribe.Error } {
+priv fn Encoder.feed_forward(s: Encoder, e: compute.Enc, model: weights.Parakeet, prefix: str, unit: str)
+    needs { compute.Api } fails { transcribe.Error } {
     s.norm(e, model, "$prefix.norm_$unit")?
     let p = "$prefix.$unit"
     product(e, s.file, model.tensor("$p.linear1.weight")?, s.tmp.view(), s.work.view(), s.t.rows)?
@@ -187,8 +187,8 @@ priv fn Encoder.feed_forward(s: Encoder, e: metal.Enc, model: weights.Parakeet, 
     s.residual(e, model, "$p.linear2", 0.5)?
 }
 
-priv fn Encoder.convolution(s: Encoder, e: metal.Enc, model: weights.Parakeet, prefix: str, layer: u32)
-    needs { metal.Api } fails { transcribe.Error } {
+priv fn Encoder.convolution(s: Encoder, e: compute.Enc, model: weights.Parakeet, prefix: str, layer: u32)
+    needs { compute.Api } fails { transcribe.Error } {
     s.norm(e, model, "$prefix.norm_conv")?
     let p = "$prefix.conv"
     let d = model.hp.enc_d_model
@@ -209,8 +209,8 @@ priv fn Encoder.convolution(s: Encoder, e: metal.Enc, model: weights.Parakeet, p
 
 // Project the two query biases independently. The content branch attends
 // to K/V, the position branch to the visible relative offsets per head.
-priv fn Encoder.attention(s: Encoder, e: metal.Enc, model: weights.Parakeet, prefix: str)
-    needs { metal.Api } fails { transcribe.Error } {
+priv fn Encoder.attention(s: Encoder, e: compute.Enc, model: weights.Parakeet, prefix: str)
+    needs { compute.Api } fails { transcribe.Error } {
     s.norm(e, model, "$prefix.norm_attn")?
     let p = "$prefix.attn"
     let d = model.hp.enc_d_model
@@ -260,8 +260,8 @@ priv fn Encoder.attention(s: Encoder, e: metal.Enc, model: weights.Parakeet, pre
     s.residual(e, model, "$p.linear_out", 1.0)?
 }
 
-priv fn attend(e: metal.Enc, args: [metal.View], t: Layout, window: weights.Window,
-               d: u32, start: u32, heads: u32) needs { metal.Api } fails { transcribe.Error } {
+priv fn attend(e: compute.Enc, args: [compute.View], t: Layout, window: weights.Window,
+               d: u32, start: u32, heads: u32) needs { compute.Api } fails { transcribe.Error } {
     let p = [t.rows, d, start, t.valid, window.left, window.chunk, window.right, t.radius]
     if t.rows < 20 {
         e.dispatch("pk_short", args, p, [heads, t.rows, 1], [32, 1, 1])?
@@ -270,12 +270,12 @@ priv fn attend(e: metal.Enc, args: [metal.View], t: Layout, window: weights.Wind
     }
 }
 
-priv fn Encoder.run(mut s: Encoder, g: metal.Gpu, model: weights.Parakeet, stop: Atomic<u32>,
-                    mut trace: weights.Trace) needs { metal.Api } fails { transcribe.Error } {
+priv fn Encoder.run(mut s: Encoder, g: compute.Gpu, model: weights.Parakeet, stop: Atomic<u32>,
+                    mut trace: weights.Trace) needs { compute.Api } fails { transcribe.Error } {
     let layers = model.hp.enc_n_layers
     let n = s.t.rows * model.hp.enc_d_model
-    let pipeline = metal.Pipeline.new()
-    defer metal.Pipeline.close(move pipeline)
+    let pipeline = compute.Pipeline.new()
+    defer compute.Pipeline.close(move pipeline)
     // Keep long windows responsive to cancellation. For short inputs
     // batch the blocks and retain the individual diagnostic boundaries.
     let first: u32 = 0
@@ -321,9 +321,9 @@ priv fn Encoder.run(mut s: Encoder, g: metal.Gpu, model: weights.Parakeet, stop:
 
 /// Encode 16 kHz mono PCM into [time, hidden] float rows. Buffered windows
 /// retain the convolution overhang, including on the final right-context flush.
-pub fn encode(g: metal.Gpu, file: metal.Buf, model: weights.Parakeet, pcm: [f32],
+pub fn encode(g: compute.Gpu, file: compute.Buf, model: weights.Parakeet, pcm: [f32],
               window: weights.Window, stop: Atomic<u32>, mut trace: weights.Trace) -> Vec<f32>
-    needs { metal.Api } fails { transcribe.Error } {
+    needs { compute.Api } fails { transcribe.Error } {
     transcribe.check_cancelled(stop)?
     let hp = model.hp
     let begin = std.perf.now_ns()

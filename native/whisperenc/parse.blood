@@ -187,7 +187,7 @@ pub fn parse(head: [u8], len: u64) -> Model fails { transcribe.Error } {
 }
 
 /// Convenience entry point for callers that already mapped the GGUF.
-pub fn open(_gpu: metal.Gpu, file: metal.Buf, len: u64) -> Model needs { metal.Api } fails { transcribe.Error } {
+pub fn open(_gpu: compute.Gpu, file: compute.Buf, len: u64) -> Model needs { compute.Api } fails { transcribe.Error } {
     let size = std.num.min(len, 2 * 1024 * 1024)
     loop {
         let head: Vec<u8> = Vec.filled(size, 0)

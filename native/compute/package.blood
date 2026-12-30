@@ -1,0 +1,19 @@
+Package {
+    name: "compute"
+    caps: []
+    test_caps: [.Fs, .Env, .Stdio]
+    deps: [Dep { name: "transcribe" }]
+    ffi: Ffi {
+        symbols: ["asr_*", "logf", "expf", "tanhf"]
+        macos: Link {
+            c_sources: ["metal/bridge.m"]
+            include_dirs: ["metal"]
+            c_flags: ["-std=gnu23", "-fobjc-arc", "-O2", "-Wall", "-Wextra", "-Werror"]
+        }
+        linux: Link {
+            c_sources: ["cuda/bridge.c"]
+            include_dirs: ["cuda"]
+            c_flags: ["-std=gnu11", "-O2", "-Wall", "-Wextra", "-Werror"]
+        }
+    }
+}

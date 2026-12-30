@@ -1,14 +1,14 @@
 /// Handles are borrowed by copies. Release each original once, after its last use.
-namespace metal
+namespace compute
 
 pub shareable extern service Api {
-    // Match the single-precision macOS frontend, positions and activations.
+    // Match the platform's single-precision frontend, positions and activations.
     // Rounding a double-precision result can change the carried state.
     pub fn logf(x: f32) -> f32 = "logf";
     pub fn expf(x: f32) -> f32 = "expf";
     pub fn tanhf(x: f32) -> f32 = "tanhf";
-    pub fn sincosf(x: f32) -> SinCos = "__sincosf_stret";
-    pub fn random_seed() -> u32 = "arc4random";
+    pub fn sincosf(x: f32) -> SinCos = "asr_sincosf";
+    pub fn random_seed() -> u32 = "asr_random_seed";
     priv fn last_error(mut dst: [u8], mut kind: u32) -> u64 = "asr_last_error";
     priv fn open() -> u64 = "asr_open";
     priv fn prepare(raw: u64) = "asr_prepare";
@@ -23,12 +23,12 @@ pub shareable extern service Api {
     priv fn independent(e: u64) = "asr_independent";
     priv fn begin(g: u64) -> u64 = "asr_begin";
     priv fn dispatch(e: u64, name: [u8], bindings: [View], args: [u32], @ptr groups: [u32], @ptr threads: [u32]) -> i32 = "asr_dispatch";
+    priv fn packs(g: u64) -> i32 = "asr_packs";
     priv fn matmul(e: u64, w: View, kind: u32, x: View, y: View, k: u32, n: u32, m: u32) -> i32 = "asr_matmul";
     priv fn commit(e: u64) -> u64 = "asr_commit";
     priv fn wait(pending: u64, mut span: Span) -> i32 = "asr_wait";
 }
 
-// The two floats returned by Darwin's paired sin/cos operation in <math.h>.
 @repr(C) @derive(Copy)
 pub struct SinCos { pub sin: f32, pub cos: f32 }
 
@@ -57,7 +57,7 @@ priv fn last_error() -> transcribe.Error needs { Api } {
     let raw: [u8; 2048] = [0; 2048]
     let code: u32 = 0
     let n = Api.last_error(mut raw, mut code)
-    // ASRError in bridge.m. Keep diagnostics independent of error handling.
+    // ASRError in both bridges. Keep diagnostics independent of error handling.
     let kind: transcribe.ErrorKind = match code {
         1 => .OutOfMemory
         2 => .Cancelled
@@ -146,7 +146,7 @@ pub fn Enc.dispatch(e: Enc, name: str, bindings: [View], args: [u32], groups: [u
 /// Reserve eight rows of halves per tile. Small matrices use split-K.
 /// Bound temporary storage for unusually long custom prompts.
 pub fn Gpu.pack_buffer(g: Gpu, m: u64, width: u64, kind: u32) -> Option<Buf> needs { Api } fails { transcribe.Error } {
-    if m <= 16 || m > 512 || kind != 8 { return .None }
+    if m <= 16 || m > 512 || kind != 8 || Api.packs(g.raw) == 0 { return .None }
     .Some(g.buffer(((m + 7) / 8) * width * 16)?)
 }
 

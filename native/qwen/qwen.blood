@@ -3,13 +3,13 @@ namespace qwen
 /// One mapped checkpoint. The public session API serializes calls to the
 /// backend. The lower-level entry points also accept frozen encoder features.
 pub linear struct Engine {
-    pub gpu: metal.Gpu
-    pub file: metal.Buf
+    pub gpu: compute.Gpu
+    pub file: compute.Buf
     pub model: weights.Model
     priv chat: Template
 }
 
-pub fn Engine.init(gpu: metal.Gpu, file: metal.Buf, move model: weights.Model) -> Engine fails { transcribe.Error } {
+pub fn Engine.init(gpu: compute.Gpu, file: compute.Buf, move model: weights.Model) -> Engine fails { transcribe.Error } {
     let chat = template(model)?
     Engine { gpu, file, model: move model, chat: move chat }
 }
@@ -25,7 +25,7 @@ pub fn Engine.capabilities(e: Engine) -> transcribe.Capabilities {
     }
 }
 
-pub fn Engine.close(move e: Engine) needs { metal.Api } {
+pub fn Engine.close(move e: Engine) needs { compute.Api } {
     let Engine { gpu, file, model: _model, chat: _chat } = move e
     file.free()
     gpu.close()
@@ -55,7 +55,7 @@ pub fn Engine.tokenize(e: Engine, text: str) -> Vec<u32> fails { transcribe.Erro
 
 priv fn generate(e: Engine, audio: [f32], language: str, stop: std.sync.Atomic<u32>, mut trace: weights.Trace,
                  mut previous: Preview, is_final: bool, n_ctx: u32 = 0, context: str = "", vocabulary: [str] = [])
-    -> Output needs { metal.Api } fails { transcribe.Error } {
+    -> Output needs { compute.Api } fails { transcribe.Error } {
     let hp = e.model.hp
     let rows = audio.len() / hp.enc_output_dim.to_u64()
     let start = std.perf.now_ns()
@@ -71,7 +71,7 @@ priv fn generate(e: Engine, audio: [f32], language: str, stop: std.sync.Atomic<u
 /// Offline clients can inspect the partial text on repetition or truncation.
 pub fn Engine.recognize(e: Engine, pcm: [f32], language: str, stop: std.sync.Atomic<u32>, mut trace: weights.Trace,
                         n_ctx: u32 = 0, prompt: str = "", vocabulary: [str] = [])
-    -> Output needs { metal.Api } fails { transcribe.Error } {
+    -> Output needs { compute.Api } fails { transcribe.Error } {
     let previous = Preview.new()
     let audio = encoder.encode(e.gpu, e.file, e.model, pcm, stop, mut trace, mut previous.audio)?
     generate(e, audio, language, stop, mut trace, mut previous, true, n_ctx, prompt, vocabulary)?
@@ -79,7 +79,7 @@ pub fn Engine.recognize(e: Engine, pcm: [f32], language: str, stop: std.sync.Ato
 
 pub fn Engine.decode(e: Engine, audio: [f32], language: str, stop: std.sync.Atomic<u32>, mut trace: weights.Trace,
                      draft: [u32] = [])
-    -> Output needs { metal.Api } fails { transcribe.Error } {
+    -> Output needs { compute.Api } fails { transcribe.Error } {
     let previous = Preview { draft: draft.to_vec() }
     complete(generate(e, audio, language, stop, mut trace, mut previous, true)?)?
 }
@@ -94,7 +94,7 @@ priv fn complete(move out: Output) -> Output fails { transcribe.Error } {
 
 pub fn Engine.run(e: Engine, pcm: [f32], language: str, stop: std.sync.Atomic<u32>, mut trace: weights.Trace,
                   mut previous: Preview, is_final: bool = true)
-    -> Output needs { metal.Api } fails { transcribe.Error } {
+    -> Output needs { compute.Api } fails { transcribe.Error } {
     defer { if is_final { previous = Preview {} } }
     let audio = encoder.encode(e.gpu, e.file, e.model, pcm, stop, mut trace, mut previous.audio, is_final)?
     let out = complete(generate(e, audio, language, stop, mut trace, mut previous, is_final)?)?

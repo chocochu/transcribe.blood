@@ -1,6 +1,6 @@
 namespace whisperenc
 
-priv fn floats(b: metal.Buf, off: u64, count: u64) -> Vec<f32> needs { metal.Api } fails { transcribe.Error } {
+priv fn floats(b: compute.Buf, off: u64, count: u64) -> Vec<f32> needs { compute.Api } fails { transcribe.Error } {
     let data: Vec<f32> = Vec.filled(count, 0.0)
     b.read_f32(off, mut data)?
     data
@@ -31,23 +31,23 @@ priv fn frontend(pcm: [f32], window: [f32], bank: [f32], hop: u64, samples: u64,
 
 /// Compute the full time-major spectrogram once. Decoder seek offsets are
 /// measured in 10 ms frames and can advance by less than one window.
-pub fn mel(file: metal.Buf, model: Model, pcm: [f32], stop: Atomic<u32>)
-    -> Vec<f32> needs { metal.Api } fails { transcribe.Error } {
+pub fn mel(file: compute.Buf, model: Model, pcm: [f32], stop: Atomic<u32>)
+    -> Vec<f32> needs { compute.Api } fails { transcribe.Error } {
     let w = model.tensor("frontend.window")?
     let b = model.tensor("frontend.mel_filterbank")?
     frontend(pcm, floats(file, w.off, w.byte_len / 4)?, floats(file, b.off, b.byte_len / 4)?,
              model.hp.fe_hop_length.to_u64(), model.hp.fe_n_samples.to_u64(), stop)?
 }
 
-priv fn capture(mut trace: weights.Trace, name: str, b: metal.Buf, count: u32)
-    needs { metal.Api } fails { transcribe.Error } {
+priv fn capture(mut trace: weights.Trace, name: str, b: compute.Buf, count: u32)
+    needs { compute.Api } fails { transcribe.Error } {
     if trace.enabled { trace.add(name, floats(b, 0, count.to_u64())?) }
 }
 
 // Both convolutions produce time-major rows. The sampled taps use the
 // checkpoint's contiguous [input channel, kernel tap] reduction order.
-priv fn stem(g: metal.Gpu, model: Model, s: encoder.Transformer, window: [f32],
-             stop: Atomic<u32>, mut trace: weights.Trace) needs { metal.Api } fails { transcribe.Error } {
+priv fn stem(g: compute.Gpu, model: Model, s: encoder.Transformer, window: [f32],
+             stop: Atomic<u32>, mut trace: weights.Trace) needs { compute.Api } fails { transcribe.Error } {
     let frames = model.hp.fe_nb_max_frames
     let bins = model.hp.fe_num_mels
     let n = s.rows * s.width
@@ -91,15 +91,15 @@ priv fn stem(g: metal.Gpu, model: Model, s: encoder.Transformer, window: [f32],
 
 /// Return a shared Metal buffer of contiguous [1500, 512] f32 rows. The
 /// caller owns the returned buffer and releases it after cross-attention.
-pub fn encode(g: metal.Gpu, file: metal.Buf, model: Model, window: [f32], stop: Atomic<u32>)
-    -> metal.Buf needs { metal.Api } fails { transcribe.Error } {
+pub fn encode(g: compute.Gpu, file: compute.Buf, model: Model, window: [f32], stop: Atomic<u32>)
+    -> compute.Buf needs { compute.Api } fails { transcribe.Error } {
     let trace = weights.Trace {}
     encode_traced(g, file, model, window, stop, mut trace)?
 }
 
-pub fn encode_traced(g: metal.Gpu, file: metal.Buf, model: Model, window: [f32],
+pub fn encode_traced(g: compute.Gpu, file: compute.Buf, model: Model, window: [f32],
                      stop: Atomic<u32>, mut trace: weights.Trace)
-    -> metal.Buf needs { metal.Api } fails { transcribe.Error } {
+    -> compute.Buf needs { compute.Api } fails { transcribe.Error } {
     transcribe.check_cancelled(stop)?
     let hp = model.hp
     let frames = hp.fe_nb_max_frames

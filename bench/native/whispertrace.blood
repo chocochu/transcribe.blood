@@ -23,7 +23,7 @@ priv struct ResultRow {
     chunks: Vec<whisper.Chunk>
 }
 
-priv fn observe(e: whisper.Engine, c: Case, dir: str) needs { std.sys.Fs, std.sys.Stdio, metal.Api }
+priv fn observe(e: whisper.Engine, c: Case, dir: str) needs { std.sys.Fs, std.sys.Stdio, compute.Api }
     fails { transcribe.Error, std.sys.IoError } {
     let pcm = nativebench.read_f32("$dir/input.f32")?
     let trace = weights.Trace { enabled: c.dump }
@@ -50,7 +50,7 @@ priv fn observe(e: whisper.Engine, c: Case, dir: str) needs { std.sys.Fs, std.sy
 }
 
 pub fn main() fails { transcribe.Error, std.sys.IoError, std.json.Bad } {
-    provide { std.sys.Host, metal.Api } {
+    provide { std.sys.Host, compute.Api } {
         let args = std.os.args()
         if args.len() != 2 { fail transcribe.Error { message: "expected MODEL OUTPUT" } }
         let checkpoint = engine.Checkpoint.open(args[0])?

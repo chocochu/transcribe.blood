@@ -7,7 +7,7 @@ pub linear enum Checkpoint {
     Whisper(whisper.Engine)
 }
 
-priv fn header(file: metal.Buf, len: u64) -> (Vec<u8>, str) needs { metal.Api } fails { transcribe.Error } {
+priv fn header(file: compute.Buf, len: u64) -> (Vec<u8>, str) needs { compute.Api } fails { transcribe.Error } {
     // Unified's directory fits in the first read. Qwen has a larger vocabulary.
     let n = std.num.min(len, 128 * 1024)
     loop {
@@ -29,8 +29,8 @@ priv fn header(file: metal.Buf, len: u64) -> (Vec<u8>, str) needs { metal.Api } 
     }
 }
 
-pub fn Checkpoint.open(path: str, no_mmap: bool = false) -> Checkpoint needs { metal.Api } fails { transcribe.Error } {
-    let gpu = metal.Gpu.open()?
+pub fn Checkpoint.open(path: str, no_mmap: bool = false) -> Checkpoint needs { compute.Api } fails { transcribe.Error } {
+    let gpu = compute.Gpu.open()?
     errdefer gpu.close()
     let len: u64 = 0
     let file = gpu.map_file(path, mut len, no_mmap)?
@@ -44,7 +44,7 @@ pub fn Checkpoint.open(path: str, no_mmap: bool = false) -> Checkpoint needs { m
     }
 }
 
-pub fn Checkpoint.close(move c: Checkpoint) needs { metal.Api } {
+pub fn Checkpoint.close(move c: Checkpoint) needs { compute.Api } {
     match move c {
         .Qwen(e) => qwen.Engine.close(move e)
         .Parakeet(e) => parakeet.Engine.close(move e)

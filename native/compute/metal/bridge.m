@@ -19,13 +19,13 @@ static const char source[] = {
     , '\n',
 #embed "kernels/conformer.metal"
     , '\n',
-#embed "../whisperenc/encoder.metal"
+#embed "../../whisperenc/encoder.metal"
     , '\n',
-#embed "../whisper/decoder.metal"
+#embed "../../whisper/decoder.metal"
     , 0
 };
 
-// The two @repr(C) records in metal.blood.
+// The two @repr(C) records in compute.blood.
 typedef struct { uint64_t raw, off; } View;
 typedef struct { uint64_t start_ns, end_ns; } Span;
 
@@ -84,6 +84,18 @@ typedef struct { uint64_t start_ns, end_ns; } Span;
     [encoder endEncoding];
 }
 @end
+
+// The paired sin/cos operation declared in <math.h>.
+typedef struct { float sin, cos; } SinCos;
+SinCos asr_sincosf(float x) {
+    struct __float2 r = __sincosf_stret(x);
+    return (SinCos){r.__sinval, r.__cosval};
+}
+
+uint32_t asr_random_seed(void) { return arc4random(); }
+
+// Large Q8_0 products read a packed copy of their activations.
+int32_t asr_packs(uint64_t gpu) { (void)gpu; return 1; }
 
 static _Thread_local char message[2048];
 

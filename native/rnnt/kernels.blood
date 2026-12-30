@@ -112,19 +112,19 @@ priv fn gates(layer: Layer, x: [f32], h: [f32], mut out: [f32]) {
     }
 }
 
-priv fn sigmoid(x: f32) -> f32 needs { metal.Api } {
-    1.0 / (1.0 + metal.Api.expf(-x))
+priv fn sigmoid(x: f32) -> f32 needs { compute.Api } {
+    1.0 / (1.0 + compute.Api.expf(-x))
 }
 
 // PyTorch gate order [input, forget, candidate, output]. The two cell
 // products round separately in the stock predictor.
-priv fn step(g: [f32], prev_c: [f32], mut next: [f32]) needs { metal.Api } {
+priv fn step(g: [f32], prev_c: [f32], mut next: [f32]) needs { compute.Api } {
     let h = prev_c.len()
     for i in 0..h {
         let keep = sigmoid(g[h + i]) * prev_c[i]
-        let add = sigmoid(g[i]) * metal.Api.tanhf(g[2 * h + i])
+        let add = sigmoid(g[i]) * compute.Api.tanhf(g[2 * h + i])
         let c = keep + add
         next[h + i] = c
-        next[i] = sigmoid(g[3 * h + i]) * metal.Api.tanhf(c)
+        next[i] = sigmoid(g[3 * h + i]) * compute.Api.tanhf(c)
     }
 }

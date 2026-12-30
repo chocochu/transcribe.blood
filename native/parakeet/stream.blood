@@ -75,9 +75,9 @@ priv fn decode_span(chunk: Chunk, len: u64, width: u64) -> (u64, u64) fails { tr
 
 /// Append new samples and return the whole hypothesis. Flush also decodes
 /// retained lookahead when the final feed itself is empty.
-pub fn Stream.feed(mut s: Stream, g: metal.Gpu, file: metal.Buf, model: weights.Parakeet,
+pub fn Stream.feed(mut s: Stream, g: compute.Gpu, file: compute.Buf, model: weights.Parakeet,
     net: rnnt.Network, pcm: [f32], flush: bool, stop: std.sync.Atomic<u32>, mut trace: weights.Trace) -> str
-    needs { metal.Api } fails { transcribe.Error } {
+    needs { compute.Api } fails { transcribe.Error } {
     let stride = model.hp.fe_hop_length.to_u64() * model.hp.enc_subsampling_factor.to_u64()
     let mask = s.audio.window
     if mask.chunk == 0 || (mask.chunk.to_u64() + mask.right.to_u64()) * stride > conformer.max_samples(model.hp) {

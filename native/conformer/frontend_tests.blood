@@ -63,7 +63,7 @@ test "the paired FFT preserves the full real spectrum including DC and Nyquist" 
 }
 
 test "normalization uses sample variance across valid frames and leaves the tail zero" {
-    provide { metal.Api } {
+    provide { compute.Api } {
         let hp = unified_config()
         let stop: Atomic<u32> = Atomic.new(0)
         let pcm: [f32; 511] = [0.0; 511]
@@ -93,7 +93,7 @@ test "normalization uses sample variance across valid frames and leaves the tail
 }
 
 test "relative positions interleave sine and cosine in descending offset order" {
-    provide { metal.Api } {
+    provide { compute.Api } {
         let stop: Atomic<u32> = Atomic.new(0)
         let table = positions(3, 4, stop)?
         assert table.len() == 20

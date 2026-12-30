@@ -8,16 +8,16 @@ priv const TILE: u32 = 128
 // The reference uses SIMD matrix tiles for the direct first convolution
 // even with only nine inputs. The two pointwise projections use the same
 // half operands and float accumulator, including on very short audio.
-priv fn spatial_product(e: metal.Enc, w: metal.View, x: metal.View, y: metal.View,
+priv fn spatial_product(e: compute.Enc, w: compute.View, x: compute.View, y: compute.View,
                         k: u32, channels: u32, pixels: u32)
-    needs { metal.Api } fails { transcribe.Error } {
+    needs { compute.Api } fails { transcribe.Error } {
     e.dispatch("mm_f32", [w, x, y], [k, channels, pixels],
                [(channels + 63) / 64, (pixels + 31) / 32, 1], [128, 1, 1])?
 }
 
-priv fn subsample(g: metal.Gpu, file: metal.Buf, model: weights.Parakeet, mel: metal.Buf,
-                  t: Layout, state: metal.Buf, stop: Atomic<u32>, mut trace: weights.Trace)
-    needs { metal.Api } fails { transcribe.Error } {
+priv fn subsample(g: compute.Gpu, file: compute.Buf, model: weights.Parakeet, mel: compute.Buf,
+                  t: Layout, state: compute.Buf, stop: Atomic<u32>, mut trace: weights.Trace)
+    needs { compute.Api } fails { transcribe.Error } {
     let c = model.hp.enc_subsampling_channels
     let bins = model.hp.fe_num_mels
     let d = model.hp.enc_d_model

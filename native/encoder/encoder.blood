@@ -41,18 +41,18 @@ priv fn layout(hp: weights.Config, samples: u64) -> Timing fails { transcribe.Er
     t
 }
 
-priv fn floats(b: metal.Buf, offset: u64, count: u64) -> Vec<f32> needs { metal.Api } fails { transcribe.Error } {
+priv fn floats(b: compute.Buf, offset: u64, count: u64) -> Vec<f32> needs { compute.Api } fails { transcribe.Error } {
     let data: Vec<f32> = Vec.filled(count, 0.0)
     b.read_f32(offset, mut data)?
     data
 }
 
-priv fn capture(mut trace: weights.Trace, name: str, b: metal.Buf, n: u32)
-    needs { metal.Api } fails { transcribe.Error } {
+priv fn capture(mut trace: weights.Trace, name: str, b: compute.Buf, n: u32)
+    needs { compute.Api } fails { transcribe.Error } {
     if trace.enabled { trace.add(name, floats(b, 0, n.to_u64())?) }
 }
 
-priv fn upload(g: metal.Gpu, data: [f32]) -> metal.Buf needs { metal.Api } fails { transcribe.Error } {
+priv fn upload(g: compute.Gpu, data: [f32]) -> compute.Buf needs { compute.Api } fails { transcribe.Error } {
     let b = g.buffer(data.len() * 4)?
     errdefer b.free()
     b.write_f32(0, data)?
@@ -103,21 +103,21 @@ priv fn positions(width: u32, count: u32) -> Vec<f32> {
     table
 }
 
-pub fn bias(e: metal.Enc, x: metal.View, b: metal.View, n: u32, period: u32, gelu: bool = false)
-    needs { metal.Api } fails { transcribe.Error } {
+pub fn bias(e: compute.Enc, x: compute.View, b: compute.View, n: u32, period: u32, gelu: bool = false)
+    needs { compute.Api } fails { transcribe.Error } {
     let activate: u32 = if gelu { 1 } else { 0 }
     e.dispatch("enc_bias", [x, b], [n, period, activate], [1 + (n - 1) / 256, 1, 1], [256, 1, 1])?
 }
 
-priv fn product(e: metal.Enc, file: metal.Buf, w: weights.Tensor, x: metal.View, y: metal.View, rows: u32,
-                scratch: Option<metal.Buf> = .None) needs { metal.Api } fails { transcribe.Error } {
+priv fn product(e: compute.Enc, file: compute.Buf, w: weights.Tensor, x: compute.View, y: compute.View, rows: u32,
+                scratch: Option<compute.Buf> = .None) needs { compute.Api } fails { transcribe.Error } {
     let packed = e.pack(scratch, x, w.dims[0], rows)?
     e.matmul(file.view(w.off), w.ggml_type, x, y, w.dims[0], w.dims[1], rows, packed)?
 }
 
-priv fn convolve(g: metal.Gpu, file: metal.Buf, model: weights.Model, mel: metal.Buf, t: Timing,
-                 state: metal.Buf, stop: Atomic<u32>, start: u32)
-    needs { metal.Api } fails { transcribe.Error } {
+priv fn convolve(g: compute.Gpu, file: compute.Buf, model: weights.Model, mel: compute.Buf, t: Timing,
+                 state: compute.Buf, stop: Atomic<u32>, start: u32)
+    needs { compute.Api } fails { transcribe.Error } {
     let hp = model.hp
     let c = hp.enc_downsample_hidden
     let bins = hp.enc_num_mel_bins
@@ -180,10 +180,10 @@ priv fn convolve(g: metal.Gpu, file: metal.Buf, model: weights.Model, mel: metal
     }
 }
 
-priv fn subsample(g: metal.Gpu, file: metal.Buf, model: weights.Model, pcm: [f32], t: Timing,
-                  state: metal.Buf, stop: Atomic<u32>, mut trace: weights.Trace,
+priv fn subsample(g: compute.Gpu, file: compute.Buf, model: weights.Model, pcm: [f32], t: Timing,
+                  state: compute.Buf, stop: Atomic<u32>, mut trace: weights.Trace,
                   mut previous: Option<Prefix>, is_final: bool)
-    needs { metal.Api } fails { transcribe.Error } {
+    needs { compute.Api } fails { transcribe.Error } {
     let begin = std.perf.now_ns()
     let window = model.tensor("frontend.window")?
     let bank = model.tensor("frontend.mel_filterbank")?
@@ -220,9 +220,9 @@ priv fn subsample(g: metal.Gpu, file: metal.Buf, model: weights.Model, pcm: [f32
 
 // Only the first rows of state are valid. Positions repeat for each chunk,
 // while every attention head sees the entire flattened, pad-trimmed sequence.
-priv fn add_positions(g: metal.Gpu, state: metal.Buf, t: Timing, d: u32,
-                      mut pipeline: metal.Pipeline, mut trace: weights.Trace)
-    needs { metal.Api } fails { transcribe.Error } {
+priv fn add_positions(g: compute.Gpu, state: compute.Buf, t: Timing, d: u32,
+                      mut pipeline: compute.Pipeline, mut trace: weights.Trace)
+    needs { compute.Api } fails { transcribe.Error } {
     let pos = upload(g, positions(d, t.per_chunk))?
     defer pos.free()
     let e = g.begin()?
@@ -234,27 +234,27 @@ priv fn add_positions(g: metal.Gpu, state: metal.Buf, t: Timing, d: u32,
 
 @derive(Copy)
 pub struct Transformer {
-    pub file: metal.Buf
+    pub file: compute.Buf
     pub rows: u32
     pub width: u32
     pub heads: u32
-    pub state: metal.Buf
-    pub norm: metal.Buf
-    pub work: metal.Buf
-    pub packed: Option<metal.Buf> = .None
+    pub state: compute.Buf
+    pub norm: compute.Buf
+    pub work: compute.Buf
+    pub packed: Option<compute.Buf> = .None
 }
 
-pub fn Transformer.normalize(s: Transformer, e: metal.Enc, tensors: Map<str, weights.Tensor>, name: str)
-    needs { metal.Api } fails { transcribe.Error } {
+pub fn Transformer.normalize(s: Transformer, e: compute.Enc, tensors: Map<str, weights.Tensor>, name: str)
+    needs { compute.Api } fails { transcribe.Error } {
     let w = s.file.view(weights.tensor(tensors, "$name.weight")?.off)
     let b = s.file.view(weights.tensor(tensors, "$name.bias")?.off)
     e.dispatch("enc_norm", [s.state.view(), w, b, s.norm.view()], [s.width],
                [s.rows, 1, 1], [256, 1, 1])?
 }
 
-priv fn Transformer.linear(s: Transformer, e: metal.Enc, tensors: Map<str, weights.Tensor>, name: str,
-                          x: metal.View, y: metal.View, gelu: bool = false)
-    needs { metal.Api } fails { transcribe.Error } {
+priv fn Transformer.linear(s: Transformer, e: compute.Enc, tensors: Map<str, weights.Tensor>, name: str,
+                          x: compute.View, y: compute.View, gelu: bool = false)
+    needs { compute.Api } fails { transcribe.Error } {
     let w = weights.tensor(tensors, "$name.weight")?
     product(e, s.file, w, x, y, s.rows, s.packed)?
     // Both catalogs check every bias at load time. Whisper omits the key bias.
@@ -263,9 +263,9 @@ priv fn Transformer.linear(s: Transformer, e: metal.Enc, tensors: Map<str, weigh
     }
 }
 
-priv fn Transformer.residual(s: Transformer, e: metal.Enc, tensors: Map<str, weights.Tensor>, name: str,
-                            x: metal.View, delta: metal.View)
-    needs { metal.Api } fails { transcribe.Error } {
+priv fn Transformer.residual(s: Transformer, e: compute.Enc, tensors: Map<str, weights.Tensor>, name: str,
+                            x: compute.View, delta: compute.View)
+    needs { compute.Api } fails { transcribe.Error } {
     let w = weights.tensor(tensors, "$name.weight")?
     let n = s.rows * w.dims[1]
     product(e, s.file, w, x, delta, s.rows, s.packed)?
@@ -273,8 +273,8 @@ priv fn Transformer.residual(s: Transformer, e: metal.Enc, tensors: Map<str, wei
                [n, w.dims[1]], [1 + (n - 1) / 256, 1, 1], [256, 1, 1])?
 }
 
-priv fn attention(e: metal.Enc, qkvo: [metal.View], rows: u32, d: u32, heads: u32)
-    needs { metal.Api } fails { transcribe.Error } {
+priv fn attention(e: compute.Enc, qkvo: [compute.View], rows: u32, d: u32, heads: u32)
+    needs { compute.Api } fails { transcribe.Error } {
     // Match the reference reduction order on each side of its 20-row cutoff.
     if rows < 20 {
         e.dispatch("enc_short", qkvo, [rows, d], [heads, rows, 1], [32, 1, 1])?
@@ -283,8 +283,8 @@ priv fn attention(e: metal.Enc, qkvo: [metal.View], rows: u32, d: u32, heads: u3
     }
 }
 
-pub fn Transformer.block(s: Transformer, e: metal.Enc, tensors: Map<str, weights.Tensor>, index: u32)
-    needs { metal.Api } fails { transcribe.Error } {
+pub fn Transformer.block(s: Transformer, e: compute.Enc, tensors: Map<str, weights.Tensor>, index: u32)
+    needs { compute.Api } fails { transcribe.Error } {
     let p = "enc.blocks.$index"
     let d = s.width
     let heads = s.heads
@@ -305,9 +305,9 @@ pub fn Transformer.block(s: Transformer, e: metal.Enc, tensors: Map<str, weights
     s.residual(e, tensors, "$p.ffn.fc2", s.work.view(), tmp)?
 }
 
-priv fn Transformer.run(s: Transformer, g: metal.Gpu, model: weights.Model,
-                        stop: Atomic<u32>, mut pipeline: metal.Pipeline, mut trace: weights.Trace)
-    needs { metal.Api } fails { transcribe.Error } {
+priv fn Transformer.run(s: Transformer, g: compute.Gpu, model: weights.Model,
+                        stop: Atomic<u32>, mut pipeline: compute.Pipeline, mut trace: weights.Trace)
+    needs { compute.Api } fails { transcribe.Error } {
     let layers = model.hp.enc_n_layers
     let first: u32 = 0
     while first < layers {
@@ -329,9 +329,9 @@ priv fn Transformer.run(s: Transformer, g: metal.Gpu, model: weights.Model,
     }
 }
 
-priv fn Transformer.project(s: Transformer, g: metal.Gpu, model: weights.Model,
-                            stop: Atomic<u32>, mut pipeline: metal.Pipeline, mut trace: weights.Trace) -> Vec<f32>
-    needs { metal.Api } fails { transcribe.Error } {
+priv fn Transformer.project(s: Transformer, g: compute.Gpu, model: weights.Model,
+                            stop: Atomic<u32>, mut pipeline: compute.Pipeline, mut trace: weights.Trace) -> Vec<f32>
+    needs { compute.Api } fails { transcribe.Error } {
     let count = (s.rows * model.hp.enc_output_dim).to_u64()
     let out = g.buffer(count * 4)?
     defer out.free()
@@ -349,10 +349,10 @@ priv fn Transformer.project(s: Transformer, g: metal.Gpu, model: weights.Model,
 }
 
 /// Encode mono 16 kHz PCM into contiguous [audio tokens, encoder output width] rows.
-pub fn encode(g: metal.Gpu, file: metal.Buf, model: weights.Model, pcm: [f32],
+pub fn encode(g: compute.Gpu, file: compute.Buf, model: weights.Model, pcm: [f32],
               stop: Atomic<u32>, mut trace: weights.Trace, mut previous: Option<Prefix>,
               is_final: bool = true) -> Vec<f32>
-    needs { metal.Api } fails { transcribe.Error } {
+    needs { compute.Api } fails { transcribe.Error } {
     transcribe.check_cancelled(stop)?
     let hp = model.hp
     let begin = std.perf.now_ns()
@@ -363,8 +363,8 @@ pub fn encode(g: metal.Gpu, file: metal.Buf, model: weights.Model, pcm: [f32],
     defer state.free()
     subsample(g, file, model, pcm, t, state, stop, mut trace, mut previous, is_final)?
     transcribe.check_cancelled(stop)?
-    let pipeline = metal.Pipeline.new()
-    defer metal.Pipeline.close(move pipeline)
+    let pipeline = compute.Pipeline.new()
+    defer compute.Pipeline.close(move pipeline)
     add_positions(g, state, t, d, mut pipeline, mut trace)?
     transcribe.check_cancelled(stop)?
     let norm = g.buffer((t.rows * d).to_u64() * 4)?

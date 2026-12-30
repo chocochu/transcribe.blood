@@ -131,7 +131,7 @@ After a correction, a single matching token can identify the next position withi
 
 The [encoder](../../native/encoder/encoder.blood) recomputes normalized mel features and reuses projected chunks only through the last identical prefix, comparing every band bit for bit. Attention sees the full recording. The decoder can reuse one eight-token tile **before** the audio, from the same loaded model with the same leading text. No audio-dependent decoder state carries over. A new utterance starts fresh.
 
-For 17–512 rows, the [Metal matrix kernels](../../native/metal/kernels/matmul.metal) pack Q8_0 projection inputs into half-precision tiles. [Proposed tokens](../../native/metal/kernels/decoder.metal) keep the same floating-point operations and reduction order as one-at-a-time decoding. This matters when two next-token scores are close.
+For 17–512 rows, the [Metal matrix kernels](../../native/compute/metal/kernels/matmul.metal) pack Q8_0 projection inputs into half-precision tiles. [Proposed tokens](../../native/compute/metal/kernels/decoder.metal) keep the same floating-point operations and reduction order as one-at-a-time decoding. This matters when two next-token scores are close.
 
 These kernels also run during file transcription. We checked 8,505 recordings with Koelony and repeated 1,445 with base Qwen 1.7B in automatic language mode. All 9,950 results matched the [saved C++ runs](../results/accuracy.md) on text, language, sample count and status. Both engines flagged the same four partial results for repetition.
 
@@ -186,7 +186,7 @@ On the [48 untrimmed recordings](#check-mixed-speech-from-another-source), four 
 
 ## Verification cost
 
-[Koelony's RTX 3080 Ti study](https://koelony.com/blog/zh-hk/qwen3-asr-cuda-engine-rtx-3080-ti/) prompted a separate measurement on the M4 Pro. **The ninth token position raised median wall time by 5.57 ms.** The [Q8_0 kernel](../../native/metal/kernels/decoder.metal) processes eight positions together. The earlier decoder used one tile after a correction. Keeping longer previews makes a second tile useful. Including the extra prediction, the output head now processes up to four tiles initially and two in subsequent passes.
+[Koelony's RTX 3080 Ti study](https://koelony.com/blog/zh-hk/qwen3-asr-cuda-engine-rtx-3080-ti/) prompted a separate measurement on the M4 Pro. **The ninth token position raised median wall time by 5.57 ms.** The [Q8_0 kernel](../../native/compute/metal/kernels/decoder.metal) processes eight positions together. The earlier decoder used one tile after a correction. Keeping longer previews makes a second tile useful. Including the extra prediction, the output head now processes up to four tiles initially and two in subsequent passes.
 
 | Positions scored | 1 | 4 | 8 | 9 | 12 | 16 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |

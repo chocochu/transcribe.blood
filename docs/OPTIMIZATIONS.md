@@ -61,7 +61,7 @@ Follow a technique to its implementation and evidence. **High** means the same d
 
 Generating one token at a time requires another pass over the decoder weights at each step. The [Qwen engine](../native/qwen/qwen.blood) saves raw token IDs from the last successful preview, even when the app hides preview text. A cancelled preview leaves the previous guesses available. The [decoder](../native/decoder/decoder.blood) appends guesses to the prompt and verifies them in parallel. Causal attention lets each row see only the preceding context and its own input. The last prompt row predicts the first token. Each appended row predicts the next.
 
-The [Metal verifier](../native/metal/kernels/decoder.metal) uses `dec_batch_q8` for the proposed rows. Its 8×8 tiles preserve the arithmetic and summation order of one-token decoding. Prompt rows can use the faster packed path in O8. `dec_argmax` returns one winning ID per row. The decoder accepts matches, keeps the target’s first correction and ignores later predictions that depended on the rejected token. When all guesses match, it gets one extra prediction. Advancing the valid key/value (KV) length only through confirmed inputs makes rollback cheap. End-of-sequence (EOS), repetition and output limits still apply.
+The [Metal verifier](../native/compute/metal/kernels/decoder.metal) uses `dec_batch_q8` for the proposed rows. Its 8×8 tiles preserve the arithmetic and summation order of one-token decoding. Prompt rows can use the faster packed path in O8. `dec_argmax` returns one winning ID per row. The decoder accepts matches, keeps the target’s first correction and ignores later predictions that depended on the rejected token. When all guesses match, it gets one extra prediction. Advancing the valid key/value (KV) length only through confirmed inputs makes rollback cheap. End-of-sequence (EOS), repetition and output limits still apply.
 
 The project combined llama.blood’s speculative acceptance logic, ggml’s numerical conventions and Koelony’s verification-cost observations. An early four-row prototype reduced median PCM-to-text time from 241.7 to 166.7 ms on 138 calls. In the [package breakdown](../bench/results/README.md#where-the-time-goes), 41 of 69 clips finished in the first pass. Blood averaged 1.23 additional passes per clip versus 13.70 for C++. The [verification cost study](../bench/m4/README.md#verification-cost) separates scoring cost from the cost and quality of producing guesses. The idea also fits greedy Whisper or Canary decoding if the verifier can reproduce their token constraints. CTC and transducer models use different decoding loops.
 
@@ -101,19 +101,19 @@ An early 400 ms preview experiment reused about 71% of the one-second convolutio
 
 The [decoder header](../native/decoder/decoder.blood) keeps one causal tile of eight text tokens before the first audio placeholder. Reuse requires the same model identity and leading IDs, at least 20 prompt rows remaining after the tile and at most 1 MiB of KV data. A full tensor dump recomputes every row. Audio-dependent decoder state never carries across previews. A new utterance clears the cache.
 
-The [attention kernels](../native/metal/kernels/decoder.metal) keep prompt and step arithmetic distinct even with a nonzero past length. They zero the unused tail of the final tile. Tile alignment matters for both masking and speed. In a 69-clip timing probe, skipping eight rows saved a median 7.70 ms when it removed a full 16-row matrix tile (30 clips), versus 0.26 ms otherwise (39 clips). In a separate 55-case test the header alone saved a median 5.97 ms of GPU time. Short Whisper prompts that already attend to audio lack this reusable causal prefix.
+The [attention kernels](../native/compute/metal/kernels/decoder.metal) keep prompt and step arithmetic distinct even with a nonzero past length. They zero the unused tail of the final tile. Tile alignment matters for both masking and speed. In a 69-clip timing probe, skipping eight rows saved a median 7.70 ms when it removed a full 16-row matrix tile (30 clips), versus 0.26 ms otherwise (39 clips). In a separate 55-case test the header alone saved a median 5.97 ms of GPU time. Short Whisper prompts that already attend to audio lack this reusable causal prefix.
 
 ### Metal matrix multiplication
 
 #### O8. Pack half-precision activations once
 
-For eligible Qwen projections with 17–512 rows, [`mm_pack`](../native/metal/kernels/matmul.metal) rounds the input to half precision once and puts it in the lane order needed by the SIMD matrix instructions. `mm_packed_q8` computes a 16×16 tile per SIMD group, loading operands directly into registers. The decoder shares packed inputs across query, key and value projections and across the gate and up projections. The encoder reuses scratch space. Draft rows retain O1’s arithmetic.
+For eligible Qwen projections with 17–512 rows, [`mm_pack`](../native/compute/metal/kernels/matmul.metal) rounds the input to half precision once and puts it in the lane order needed by the SIMD matrix instructions. `mm_packed_q8` computes a 16×16 tile per SIMD group, loading operands directly into registers. The decoder shares packed inputs across query, key and value projections and across the gate and up projections. The encoder reuses scratch space. Draft rows retain O1’s arithmetic.
 
-The [host checks](../native/metal/metal.blood) require Q8_0 weights, input width divisible by 32, output width divisible by 16 and a weight block count that fits a 32-bit index. Unsupported shapes take the general path. Switching the inner indexing to 32 bits reduced time about 8% in a prompt kernel test. Encoder packing saved a median 3.54 ms of encoder time on 55 development clips, improving all 55. Combining the matrix changes with O7 saved a median 9.34 ms of GPU time on the same set, with 51 wins. Those medians describe separate comparisons and cannot be added.
+The [host checks](../native/compute/compute.blood) require Q8_0 weights, input width divisible by 32, output width divisible by 16 and a weight block count that fits a 32-bit index. Unsupported shapes take the general path. Switching the inner indexing to 32 bits reduced time about 8% in a prompt kernel test. Encoder packing saved a median 3.54 ms of encoder time on 55 development clips, improving all 55. Combining the matrix changes with O7 saved a median 9.34 ms of GPU time on the same set, with 51 wins. Those medians describe separate comparisons and cannot be added.
 
 #### O9. Select matrix kernels by shape
 
-The [Metal bridge](../native/metal/bridge.m) dispatches by input rows, width, alignment and weight type. The [kernels](../native/metal/kernels/matmul.metal) follow ggml’s reduction order. Vector products (`mv_*`) cover single rows and narrow cases. Eligible batches through 16 rows use split reductions in float (`small_*`), starting at 2 rows for Q8_0, 3 for F16 or 6 for F32. Larger tiled products (`mm_*`) round operands to half and accumulate in float.
+The [Metal bridge](../native/compute/metal/bridge.m) dispatches by input rows, width, alignment and weight type. The [kernels](../native/compute/metal/kernels/matmul.metal) follow ggml’s reduction order. Vector products (`mv_*`) cover single rows and narrow cases. Eligible batches through 16 rows use split reductions in float (`small_*`), starting at 2 rows for Q8_0, 3 for F16 or 6 for F32. Larger tiled products (`mm_*`) round operands to half and accumulate in float.
 
 For 17–144 Q8_0 rows the general path can choose 24- or 16-row tiles to reduce padding. Beyond that range, extra weight reads can outweigh the savings. With 73–80 rows, five 16-row tiles cover 80 rows while three 32-row tiles cover 96. Which is faster is an open measurement question for Unified. Earlier Qwen tests saved about 11 ms on each of 44- and 70-row prompts. The optimized 9–16 row kernels won all 96 measured cases, with 48.25 million float values checked across the kernel tests.
 
@@ -121,37 +121,37 @@ For 17–144 Q8_0 rows the general path can choose 24- or 16-row tiles to reduce
 
 #### O10. Specialize single-token steps
 
-[`dec_step_one`](../native/metal/kernels/decoder.metal) processes eight cached keys and values per loop and handles the remainder in order. If the mapped Q8_0 query, key and value weights are adjacent and share a width, the [decoder](../native/decoder/decoder.blood) issues one wider vector product. Otherwise it keeps the projections separate. `dec_gate_pair` reduces pairs of gate and up columns together and writes the SwiGLU result directly.
+[`dec_step_one`](../native/compute/metal/kernels/decoder.metal) processes eight cached keys and values per loop and handles the remainder in order. If the mapped Q8_0 query, key and value weights are adjacent and share a width, the [decoder](../native/decoder/decoder.blood) issues one wider vector product. Otherwise it keeps the projections separate. `dec_gate_pair` reduces pairs of gate and up columns together and writes the SwiGLU result directly.
 
 On the 28-layer model at 76 context positions, the isolated attention step fell from 0.53 to 0.19 ms. An alternating 924-step test of all three changes measured 10.28 versus 9.55 ms per token. The benefit scales with the number of single-token steps left after O1.
 
 #### O11. Fuse decoder work and prune unused outputs
 
-[Qwen decoder kernels](../native/metal/kernels/decoder.metal) combine residual addition with RMS normalization (`dec_rms`) and head normalization with rotary embeddings and half-precision KV writes (`dec_heads`). A contiguous per-layer KV cache with padded rows avoids separate prefix and tail dispatches. `dec_embed` reads the mapped embedding table directly. `dec_argmax` breaks ties by lowest token ID and returns four bytes per prediction in place of roughly 608 kB of logits.
+[Qwen decoder kernels](../native/compute/metal/kernels/decoder.metal) combine residual addition with RMS normalization (`dec_rms`) and head normalization with rotary embeddings and half-precision KV writes (`dec_heads`). A contiguous per-layer KV cache with padded rows avoids separate prefix and tail dispatches. `dec_embed` reads the mapped embedding table directly. `dec_argmax` breaks ties by lowest token ID and returns four bytes per prediction in place of roughly 608 kB of logits.
 
 In the [production graph](../native/decoder/decoder.blood), only prediction rows need the last layer’s feed-forward network and output projection. A full tensor trace also evaluates the skipped rows. Prompt attention uses the tiled path from 20 rows up. Proposed tokens always follow step arithmetic. A prototype that pruned the final feed-forward work saved about 25 ms on a long prompt.
 
 #### O12. Bound convolution scratch and fuse encoder work
 
-The [Qwen encoder](../native/encoder/encoder.blood) handles at most four convolution chunks at a time, keeping its convolution workspace near 76 MiB on the measured model. Attention and feed-forward projections reuse a work buffer. [`enc_conv0`](../native/metal/kernels/encoder.metal) reads the unpadded mel input, handles boundaries and applies bias and GELU. `enc_flatten` combines the final convolution’s bias, activation and transpose. Short attention uses `enc_short` below 20 rows and `enc_attention` otherwise.
+The [Qwen encoder](../native/encoder/encoder.blood) handles at most four convolution chunks at a time, keeping its convolution workspace near 76 MiB on the measured model. Attention and feed-forward projections reuse a work buffer. [`enc_conv0`](../native/compute/metal/kernels/encoder.metal) reads the unpadded mel input, handles boundaries and applies bias and GELU. `enc_flatten` combines the final convolution’s bias, activation and transpose. Short attention uses `enc_short` below 20 rows and `enc_attention` otherwise.
 
 One development check matched 203 frozen tensors, about 11.1 million floats. Combining two 13-row output projections into a single 26-row product changed 26,622 of 26,624 outputs because it crossed the precision boundary in O9. The encoder keeps those projections separate.
 
 #### O13. Batch relative positions by head
 
-The [Conformer encoder](../native/conformer/encoder.blood) previously transposed the projected position table and issued eight products per layer. For more than 16 rows and at least 16 relative positions, [`pk_relative`](../native/metal/kernels/conformer.metal) reads that layout directly and computes 16×16 tiles with heads on the third grid axis. Edge tiles shift inward to keep loads in bounds. Entire tiles outside the visible band can be skipped.
+The [Conformer encoder](../native/conformer/encoder.blood) previously transposed the projected position table and issued eight products per layer. For more than 16 rows and at least 16 relative positions, [`pk_relative`](../native/compute/metal/kernels/conformer.metal) reads that layout directly and computes 16×16 tiles with heads on the third grid axis. Edge tiles shift inward to keep loads in bounds. Entire tiles outside the visible band can be skipped.
 
 With all eight heads in one batch, 24 layers need 24 relative-position dispatches in place of 216. Small shapes retain the fallback and larger inputs can require several head batches. The [package GPU timings](../bench/results/README.md#gpu-time-and-memory) measured 22 ms per Unified call versus 33 ms for C++ across the whole model.
 
 #### O14. Skip masked tiles and batch attention scores
 
-TDT v3 uses a local radius of 256 frames. [`pk_attention`](../native/metal/kernels/conformer.metal) skips 64-key tiles outside each eight-query group’s visible range. That bounds the key loop for long inputs. Unified uses the context required by its offline or buffered mode. Both paths share kernels, with a zero buffer for absent TDT biases.
+TDT v3 uses a local radius of 256 frames. [`pk_attention`](../native/compute/metal/kernels/conformer.metal) skips 64-key tiles outside each eight-query group’s visible range. That bounds the key loop for long inputs. Unified uses the context required by its offline or buffered mode. Both paths share kernels, with a zero buffer for absent TDT biases.
 
 The [score allocation](../native/conformer/encoder.blood) targets 64 MiB by grouping as many heads as fit. It always allocates at least one head, so a single large head can exceed the target. On the [33.84-second Russian TDT file](../bench/results/README.md#other-checkpoints), Blood took 116 ms of GPU time and 244 ms wall time at the median, compared with 175 and 260 ms for C++. These are whole-engine measurements. The [TDT correctness checks](../bench/tdt/README.md#compare-a-library) matched all 25 stock Metal cases, including 488 timed tokens.
 
 #### O15. Tile subsampling and fold normalization
 
-[Subsampling](../native/conformer/subsample.blood) processes strips of up to 128 output rows with an overlap at the boundary. This bounds the convolution workspace as input length grows. The [encoder](../native/conformer/encoder.blood) computes a scale and shift from the stored BatchNorm statistics once per encode. [Temporal convolution and SiLU](../native/metal/kernels/conformer.metal) apply them without a separate normalization pass.
+[Subsampling](../native/conformer/subsample.blood) processes strips of up to 128 output rows with an overlap at the boundary. This bounds the convolution workspace as input length grows. The [encoder](../native/conformer/encoder.blood) computes a scale and shift from the stored BatchNorm statistics once per encode. [Temporal convolution and SiLU](../native/compute/metal/kernels/conformer.metal) apply them without a separate normalization pass.
 
 Other fused operations combine spatial convolution with activation, flattening with layout changes, attention bias with KV conversion and gated activation with padding masks. A development comparison matched 781 frozen tensors, about 32.8 million floats. Specializing the score calculation at compile time changed its rounding. The runtime branch preserves the tested arithmetic.
 
@@ -165,7 +165,7 @@ The [graph](../native/whisper/graph.blood) reuses cross-attention KV for the sam
 
 #### O17. Map weights directly into Metal
 
-The [Metal bridge](../native/metal/bridge.m) maps each GGUF file read-only, rounds to the system page size and wraps it in a shared `newBufferWithBytesNoCopy` buffer. Releasing the storage unmaps the file. With `no_mmap`, the bridge reads directly into a shared Metal allocation. This avoids a second full weight copy. An earlier mapping approach showed a first-access stall of at least 170 ms in development.
+The [Metal bridge](../native/compute/metal/bridge.m) maps each GGUF file read-only, rounds to the system page size and wraps it in a shared `newBufferWithBytesNoCopy` buffer. Releasing the storage unmaps the file. With `no_mmap`, the bridge reads directly into a shared Metal allocation. This avoids a second full weight copy. An earlier mapping approach showed a first-access stall of at least 170 ms in development.
 
 C23 `#embed` includes six Metal source files in the build. The bridge compiles them when opening the GPU and caches pipeline states and binding information. Peak [resident process size](../bench/results/README.md#gpu-time-and-memory) in the short Qwen test was 50 MiB for Blood and 382 MiB for C++. These figures omit some mapped and GPU memory and cannot establish total memory savings.
 
@@ -177,19 +177,19 @@ The Unified preparation experiment rotated all six orders of C++, Blood and Bloo
 
 #### O19. Reuse one large scratch buffer
 
-The [GPU object](../native/metal/bridge.m) can retain one spare scratch buffer up to 80 MiB when its last user releases it. A later request can reuse the spare if it fits. Larger allocations are transient. The 80 MiB limit applies only to that spare. Live tensors, weights and command buffers have separate lifetimes.
+The [GPU object](../native/compute/metal/bridge.m) can retain one spare scratch buffer up to 80 MiB when its last user releases it. A later request can reuse the spare if it fits. Larger allocations are transient. The 80 MiB limit applies only to that spare. Live tensors, weights and command buffers have separate lifetimes.
 
 In a Qwen development test, new Metal allocations per utterance fell from 97.6 to 8.2 MiB. The combined wait after submission and between encoder and decoder fell by a median 2.23 ms per pair, with 95 wins in 96. The allocation call itself accounted for only about 0.055 ms of the difference.
 
 #### O20. Pipeline GPU submissions
 
-[`metal.Pipeline`](../native/metal/metal.blood) submits the next command buffer before waiting on the preceding one. The CPU can encode work while the GPU runs the previous batch. The pipeline drains on completion, required readbacks and early exits. Qwen typically batches two layers at a time and submits a single-token decoder step in one buffer. The Conformer encoder groups up to four layers, using smaller batches for tracing or long inputs.
+[`compute.Pipeline`](../native/compute/compute.blood) submits the next command buffer before waiting on the preceding one. The CPU can encode work while the GPU runs the previous batch. The pipeline drains on completion, required readbacks and early exits. Qwen typically batches two layers at a time and submits a single-token decoder step in one buffer. The Conformer encoder groups up to four layers, using smaller batches for tracing or long inputs.
 
 Smaller batches limit the time a cancelled preview can hold up a final result. A Unified pilot reduced preview lag from 64 to 44 ms on 11 clips. In the [package comparison](../bench/results/README.md#qwen-live-transcription), both engines were still previewing at release in 25 pairs. The median wait for the final to start was 4.4 ms for Blood versus 168 ms for C++. This includes worker and cancellation behavior.
 
 #### O21. Schedule independent projections together
 
-The [bridge](../native/metal/bridge.m) uses a concurrent compute encoder. In the [Qwen decoder](../native/decoder/decoder.blood), `e.independent()` allows a dispatch to share a scheduling group when its inputs were ready before the group and its writes are disjoint. Examples include query, key and value projections, gate and up projections, and separate prompt and draft work.
+The [bridge](../native/compute/metal/bridge.m) uses a concurrent compute encoder. In the [Qwen decoder](../native/decoder/decoder.blood), `e.independent()` allows a dispatch to share a scheduling group when its inputs were ready before the group and its writes are disjoint. Examples include query, key and value projections, gate and up projections, and separate prompt and draft work.
 
 Dependent reads still need a buffer barrier. Removing unnecessary barriers saved about 7 ms in an 18-clip development test. Actual overlap depends on GPU resources and matrix shape.
 
