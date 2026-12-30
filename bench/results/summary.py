@@ -65,7 +65,7 @@ def score_finals(clips, model, language, window=0):
 def speaker_range(rows, clips):
     times = defaultdict(list)
     for r in rows:
-        times[clips[r["clip"]]["speaker"]].append(TAIL_MS + float(r["blood_ms"]))
+        times[clips[r["clip"]]["speaker"]].append(float(r["blood_ms"]))
     rng = random.Random(1441)
     groups = sorted(times)
     draws = sorted(
@@ -91,8 +91,8 @@ def comparison(title, rows, paced=False):
         if paced:
             seconds = sum(int(r["samples"]) for r in measured) / 16000
             print(
-                f"    {engine:16} {m + TAIL_MS:.2f} / {p + TAIL_MS:.2f} ms from speech end"
-                f" · {m:.2f} / {p:.2f} ms from release · {sum(gpu) / seconds:.2f} GPU ms/audio s"
+                f"    {engine:16} {m:.2f} / {p:.2f} ms from last sample"
+                f" · {sum(gpu) / seconds:.2f} GPU ms/audio s"
             )
         elif rows[0].get("workload") in ("tdt", "whisper"):
             print(f"    {engine:16} {m:.2f} / {p:.2f} ms · {median(gpu):.2f} median GPU ms")
@@ -199,7 +199,7 @@ def base_qwen_trials(path, index, *, published=True):
 
 
 def report_base_qwen(path, index, *, published=True):
-    print("\nQwen3-ASR 1.7B · automatic language detection · release to final text")
+    print("\nQwen3-ASR 1.7B · automatic language detection · last audio sample to final text")
     for (build, group), rows in base_qwen_trials(path, index, published=published).items():
         clips = [r for r in rows if r["pass_id"] == "1"]
         savings = [float(r["stock_ms"]) - float(r["blood_ms"]) for r in rows]
@@ -239,7 +239,7 @@ def report_base_qwen(path, index, *, published=True):
             print(
                 f"    {engine:16} {median(times):.2f} / {p95(times):.2f} ms"
                 f" · first text {seen} ({len(first)}/{len(rows)})"
-                f" · unchanged at release {unchanged}/{len(rows)}"
+                f" · unchanged at last sample {unchanged}/{len(rows)}"
                 f" · full files {rtfx(samples, sum(files)):.1f}× ({median(files):.1f} / {p95(files):.1f} ms)"
             )
             print(
@@ -288,11 +288,9 @@ def main():
     parser.add_argument(
         "directory", type=Path, nargs="?", default=HERE, help="Saved tables, rc-full.tsv or Qwen paired.tsv"
     )
-    parser.add_argument("--historical", action="store_true", help="Read the earlier 22dbd1c tables")
     args = parser.parse_args()
     root = args.directory.resolve()
-    history = args.historical
-    if root.is_file() and not history:
+    if root.is_file():
         with root.open(encoding="utf-8") as f:
             base_qwen = "dataset" in f.readline().strip().split("\t")
         if base_qwen:
@@ -300,13 +298,13 @@ def main():
         else:
             report_full_files(root)
         return
-    api = root / ("api.tsv" if history else "rc-api.tsv")
-    live = root / ("live.tsv" if history else "rc-live.tsv")
-    label = ("22dbd1c" if history else "c81a4de") if root == HERE else root
+    api = root / "rc-api.tsv"
+    live = root / "rc-live.tsv"
+    label = "c81a4de" if root == HERE else root
     index = manifest()
-    if not history and root == HERE:
+    if root == HERE:
         report_base_qwen(HERE.parent / "m4/qwen-live.tsv", index)
-    print(f"\n{label} · median / nearest-rank p95 · {TAIL_MS} ms simulated release delay")
+    print(f"\n{label} · median / nearest-rank p95")
     previews = Counter()
     for model, name, group, hint, unit in (
         ("hk17", "Qwen HK 1.7B", "mix", "yue", "mixed units"),
@@ -318,9 +316,7 @@ def main():
         edits, n = score["edits"], score["units"]
         print(f"\n{name} · {len(clips)} recordings · {edits / n:.2%} error ({edits}/{n} {unit})")
         for mode in ("live", "offline", "flush") if unified else ("live", "offline"):
-            rows = trials(live, model, clips, group, mode, passes=4 if unified and not history else 2)
-            if unified and history:
-                rows += trials(root / "unified-repeat.tsv", model, clips, group, mode)
+            rows = trials(live, model, clips, group, mode, passes=4 if unified else 2)
             for side in ("stock", "blood"):
                 previews[side] += sum(int(r[f"{side}_previews"]) for r in rows)
             if mode == "flush":
@@ -337,16 +333,16 @@ def main():
                         ("<5 s", [r for r in rows if int(r["samples"]) < 80000]),
                         ("≥5 s", [r for r in rows if int(r["samples"]) >= 80000]),
                     ):
-                        fast = sum(float(r["blood_ms"]) + TAIL_MS < 200 for r in subset)
-                        print(f"    Under 200 ms from speech end · {label} · {fast}/{len(subset)}")
-        comparison("Transcription", trials(api, model, clips, passes=2 if history else 4))
+                        fast = sum(float(r["blood_ms"]) < 100 for r in subset)
+                        print(f"    Under 100 ms from last sample · {label} · {fast}/{len(subset)}")
+        comparison("Transcription", trials(api, model, clips, passes=4))
         if unified:
             comparison(
                 "Unpaced streaming calls",
-                trials(api, "unified-stream", clips, passes=2 if history else 4),
+                trials(api, "unified-stream", clips, passes=4),
             )
 
-    if not history and (root / "rc-full.tsv").is_file():
+    if (root / "rc-full.tsv").is_file():
         report_full_files(root / "rc-full.tsv")
 
     controls = {k: r for k, r in index.items() if r["group"] == "yue" and r["split"] == "eval"}
@@ -368,7 +364,7 @@ def main():
         path = HERE.parent / model / "metal.jsonl"
         clips = {r["id"]: r for r in map(json.loads, path.read_text().splitlines())}
         rows = trials(
-            api if history else root / "rc-checkpoints.tsv",
+            root / "rc-checkpoints.tsv",
             model,
             {k: clips[k] for k in keys},
             repeats=10,

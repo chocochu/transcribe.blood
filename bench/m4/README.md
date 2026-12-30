@@ -2,23 +2,21 @@
 
 ## Multilingual Qwen3-ASR
 
-**93 ms after key release**, down from 350 ms with transcribe.cpp v0.6.0. Both engines used the same [base Qwen3-ASR 1.7B Q8_0](https://huggingface.co/handy-computer/Qwen3-ASR-1.7B-gguf/blob/0e0a596e3959c3f3f2ab7d443a5b6f0f4a4bba6f/Qwen3-ASR-1.7B-Q8_0.gguf) with automatic language detection. That 73% reduction compares the median time to confirm a complete transcript on 35 short English recordings.
+We timed transcribe.blood 0.1.0 alpha and transcribe.cpp v0.6.0 from the last audio sample to final text. Both used [base Qwen3-ASR 1.7B Q8_0](https://huggingface.co/handy-computer/Qwen3-ASR-1.7B-gguf/blob/0e0a596e3959c3f3f2ab7d443a5b6f0f4a4bba6f/Qwen3-ASR-1.7B-Q8_0.gguf) with automatic language detection.
 
-| Live English · `c81a4de` | Blood median / p95 | C++ median / p95 | Blood faster | Word errors, both engines |
+| Live English | Blood median / p95 | C++ median / p95 | Blood faster | Word errors, both engines |
 | --- | ---: | ---: | ---: | ---: |
 | [35 short dictations](../../site/public/benchmarks/share.png) | **93 / 202 ms** | 350 / 1,136 ms | 70/70 | 10/444 (2.25%) |
 | 33 new speakers · test-other | **77 / 129 ms** | 354 / 724 ms | 66/66 | 12/452 (2.65%) |
 | [18 Earnings22 excerpts](../../site/public/benchmarks/earnings22.png) | **293 / 601 ms** | 1,265 / 2,190 ms | 36/36 | 61/864 (7.06%) |
 
-In the original run, Blood finished first in all **172 paired trials** across **86 English recordings**. Every final transcript and detected language matched the stock offline result. We report the [repeat on short clips and earnings calls](#build-controls) separately.
+All 172 pairs matched the stock offline transcript and detected language. We report the [repeat with both clients rebuilt](#build-controls) separately.
 
-The recordings had median lengths of 3.6, 4.0 and 22.1 seconds respectively. For short dictation the clock starts at simulated key release, 100 ms after estimated speech end. Starting at speech end gives **193 vs 450 ms** at the median. The other two sets have no speech-end labels, so we started at the last sample.
+On Earnings22 the median saving per pair was **963 ms**. Leaving each of the six calls out in turn, the reduction in median wait ranged from 76.6% to 77.9%. On test-other the range was 76.9% to 79.7% when we left out one speaker at a time.
 
-On the original 18 Earnings22 excerpts, we subtracted Blood’s wait from the C++ wait in each of the 36 pairs. The median saving was **963 ms**. Leaving each of the six calls out in turn, the reduction in median wait ranged from 76.6% to 77.9%. On test-other the range was 76.9% to 79.7% when we left out one speaker at a time.
+On short dictations, the first words appeared after a median 883 ms in Blood and 904 ms in C++. By the last sample, the preview already matched the final text in 50/70 Blood trials and 23/70 C++ trials. We timed confirmation even when the text stayed the same.
 
-**First words and final confirmation are different.** On short dictations, the first words appeared 883 ms into the recording in Blood and 904 ms in C++ (medians). By release the last visible preview was already identical to the final text in 50/70 Blood trials and 23/70 C++ trials. We still timed the full confirmation.
-
-We [replayed each distinct audio prefix](../m1/report.py) independently through stock C++. All 4,825 English preview updates matched the reference text and language for those 1,852 prefixes. The engines can display updates at different times. One update arrived after scheduled release and was excluded from the visible-at-release count.
+We [replayed each distinct audio prefix](../m1/report.py) independently through stock C++. All 4,825 English preview updates matched the reference text and language for those 1,852 prefixes. The engines can display updates at different times. We excluded one preview that arrived after the last sample from the count above.
 
 ### Where the wait went
 
@@ -33,7 +31,7 @@ These are **averages** over the same trials. The parts add up to the mean wait, 
 | Earnings22 · Blood | 12.1 ms | 294.0 ms | 2.7 ms | **308.8 ms** |
 | Earnings22 · C++ | 398.7 ms | 894.1 ms | 2.9 ms | 1,295.7 ms |
 
-On Earnings22 a preview was running at release in 28/36 Blood trials and all 36 C++ trials. The [stock Qwen implementation](https://github.com/handy-computer/transcribe.cpp/blob/fcdf11ce393741db1bf7a84c9d3b6d74c6684866/src/arch/qwen3_asr/model.cpp#L639-L643) checks cancellation only before inference. Blood can stop an obsolete preview [during decoding](../../native/decoder/decoder.blood) and use earlier predictions for the final pass. The breakdown measures time spent in each stage. It cannot isolate the effect of any single optimization.
+On Earnings22 a preview was still running at the last sample in 28/36 Blood trials and all 36 C++ trials. The [stock Qwen implementation](https://github.com/handy-computer/transcribe.cpp/blob/fcdf11ce393741db1bf7a84c9d3b6d74c6684866/src/arch/qwen3_asr/model.cpp#L639-L643) checks cancellation only before inference. Blood can stop an obsolete preview [during decoding](../../native/decoder/decoder.blood) and use earlier predictions for the final pass. The breakdown measures time spent in each stage. It cannot isolate the effect of any single optimization.
 
 ### Whole files
 
@@ -47,37 +45,39 @@ With no preview work, the same models and recordings give a smaller speed differ
 
 ### How we timed it
 
-We sent 20 ms frames at speaking speed to the [same client](../m1/main.blood), with one warm model in memory. Both backends used Metal on a 48 GB M4 Pro running macOS 27.3 on AC power. A preview was due every 400 ms. The worker skipped superseded requests while busy. We sent new audio at simulated key release, so an exact cached final was never available. The timer starts when that frame is due and stops when the caller receives final text. It includes any late submission, queueing, inference and delivery. We left voice detection, GPU probes, the microphone and text insertion out of this test.
+The [client](../m1/main.blood) sent 20 ms of audio every 20 ms. It requested previews every 400 ms and skipped superseded requests. Both engines ran one warm model on a 48 GB M4 Pro with Metal, macOS 27.3 and AC power.
 
-[Stock v0.6.0](https://github.com/handy-computer/transcribe.cpp/tree/fcdf11ce393741db1bf7a84c9d3b6d74c6684866) provides whole-audio Qwen inference. Our [adapter](../reference/backend.blood) calls it on the audio so far for previews, then on all the audio for the final. Blood [verifies guesses from its last preview](#verified-preview-tokens) against the full recording. To measure file transcription separately we also gave each library the entire recording up front through the [same C client](../swap/latency.c).
+- **Dictation.** We timed from when the last frame was due until the caller received final text. This includes late submission, queueing and delivery. Each final frame contained new audio, ruling out a cached transcript. We excluded the microphone, voice detection, GPU probes and text insertion.
+- **Previews.** Our [adapter](../reference/backend.blood) runs [stock v0.6.0](https://github.com/handy-computer/transcribe.cpp/tree/fcdf11ce393741db1bf7a84c9d3b6d74c6684866) on all audio so far, then on the full recording. Blood [verifies the latest draft](#verified-preview-tokens) against the full recording.
+- **Files.** The [same C client](../swap/latency.c) gave each library the entire recording up front.
 
-Each pass used three untimed warmups. Short dictation uses the [existing warmup schedule](../m1/replay.py). The other sets use the first, last and middle recordings in the original order. C++ ran first in pass 1. We reversed both the engine and clip order in pass 2. The [paired trials](qwen-live.tsv) count each recording twice for speed and once for errors. We compare unrounded medians and use nearest-rank p95. Each final must match stock offline text and language exactly. Agreement between engines still allows errors against a human reference.
+C++ ran first. We reversed engine and clip order on the second pass. [Paired trials](qwen-live.tsv) count each recording twice for speed and once for errors. We compare unrounded medians and use nearest-rank p95. Each final must match stock offline text and language. We score accuracy against human transcripts.
 
-As a check, we removed both passes of every clip used for warmup. Median wait fell by 73.4% on the remaining 32 short dictations, 77.5% on 30 test-other clips and 77.3% on 15 Earnings22 excerpts. The tables above include all recordings.
+Each pass had three untimed warmups. We used the [short dictation schedule](../m1/replay.py) for the tuning clips and the first, last and middle recordings elsewhere. Excluding warmup clips from both measured passes changed the median wait reduction by less than one percentage point on every English set.
 
 ### Recordings
 
-- `short` uses every [English dictation clip](../phase0/clips.tsv) in the evaluation split of LibriSpeech test-clean, one per speaker. We used these clips during tuning. Only this group has an estimated speech endpoint. Add 100 ms for the simulated delay between speech end and release. The word counts use the [original scorer](../phase0/score.py).
+- `short` uses every [English dictation clip](../phase0/clips.tsv) in the evaluation split of LibriSpeech test-clean, one per speaker. We used these clips during tuning. The [preparation script](../phase0/corpus.py) trims or pads these clips to 100 ms past estimated speech end. The timer starts after this audio tail. The word counts use the [original scorer](../phase0/score.py).
 - `other` uses a full 2–9 second recording from each of 33 different LibriSpeech test-other speakers. None of these speakers appear in the short set.
 - `calls` uses 18 English [Earnings22](../swap/accuracy.py) excerpts across six calls, one per call in each of the 12–18, 18–24 and 24–30 second bands. Upper bounds are exclusive. For both this and test-other we selected the lowest SHA-256 of the clip ID per group before decoding, shuffled with seed 1441 and used the English Whisper normalizer for word error.
 - `fleurs` checks all eight [language identification samples](https://github.com/handy-computer/transcribe.cpp/blob/fcdf11ce393741db1bf7a84c9d3b6d74c6684866/samples/README.md#language-id-clips-fleurs) bundled with transcribe.cpp. Both engines identified Chinese, English, French, German, Indonesian, Japanese, Russian and Spanish correctly and returned identical text in 16/16 pairs. Median wait was 131 ms in Blood and 717 ms in C++. The upstream selection required another language classifier to get each clip right. With one recording per language, this is a compatibility check only.
 
-For the three untrimmed sets we simulate release at the last sample. Real speech may end earlier. These are single-user replays of recorded speech on one Mac. A cold launch, automatic endpoint detection or a different preview cadence can change the wait.
+The other three sets use untrimmed recordings. Speech can end before the recording does. A cold launch, automatic endpoint detection or a different preview cadence can change the wait.
 
 ### Build controls
 
-The original Blood replay client used the [release candidate](../results/README.md#tested-package) at `c81a4de` and targeted macOS 15. The stock C++ adapter came from an earlier revision of this project, `22dbd1c`, and targeted macOS 27.3 (SHA-256 `d2c08e309783070a22d9d9faaeb01426f25945d521b339832c965988f36d0312`). Both binaries matched independent rebuilds byte for byte and used the same 400 ms preview schedule.
+The [original transcribe.blood client](../results/README.md#tested-package) used revision `c81a4de` and targeted macOS 15. The stock C++ adapter came from an earlier revision of this project, `22dbd1c`, and targeted macOS 27.3 (SHA-256 `d2c08e309783070a22d9d9faaeb01426f25945d521b339832c965988f36d0312`). Both binaries matched independent rebuilds byte for byte and used the same 400 ms preview schedule.
 
-We built **both replay clients from `7f7a479` for macOS 27.3** and repeated the live test on the same 35 short English recordings and 18 Earnings22 excerpts. We kept the weights, warmups and run orders fixed. Both runs used unmodified transcribe.cpp v0.6.0 at `fcdf11c`.
+For the repeat, we built both clients from `7f7a479` for macOS 27.3. We kept the weights, warmups and run orders fixed. Both runs used unmodified transcribe.cpp v0.6.0 at `fcdf11c`.
 
-| Live repeat · `7f7a479` | Blood median / p95 | C++ median / p95 | Median wait reduction | Blood faster |
+| Live repeat | Blood median / p95 | C++ median / p95 | Median wait reduction | Blood faster |
 | --- | ---: | ---: | ---: | ---: |
 | 35 short dictations | **75 / 147 ms** | 323 / 797 ms | 76.8% | 70/70 |
 | 18 Earnings22 excerpts | **282 / 437 ms** | 1,200 / 2,254 ms | 76.5% | 36/36 |
 
-Blood finished first in all **106 repeat pairs**. Every final transcript and language ID matched the original run. On Earnings22, the median saving per pair was **922 ms** in the repeat.
+All 106 repeat pairs reproduced the original transcripts and language IDs. The median saving per Earnings22 pair was **922 ms**.
 
-Stock C++ independently reproduced the text and language of all 3,644 preview updates on 1,509 distinct audio prefixes. Three updates arrived after scheduled release. We excluded them when counting previews visible at release.
+Stock C++ independently reproduced the text and language of all 3,644 preview updates on 1,509 distinct audio prefixes. We excluded three late updates from the count of previews visible by the last sample.
 
 With the same recordings supplied as whole files, Blood processed short dictations at **17.3× real time** versus 14.4× for C++. On Earnings22 it reached **24.9×** versus 22.4×. Both comparisons used the same C client with a Blood library targeting macOS 15 or the stock C++ library.
 
@@ -105,30 +105,19 @@ for split in short other calls fleurs; do
 done
 ```
 
-To check the saved tables without recordings, weights or a GPU, run `python3 -B bench/results/summary.py`. Compare `blood_ms` with `stock_ms` for live confirmation after release and `blood_file_ms` with `stock_file_ms` for whole-file processing. `*_first_ms` starts at recording onset and ends at the first nonempty preview before release. `*_unchanged` means the last preview visible by the scheduled release already showed the entire final text. A blank first-preview time means no text appeared by then.
+To check the saved tables without recordings, weights or a GPU, run `python3 -B bench/results/summary.py`. Compare `blood_ms` with `stock_ms` for live dictation and `blood_file_ms` with `stock_file_ms` for whole-file processing. `*_first_ms` starts at recording onset and ends at the first nonempty preview before the recording ends. `*_unchanged` means the preview visible at the last sample already showed the entire final text. A blank first-preview time means no text appeared by then.
 
 ## Koelony HK development tests
 
-Our primary test is **time from estimated speech end to final text** on 69 short Cantonese–English recordings from 43 speakers. Each replay feeds 20 ms frames and submits the last samples 100 ms after the estimated endpoint. The target is a median below 200 ms, leaving 100 ms after scheduled release. It includes any late submission, waiting for preview work to stop, inference and delivery to the caller. The [endpoint and score definitions](../phase0/README.md) are fixed across engines.
-
-The following development results use Koelony Cantonese HK 1.7B v2.1 Q8_0 with a Cantonese hint unless stated otherwise. The checkpoint stays loaded. The [packaged build measurements](../results/README.md#dictation) are separate from the source comparison below. See [M2](../m2/README.md) and [M3](../m3/README.md) for the original native timings.
+Unless noted, these experiments used Koelony Cantonese HK 1.7B v2.1 Q8_0 with a Cantonese hint and resident weights. Dictation times run from the last sample to final text. See [packaged results](../results/README.md#dictation) for the comparison with C++.
 
 ## Longer recordings
 
-On 12–30 seconds of Cantonese speech, the median wait after release fell **from 893 to 325 ms**. All 24 recordings finished faster in both run orders. On the 69 Common Voice recordings, the median from estimated speech end fell from 187 to 177 ms. For the 18 longer ones, 16 of 36 trials finished under 200 ms, up from 10. Their median was still 5 ms above target.
+The paired replays tested whether retaining longer drafts and changing matrix multiplication helped on longer recordings. We ran each clip twice per build (`43459de` and `3be41cc`), reversing build and clip order within blocks after three offline warmups. The [client](../m1/main.blood) always submitted new audio in the final frame, so it couldn’t reuse a completed transcript. GPU timing was off.
 
-| Recordings | Clock starts at | Before median / p95, ms | After median / p95, ms | Faster trials |
-|---|---|---:|---:|---:|
-| 51 Common Voice, under 5 s | Estimated speech end | 180 / 236 | 171 / 220 | 80/102 |
-| 18 Common Voice, 5–8.6 s | Estimated speech end | 212 / 252 | 205 / 230 | 28/36 |
-| 48 mixed Cantonese–English, 4–19 s | Release | 148 / 322 | 134 / 224 | 80/96 |
-| 24 WenetSpeech-Yue, 12–30 s | Release | 893 / 1,506 | 325 / 553 | 48/48 |
+We used 69 Common Voice clips during development and held out 48 [mixed-language recordings](mce-fresh.tsv) and 24 [WenetSpeech-Yue excerpts](../swap/accuracy.py). The largest gain came on the 12–30 s WenetSpeech excerpts. The median wait fell from 893 to 325 ms. The share of previews that revised text stayed near 24.5%, though the faster build produced more updates.
 
-The [paired trials](preview-latency.tsv) compare `43459de` (A) with the preview and matrix changes below (B). We ran each clip twice per build, reversing both build and clip order within blocks. Each block started with three offline warm-ups. The [replay](../m1/main.blood) submitted a nonempty final frame with GPU timing disabled. The file records milliseconds from scheduled release. Add 100 ms only for Common Voice. The other two sets have no marked endpoint. We sampled across durations from [MCE](mce-fresh.tsv) and [WenetSpeech-Yue Long](../swap/accuracy.py), excluding the recordings used for tuning.
-
-We [decoded each distinct audio prefix](../m1/report.py) independently with transcribe.cpp `fcdf11c` (3,288 prefixes including full recordings). All 9,858 partial results and 564 final transcripts matched the reference text and language for the same audio.
-
-On WenetSpeech-Yue the faster decoder displayed more partial results (1,811 to 2,155) and made more [revisions](../m1/README.md) between updates (431 to 517). About 24.5% of updates rewrote earlier text in both builds.
+All 9,858 previews and 564 final transcripts matched text and language from [independent C++ inference](../m1/report.py) on the same 3,288 distinct audio prefixes.
 
 ## Verified preview tokens
 
@@ -162,13 +151,13 @@ We rotated seven builds across seven groups of recordings balanced by duration. 
 
 The control kept the original one-second timer. Other fixed schedules retried an overdue preview on the next feed after the worker became free. The adaptive schedule looked for falling energy, waited at least 240 ms between requests and refreshed after 600 ms even if the energy stayed level.
 
-| Schedule | Speech end p50 / p95, ms | Release p50, ms | Under 200 ms | First preview p50, ms | GPU ms/s |
-|---|---:|---:|---:|---:|---:|
-| Control | 239 / 406 | 139 | 8 | 1,104 | 145 |
-| 1,000 ms | 234 / 368 | 134 | 8 | 1,102 | 141 |
-| 600 ms | 234 / 371 | 134 | 15 | 727 | 218 |
-| 400 ms | 218 / 388 | 118 | 21 | 505 | 271 |
-| Adaptive | 213 / 370 | 113 | 25 | 704 | 275 |
+| Schedule | Final wait p50 / p95, ms | Under 100 ms | First preview p50, ms | GPU ms/s |
+|---|---:|---:|---:|---:|
+| Control | 139 / 306 | 8 | 1,104 | 145 |
+| 1,000 ms | 134 / 268 | 8 | 1,102 | 141 |
+| 600 ms | 134 / 271 | 15 | 727 | 218 |
+| 400 ms | 118 / 288 | 21 | 505 | 271 |
+| Adaptive | 113 / 270 | 25 | 704 | 275 |
 
 GPU time sums all measured work, including cancelled previews and final recognition, divided by the total audio duration. First preview starts at recording onset. A revision counts when it takes back at least one displayed unit, excluding plain extensions.
 
@@ -188,8 +177,8 @@ Adaptive won 40 of the 69 paired comparisons with 400 ms. Its median paired adva
 
 The two remaining builds started a candidate after at least 80 ms of voiced audio followed by 40 ms of quiet. Speech resuming invalidated it. Neither used the annotated speech endpoint. Both kept the one-second preview timer and withheld final results until release.
 
-1. **Require all audio.** Speech resumed after 156 of 206 triggers. No completed candidate covered all the submitted samples. The full recording took 233 ms median and 390 ms p95 from speech end, with 174 GPU ms/s.
-2. **Measure the risk of skipping the tail.** Letting a pending candidate finish before running the full decode raised measured latency to 262 / 556 ms and cost 184 GPU ms/s. Using the candidates directly would have given an estimated 220 / 398 ms. Four of 42 candidates that survived the speech check differed from the full result. Omitting 80 ms changed “幾多日annual leave” to “幾多人annual leave”. Omitting 60 ms changed the English word “team” to “添”.
+1. **Require all audio.** Speech resumed after 156 of 206 triggers. No completed candidate covered all the submitted samples. The full pass took 133 ms at the median and 290 ms at p95, with 174 GPU ms/s.
+2. **Measure the risk of skipping the tail.** Waiting for a pending candidate before the full pass raised the median / p95 to 162 / 456 ms and cost 184 GPU ms/s. Four of 42 candidates that survived the speech check differed from the full result. Omitting 80 ms changed “幾多日annual leave” to “幾多人annual leave”. Omitting 60 ms changed the English word “team” to “添”.
 
 We also replayed 60 stress cases based on 12 recordings, half ending in English and half in a Cantonese particle. We lowered the last 550 ms by 12 or 30 dB, inserted a 360 or 900 ms pause, or lowered the speech after a 500 ms pause by 24 dB. The detector caught 35 of 36 restarts. The missed restart would have dropped 1.96 seconds of audio, including the 500 ms pause and “咗三位阿sir”. Nine of 47 candidate texts changed. Using them would have raised mixed-unit errors from 42 to 48 over 695 units.
 
@@ -206,7 +195,7 @@ On the [48 untrimmed recordings](#check-mixed-speech-from-another-source), four 
 
 We used 24 mixed recordings with at least 17 frozen tokens. Each pass started at the end of the same cached prompt (63–131 positions). The timer covered writing token IDs, the [decoder forward pass](../../native/decoder/decoder.blood) and reading predictions. One position uses one GPU submission. Longer passes submit two layers at a time so a cancellation can stop the work early. The encoder, prompt processing and cost of producing guesses are excluded.
 
-We tested every width from 1 to 16. Before timing, all 495,919,104 next-token scores per run matched serial decoding bit for bit. During timing we checked the winning IDs on every pass. We reversed the prompt order for the second run. The table shows the median of [48 measurements per width](../results/verification.tsv), each the median of six passes alternating between descending and ascending widths. These perfect guesses isolate the cost of verification. Real gains depend on how many guesses survive.
+We tested every width from 1 to 16. Before timing, all 495,919,104 next-token scores per run matched serial decoding bit for bit. During timing we checked the winning IDs on every pass. We reversed the prompt order for the second run. The table shows the median of 48 measurements per width, each the median of six passes alternating between descending and ascending widths. These perfect guesses isolate the cost of verification. Real gains depend on how many guesses survive.
 
 ## Alternative draft models
 
@@ -223,19 +212,19 @@ Both modes returned identical token IDs, text and language. These gains apply to
 
 ## Five-bit weights
 
-We converted [Koelony HK v2.1](https://huggingface.co/koelony/Qwen3-ASR-1.7B-Cantonese-HK/tree/99c1fa08f95e12ccf74a44de8cd973af795327be) with the upstream Qwen3-ASR converter and quantized it three ways. All 709 Q8_0 tensor payloads matched the reference GGUF. This experiment used **stock Metal** and the original one-second preview interval. Times are measured from estimated speech end on the same 69 recordings.
+We converted [Koelony HK v2.1](https://huggingface.co/koelony/Qwen3-ASR-1.7B-Cantonese-HK/tree/99c1fa08f95e12ccf74a44de8cd973af795327be) with the upstream Qwen3-ASR converter and quantized it three ways. All 709 Q8_0 tensor payloads matched the reference GGUF. We ran all 69 clips on **stock Metal** with a one-second preview interval.
 
 | Weights | Offline p50 / p95, ms | With previews p50 / p95, ms | Mixed errors / 886 | English words kept / 102 | Switches kept / 148 |
 |---|---:|---:|---:|---:|---:|
-| Q8_0 | 340 / 508 | 349 / 682 | 43 | 86 | 120 |
-| Q5_0 | 302 / 445 | 320 / 552 | 48 | 83 | 110 |
-| Q5_K_M | 319 / 468 | 310 / 510 | 63 | 76 | 103 |
+| Q8_0 | 240 / 408 | 249 / 582 | 43 | 86 | 120 |
+| Q5_0 | 202 / 345 | 220 / 452 | 48 | 83 | 110 |
+| Q5_K_M | 219 / 368 | 210 / 410 | 63 | 76 | 103 |
 
 Both five-bit variants were faster here. Both lost English words and language switches. On the second corpus the error counts also rose, from 55/806 to 60/806 and 64/806 respectively. The native release keeps Q8_0.
 
 ## Check mixed speech from another source
 
-The [second corpus](https://huggingface.co/datasets/AlienKevin/mixed_cantonese_and_english_speech) contributes 48 untrimmed recordings. [The manifest](mce.tsv) pins row numbers and hashes over transcript plus 16 kHz audio. These files have no labeled speech endpoint. Use only release-to-text time for this set.
+The [second corpus](https://huggingface.co/datasets/AlienKevin/mixed_cantonese_and_english_speech) contributes 48 untrimmed recordings. [The manifest](mce.tsv) pins row numbers and hashes over transcript plus 16 kHz audio.
 
 Build both clients using the [reference](../m1/README.md#reproduce) and [native](../m2/README.md) instructions. From the repository root, choose a fresh output path.
 

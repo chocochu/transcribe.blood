@@ -91,14 +91,15 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(stats["first_ms"], [1220, 1220])
         self.assertEqual(stats["stable_start_ms"], [2101, 2101])
         self.assertEqual(stats["stable_only_at_final"], 1)
-        self.assertEqual(stats["end_to_text_ms"], [201, 201])
+        self.assertEqual(stats["release_ms"], [101, 101])
+        self.assertNotIn("end_to_text_ms", stats)
         self.assertEqual(stats["busy_queue_ms"], [10, 10])
         self.assertEqual(stats["slowest"]["inference_ms"], 90)
         self.assertEqual(stats["slowest"]["delivery_ms"], 1)
         row["start_ns"] -= 30_000_000
         late = live_stats([row], {"a": row})
         self.assertEqual(late["submission_lag_ms"], [30, 30])
-        self.assertEqual(late["end_to_text_ms"], [231, 231])
+        self.assertEqual(late["release_ms"], [131, 131])
         self.assertEqual(late["busy_queue_ms"], [10, 10])
         row["start_ns"] += 30_000_000
         self.assertEqual(stats["changed_at_release"], 1)

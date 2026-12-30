@@ -1,6 +1,6 @@
 # transcribe.blood optimization catalog
 
-Qwen can **verify preview tokens against the full recording** when the user releases the dictation key. On 24 Cantonese recordings lasting 12–30 seconds, keeping the full preview and improving verification cut the median wait after release from **893 to 325 ms**. Every clip finished faster in both run orders. The model still decides every output token.
+Qwen uses the live preview as a draft. The final pass verifies each token against the complete recording, so the model can correct earlier guesses.
 
 [Results](#1-measured-results) · [Technique index](#2-technique-index) · [Implementation notes](#3-implementation-notes) · [Rejected and deferred approaches](#4-rejected-and-deferred-approaches) · [Measurement lessons](#5-measurement-lessons) · [Open questions](#6-open-questions) · [Sources](#7-sources-and-reproduction)
 
@@ -8,44 +8,13 @@ Qwen can **verify preview tokens against the full recording** when the user rele
 
 ### Qwen source comparison
 
-The [paired replays](../bench/m4/preview-latency.tsv) compare `43459de` with `3be41cc` on one 48 GB M4 Pro. Both builds used Koelony Cantonese HK 1.7B v2.1 Q8_0 with a Cantonese hint, resident weights, Metal and a 400 ms preview schedule. Times are median / p95 in milliseconds. Each trial pairs one run of each build. Each recording ran twice per build, once with each build first.
-
-| Recordings | Clock starts at | Before | After | Faster trials |
-|---|---|---:|---:|---:|
-| Common Voice, all 69 | Estimated speech end | 187.0 / 250.4 | 177.0 / 229.7 | 108/138 |
-| ↳ 51 under 5 s | Estimated speech end | 179.6 / 236.2 | 170.7 / 219.8 | 80/102 |
-| ↳ 18 at 5–8.6 s | Estimated speech end | 212.4 / 252.4 | 204.8 / 230.2 | 28/36 |
-| 48 mixed Cantonese–English, 4–19 s | Release | 147.8 / 321.5 | 134.2 / 224.0 | 80/96 |
-| 24 WenetSpeech-Yue, 12–30 s | Release | 893.5 / 1,506.4 | 325.1 / 552.5 | 48/48 |
-
-Common Voice includes a simulated 100 ms delay from estimated speech end to release. In the longer Common Voice group, 16 of 36 trials finished under 200 ms, up from 10. The group median still missed that target by 4.8 ms. The other two sets had no labeled speech endpoint and were held out of tuning. [Method and sample selection](../bench/m4/README.md#longer-recordings).
-
-The faster build displayed more previews on WenetSpeech-Yue (1,811 → 2,155). Rewrites between previews rose from 431 to 517, or about 24.5% of transitions in either build. The [replay](../bench/m1/main.blood) always sent new samples at release, so [O4’s exact-match shortcut](#o4-reuse-an-exact-audio-match-at-release) never ran. These trials measure the combined changes to draft retention, matching, prompt caching and matrix multiplication.
+In the [longer recording tests](../bench/m4/README.md#longer-recordings), we always sent new audio in the last frame. This ruled out [reusing a completed transcript](#o4-reuse-an-exact-audio-match-at-release). The timings capture the combined effects of draft retention, matching, prompt caching and matrix multiplication.
 
 **Output checks.** Across 282 paired trials on 141 recordings, 9,858 partial results and 564 final transcripts matched independent C++ inference on the same audio, covering 3,288 distinct prefixes including full recordings. For [file transcription](../bench/m4/README.md#verified-preview-tokens), 8,505 Koelony runs and 1,445 base Qwen runs with automatic language selection matched the saved C++ text, language, sample count and status. All four repetition stops matched, including their partial text.
 
 ### Earlier package comparison
 
-The [earlier package benchmarks](../bench/results/README.md#earlier-package) compare Blood `22dbd1c` with [transcribe.cpp v0.6.0](https://github.com/handy-computer/transcribe.cpp/tree/fcdf11ce393741db1bf7a84c9d3b6d74c6684866) on the same Mac. For the `c81a4de` candidate, see the [release benchmarks](../README.md#benchmarks-on-an-m4-pro). The initial Blood column gives the range across two early runs for [Qwen](../bench/m2/README.md) and [Unified](../bench/m3/README.md). The builds changed between studies, and Qwen’s preview interval changed from one second to 400 ms.
-
-| Dictation from estimated speech end, median / p95 in ms | Initial Blood | Packaged Blood | C++ in package test |
-|---|---:|---:|---:|
-| Qwen, live transcription | 324–330 / 439–474 | 187.4 / 250.9 | 354.0 / 651.7 |
-| Qwen, wait for release | 372–386 / 490–502 | 310 / 476 | 342 / 476 |
-| Unified, live transcription | 168–172 / 226–231 | 157.8 / 196.2 | 160.5 / 251.7 |
-| Unified, wait for release | 199–209 / 242–301 | 172 / 218 | 173 / 227 |
-| Unified, streaming (`.Stream`) | 148–149 / 194–220 | 138 / 169 | 151 / 207 |
-
-On the short recordings, both engines made 43 edits in 886 mixed units for Qwen (4.85%) and seven errors in 444 English words for Unified (1.58%). Keeping Unified’s streaming result increased its word errors to ten (2.25%). The [larger accuracy study](../bench/results/accuracy.md) recorded 48,271 matching outcomes across 31,290 recordings (44.51 hours of audio), including five repetition stops. The [package checks](../bench/results/README.md#accuracy) covered 7,404 partial results. The source comparison above repeats some of these inputs.
-
-The short-call rows below give aggregate throughput and median / p95 time per file. The TDT and Whisper rows give three individual file medians from [20 paired calls per file](../bench/results/README.md#other-checkpoints).
-
-| File transcription | Packaged Blood | C++ | Paired wins for Blood |
-|---|---:|---:|---:|
-| Qwen, 138 short calls | 23.8× real time, 166 / 291 ms | 20.0×, 201 / 340 ms | 138/138 |
-| Unified, 70 short calls | 110.4× real time, 36 / 66 ms | 90.9×, 45 / 91 ms | 70/70 |
-| TDT, English / German / Russian, median ms | 39 / 87 / 244 | 43 / 91 / 260 | 19/20, 15/20, 20/20 |
-| Whisper Base, JFK / Spanish / long English, median ms | 61 / 70 / 226 | 67 / 80 / 243 | 20/20 on each |
+See the [transcribe.blood 0.1.0 alpha benchmarks](../README.md#benchmarks-on-an-m4-pro) for the comparison with transcribe.cpp v0.6.0. The [earlier package](../bench/results/README.md#earlier-package) used the same Mac but a different build. [Early Qwen tests](../bench/m2/README.md) also used a one-second preview interval, which changed to 400 ms. Direct comparisons across those runs mix several changes.
 
 **Duration matters.** C++ was faster on [joined Unified recordings](../bench/results/README.md#longer-recordings). Above 120 seconds the upstream default also changes attention context. On Qwen, joining clips into two files over two minutes long increased both engines’ mixed error rate from 4.85% to 17.49%. Agreement with a reference engine measures implementation fidelity. Human transcripts measure recognition quality.
 
@@ -120,7 +89,7 @@ In [13 recordings tested with both release APIs](../bench/m4/README.md#verified-
 
 The [session](../src/session.blood) schedules a preview every 6,400 samples at 16 kHz when the worker is free. If a boundary passes during a decode, the next nonempty feed can catch up. A newer preview never interrupts the current one. Release can cancel a stale preview or wait for an exact match under O4.
 
-In the [69-clip scheduling study](../bench/m4/README.md#when-to-refresh-a-preview), the one-second control, 600 ms and 400 ms schedules had speech-end medians of 239, 234 and 218 ms. GPU work rose from 145 to 218 to 271 ms per audio second. Adaptive timing reached 213 ms, with an uncertain paired advantage over 400 ms. Fixed 400 ms showed the first preview about 200 ms earlier and cancelled eight fewer previews. The right cadence depends on the cost of a preview and how often its tokens survive.
+In the [scheduling study](../bench/m4/README.md#when-to-refresh-a-preview), a fixed 400 ms interval produced the first preview about 200 ms earlier than adaptive timing and cancelled fewer previews. The small difference in final latency was inconclusive.
 
 #### O6. Cache complete acoustic chunks
 
@@ -204,7 +173,7 @@ C23 `#embed` includes six Metal source files in the build. The bridge compiles t
 
 In offline capture, [the session](../src/session.blood) signals the worker when the input crosses a 400 ms boundary. For [Qwen and Unified](../native/engine/live.blood), `asr_prepare` requests residency for the weight buffer using a lazily created `MTLResidencySet`. The hint performs no recognition. One-shot file calls are unchanged.
 
-The [Unified experiment](../bench/results/preparation.tsv) rotated all six orders of C++, Blood and Blood with the hint. Preparation saved a median 12.7 ms per pair over the same build without the hint, winning 59 of 70. A Qwen pilot reduced the wait between submission and GPU start from roughly 41 to 4 ms. A one-time hint at the start of capture had made Qwen slower. The timings alone cannot identify the operating system’s memory or power state.
+The Unified preparation experiment rotated all six orders of C++, Blood and Blood with the hint. Preparation saved a median 12.7 ms per pair over the same build without the hint, winning 59 of 70. A Qwen pilot reduced the wait between submission and GPU start from roughly 41 to 4 ms. A one-time hint at the start of capture had made Qwen slower. The timings alone cannot identify the operating system’s memory or power state.
 
 #### O19. Reuse one large scratch buffer
 
@@ -324,6 +293,6 @@ These are experiments to consider. Estimates from kernel tests do not establish 
 This catalog began with an audit of 76 project sessions. It covers engine work through `3be41cc` and the benchmark presentation in `258156f`. The implementation notes include development measurements from those sessions. Treat them as historical observations when no raw data is linked. Measurements from different builds, modes and workloads cannot be added together.
 
 - **Code and design sources.** [THIRD_PARTY.md](../THIRD_PARTY.md) identifies the revisions and contributions of llama.blood, Hex Blood, transcribe.cpp, miniz, ggml and llamafile. [PLAN.md](PLAN.md) links the speech.cpp [draft decoder](https://github.com/nyosegawa/speech.cpp/blob/94dd8f5fa0d622f88068a090306c3a88553d2dce/src/families/qwen3-asr/decoder.cpp#L73-L153) and [release logic](https://github.com/nyosegawa/speech.cpp/blob/94dd8f5fa0d622f88068a090306c3a88553d2dce/tools/common/utterances.cpp#L337-L348) and describes [Koelony’s verification experiments](https://koelony.com/blog/zh-hk/qwen3-asr-cuda-engine-rtx-3080-ti/). The original review also credited [Vein](https://github.com/AidenGeunGeun/Vein) for the file-mapping investigation.
-- **Paired timings.** From the repository root, run `python3 -B bench/results/summary.py --historical` for the [earlier package comparison](../bench/results/README.md#reproduce-the-earlier-runs). Omit `--historical` for the [release candidate](../bench/results/README.md#reproduce). For the [source study](../bench/m4/preview-latency.tsv), group by dataset, split Common Voice at 80,000 samples if needed, and retain both run orders. Compute each build’s median and nearest-rank p95 over the times in that group. Count a win when `after_ms < before_ms` on the same row. Only the Common Voice speech-end column adds 100 ms.
+- **Paired timings.** From the repository root, run `python3 -B bench/results/summary.py` for [transcribe.blood 0.1.0 alpha](../bench/results/README.md#reproduce). Group by dataset, retain both run orders, and compute each build’s median and nearest-rank p95 over the times in that group.
 - **Exactness.** The [draft verifier](../bench/native/drafts.blood) compares one real preview and nine synthetic drafts with greedy decoding through EOS. It captures scores without disabling the final-layer pruning in O11. The [instructions](../bench/m4/README.md#verified-preview-tokens) include a sample invocation. Across 90 cases with 0.6B and 1.7B checkpoints, Cantonese and automatic language selection, all 1,384,136,960 next-token scores matched bit for bit. The [verifier’s regression tests](../bench/native/drafts_tests.blood) also detect changed scores with unchanged winning IDs, missing rows and shifted steps. A separate 70-case cached run matched 421,926,272 scores. The [frozen checks](../bench/m2/verify.py) matched 533 tensors against stock Metal across feature, matching draft, stale draft and PCM inputs.
 - **Additional checks.** See the [public accuracy sets](../bench/results/accuracy.md), [session regression tests](../src/session_tests.blood), [TDT checks](../bench/tdt/README.md), [Whisper checks](../bench/whisper/README.md) and [C ABI comparison](../bench/abi/README.md).

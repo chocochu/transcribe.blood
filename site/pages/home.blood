@@ -1,115 +1,97 @@
 namespace pages
 
-pub fn home(links: Links) -> web.Document {
-    let doc = page(
+pub fn add_home(mut site: web.build.Site, links: Links) {
+    let extra = [
+        web.Head.Tag.script(links.audio),
+        web.Head.Tag.link("prefetch", links.english).attr("as", "fetch").attr("crossorigin", "anonymous"),
+    ]
+    add_page(
+        mut site,
+        "/",
         links,
         links.home,
         "transcribe.blood | Fast local speech to text for Mac",
         "Run multilingual Qwen3-ASR, Parakeet and Whisper locally on Apple Silicon. An MIT-licensed speech recognition engine for live dictation and file transcription.",
+        extra,
+        false,
         { v =>
             hero(mut v, links)
-            v.div { v =>
-                v.class("wrap overview")
+            v.div(web.Attrs { class: "wrap overview" }) { v =>
                 compare(mut v, links)
                 usage(mut v, links)
             }
             run(mut v, links)
         },
     )
-    doc.head.module_script(links.audio)
-    doc
 }
 
-priv fn hero(mut v: web.View<web.NoMsg>, links: Links) {
-    v.section { v =>
-        v.class("hero")
-        v.div { v =>
-            v.class("wrap hero__top")
+priv fn hero(mut v: web.View<()>, links: Links) {
+    v.section(web.Attrs { class: "hero" }) { v =>
+        v.div(web.Attrs { class: "wrap hero__top" }) { v =>
             v.h1 { v =>
                 v.text("Speech to text,")
-                v.br()
+                v.leaf("br")
                 v.text("right on your Mac")
                 v.span { v => v.text(".") }
             }
             v.p { v =>
                 v.text("Live dictation and file transcription.")
-                v.br()
+                v.leaf("br")
                 v.text("Built in Blood and Metal for Apple Silicon.")
             }
         }
-        v.island_of<web.NoMsg, replay.State, replay.Msg>(
-            web.IslandSpec { name: "replay", src: links.wasm.clone(), trigger: .Load, state: links.english.clone(), class_name: "demo" },
-            replay.State.new,
-            replay.draw,
+        v.mount(
+            replay.app().with(replay.Props { clip: links.english.clone(), scrub: false }),
+            web.MountOptions { src: links.wasm.clone(), class: "demo" },
         )
-        v.el("link") { v =>
-            v.attr("rel", "prefetch")
-            v.attr("as", "fetch")
-            v.attr("crossorigin", "anonymous")
-            v.attr("href", links.english)
-        }
     }
 }
 
-priv fn compare(mut v: web.View<web.NoMsg>, links: Links) {
-    v.section { v =>
-        v.class("comparison")
+priv fn compare(mut v: web.View<()>, links: Links) {
+    v.section(web.Attrs { class: "comparison" }) { v =>
         v.h2 { v => v.text("Speed & size on M4 Pro") }
-        v.div { v =>
-            v.class("pick")
-            v.role("tablist")
-            v.aria_label("Benchmark")
+        v.div(web.Attrs { class: "pick", role: "tablist", label: "Benchmark" }) { v =>
             tab(mut v, "bench", "dictation", "Dictation", true)
             tab(mut v, "bench", "transcription", "Transcription", false)
             tab(mut v, "bench", "footprint", "Footprint", false)
         }
-        v.div { v =>
-            tab_panel(mut v, "bench", "dictation", true)
-            para(mut v, "Qwen3-ASR cut median wait after key release by 73% (3.8× faster) on 35 English clips, with 70/70 matching transcripts.")
+        tab_panel(mut v, "bench", "dictation", true, { v =>
+            para(mut v, "We timed the wait from the last audio sample to final text.")
             timing_options(mut v, "home")
-            chart(mut v, .KeyRelease)
-            note(mut v, "Key release simulated $LIFT_MS ms after speech end. [Compare both clocks](${links.benchmarks}#timings).")
-        }
-        v.div { v =>
-            tab_panel(mut v, "bench", "transcription", false)
+            dictation_chart(mut v)
+            note(mut v, "Qwen3-ASR matched on text and language in all 70 short English trials. [Trial setup](${links.benchmarks}#parakeet)")
+        })
+        tab_panel(mut v, "bench", "transcription", false, { v =>
             full_files(mut v)
             note(mut v, "[Time per file](${links.benchmarks}#full) · [Short clips](${links.benchmarks}#files) · [Longer files](${links.benchmarks}#longer)")
-        }
-        v.div { v =>
-            tab_panel(mut v, "bench", "footprint", false)
+        })
+        tab_panel(mut v, "bench", "footprint", false, { v =>
             footprint_table(mut v)
-            note(mut v, "No ggml or non-system dylibs. [Exact byte breakdown](${links.benchmarks}#footprint).")
-        }
-        v.a(links.benchmarks) { v =>
-            v.class("next")
-            v.text("All benchmarks →")
-        }
+            note(mut v, "[What the builds include](${links.benchmarks}#footprint)")
+        })
+        v.link(links.benchmarks, web.Attrs { class: "next" }) { v => v.text("All benchmarks →") }
     }
 }
 
-priv fn panel(mut v: web.View<web.NoMsg>, id: str, on: bool, about: str, text: str, output: str) {
-    v.div { v =>
-        tab_panel(mut v, "use", id, on)
+priv fn panel(mut v: web.View<()>, id: str, on: bool, about: str, text: str, output: str) {
+    tab_panel(mut v, "use", id, on, { v =>
         para(mut v, about)
         code(mut v, if id == "embed" { "Blood" } else { "Terminal" }, text, output)
-    }
+    })
 }
 
-priv fn usage(mut v: web.View<web.NoMsg>, links: Links) {
-    v.section { v =>
-        v.class("shell")
+priv fn usage(mut v: web.View<()>, links: Links) {
+    v.section(web.Attrs { class: "shell" }) { v =>
         v.h2 { v => v.text("Try it locally") }
-        v.div { v =>
-            v.class("pick")
-            v.role("tablist")
-            v.aria_label("Examples")
+        code(mut v, "Homebrew", BREW_CMD, "")
+        v.div(web.Attrs { class: "pick", role: "tablist", label: "Examples" }) { v =>
             tab(mut v, "use", "file", "File", true)
             tab(mut v, "use", "live", "Live", false)
             tab(mut v, "use", "swap", "Switch", false)
             tab(mut v, "use", "embed", "Blood", false)
         }
         let take = replay.unified()
-        panel(mut v, "file", true, "Transcribe the [English demo](${links.install}#transcribe) with Parakeet Unified.",
+        panel(mut v, "file", true, "Transcribe the [English demo](${links.install}#transcribe) or your own 16 kHz mono WAV with Parakeet.",
             FILE_CMD, take.text)
         let output = ""
         for guess in take.guesses { output.push("${guess.text}\n") }
@@ -117,10 +99,7 @@ priv fn usage(mut v: web.View<web.NoMsg>, links: Links) {
         panel(mut v, "live", false, "[Replay a WAV](${links.install}#transcribe) at speaking speed. Partial results go to stderr and final text to stdout.", LIVE_CMD, output)
         panel(mut v, "swap", false, "[Check the v0.6.0 Python binding](${links.install}#swap), switch for one run, then [roll back](${links.install}#rollback).", SWAP_CMD, "")
         panel(mut v, "embed", false, "Feed frames to a [Blood session](${links.install}#embed). Each update replaces the last.", EMBED, "")
-        note(mut v, "For multilingual audio, try [Qwen3-ASR](${links.install}#qwen) with automatic language detection.")
-        v.a(links.install) { v =>
-            v.class("next")
-            v.text("Installation guide →")
-        }
+        note(mut v, "The first run downloads and verifies your model. Later runs work offline. Try [qwen](${links.install}#qwen) for multilingual audio or [qwen-hk](${links.install}#cantonese) for Cantonese and English.")
+        v.link(links.install, web.Attrs { class: "next" }) { v => v.text("Installation guide →") }
     }
 }

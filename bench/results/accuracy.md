@@ -1,6 +1,6 @@
 # Recognition accuracy on public speech
 
-For the release candidate, see [public accuracy across eight collections](README.md#public-accuracy). This page covers the [earlier package](README.md#earlier-package) at `22dbd1c`.
+For transcribe.blood 0.1.0 alpha, see [public accuracy across eight collections](README.md#public-accuracy). This page covers the [earlier package](README.md#earlier-package) at `22dbd1c`.
 
 **Blood and C++ returned identical text in all 48,271 comparisons.** The nine test sets contain 31,290 recordings (44.51 hours). We repeated some with other checkpoints or language settings. Status codes and reported language also matched. Five pairs stopped for repetition. We scored the partial text in all five, including four Koelony answers on short WenetSpeech-Yue recordings and one base Qwen answer on silence.
 
@@ -93,7 +93,7 @@ The [source snapshot](https://huggingface.co/datasets/AlienKevin/mixed_cantonese
 
 ### Dictation on unfamiliar recordings
 
-We replayed the first 48 of these 256 recordings in real time. C++ ran first on 24 and Blood first on the other 24. All final transcripts matched the file results in both engines, with **102/1,328 mixed errors (7.68%)**. Blood finished first in all 48 pairs. From scheduled release to the final transcript, the median and p95 were **128 and 283 ms** in Blood, **547 and 826 ms** in C++. These files lack speech-end timestamps. Those times exclude the simulated 100 ms finger-lift delay in the [short dictation table](README.md#earlier-package).
+We replayed the first 48 recordings in real time, with each engine going first on 24. Both matched their file transcripts with **102/1,328 mixed errors (7.68%)**. Blood finished first in all 48 pairs. From the last sample to final text, the median / p95 was **128 / 283 ms** for Blood and **547 / 826 ms** for C++.
 
 ## Silence and short replies
 

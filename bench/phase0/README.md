@@ -1,24 +1,22 @@
 # Short dictation on an M4 Pro
 
-These Phase 0 measurements use the original C++ engine through its Python bindings.
+We tested the original C++ engine through its Python bindings with Q8_0 weights on Metal and 48 GB of unified memory. We reloaded and warmed up each model before each run. All 3,251 paired trials, including 609 real-time replays, matched on text and status.
 
-**Qwen HK 1.7B took 327–338 ms at the median and 492–499 ms at p95** from the estimated end of speech to final text. After the simulated 100 ms release delay, the remaining wait was 227–238 ms at the median. All models ran with Q8_0 weights on Metal, with 48 GB of unified memory.
-
-The timing columns show **run 1 / run 2** in milliseconds. Each run reloaded the models and warmed up before measurement. All 3,251 paired trials, including 609 paced trials, returned identical text and recognition statuses across runs.
+Times show **run 1 / run 2** in milliseconds from the last audio sample to final text.
 
 ### Cantonese and English in one utterance
 
 | Model and hint | Median | p95 | Mixed errors | English words kept | Switches kept |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| [Qwen HK 1.7B v2.1](https://huggingface.co/koelony/Qwen3-ASR-1.7B-Cantonese-HK-GGUF) · Cantonese | 338 / 327 | 492 / 499 | 43/886 (4.85%) | 86/102 | 120/148 |
-| Qwen HK 1.7B · automatic | 365 / 363 | 497 / 548 | 43/886 (4.85%) | 86/102 | 120/148 |
-| [Qwen HK 0.6B](https://huggingface.co/koelony/Qwen3-ASR-0.6B-Cantonese-HK-GGUF) · Cantonese | 232 / 242 | 323 / 309 | 61/886 (6.88%) | 80/102 | 104/148 |
+| [Qwen HK 1.7B v2.1](https://huggingface.co/koelony/Qwen3-ASR-1.7B-Cantonese-HK-GGUF) · Cantonese | 238 / 227 | 392 / 399 | 43/886 (4.85%) | 86/102 | 120/148 |
+| Qwen HK 1.7B · automatic | 265 / 263 | 397 / 448 | 43/886 (4.85%) | 86/102 | 120/148 |
+| [Qwen HK 0.6B](https://huggingface.co/koelony/Qwen3-ASR-0.6B-Cantonese-HK-GGUF) · Cantonese | 132 / 142 | 223 / 209 | 61/886 (6.88%) | 80/102 | 104/148 |
 
 - **Keep 1.7B with the Cantonese hint** (`yue`) as the reference. Automatic mode returned identical text on all 69 mixed clips. The hint saved 26–36 ms at the median. The smaller model was faster on every clip but made 18 more errors, including `GitHub` → `Gitter`.
 - **Short phrases need special attention.** Below three seconds, 1.7B kept 16/24 English words. Across the full set it preserved 48/49 occurrences of 喺、咗、嘅、唔 and 18/20 selected names or technical terms. Six misses were `hea`. The two missed names were `Edan` → `Eden` and the spacing change `Deep Speech` → `DeepSpeech`.
 - The scorer found no empty mixed transcripts, deleted endings or inserted repetitions. With the original trailing audio, four normalized 1.7B transcripts changed and the error count rose to 47.
 
-The mixed recordings span 1.80–8.52 seconds. As separate duration checks, 1.7B took 224 / 218 ms at the median for nine short Cantonese replies and 643 / 655 ms for seven longer cases (9.28–11.92 seconds). The longer cases join two recordings from the same speaker with 200 ms of added silence.
+The mixed recordings span 1.80–8.52 seconds. In separate checks, 1.7B took 124 / 118 ms at the median for nine short Cantonese replies and 543 / 555 ms for seven longer cases (9.28–11.92 seconds). The longer cases join two recordings from the same speaker with 200 ms of added silence.
 
 ### English only
 
@@ -26,12 +24,12 @@ The mixed recordings span 1.80–8.52 seconds. As separate duration checks, 1.7B
 
 | Model and mode | Median | p95 | Word errors |
 | --- | ---: | ---: | ---: |
-| Qwen HK 1.7B · English | 347 / 316 | 567 / 576 | 9/444 (2.03%) |
-| Qwen HK 1.7B · automatic | 356 / 362 | 575 / 605 | 8/444 (1.80%) |
-| Qwen HK 0.6B · English | 234 / 226 | 364 / 390 | 10/444 (2.25%) |
-| Unified · offline | 171 / 172 | 209 / 205 | 7/444 (1.58%) |
-| Unified · 160 ms | 151 / 150 | 209 / 196 | 14/444 (3.15%) |
-| Unified · 320 ms | 154 / 153 | 207 / 203 | 10/444 (2.25%) |
+| Qwen HK 1.7B · English | 247 / 216 | 467 / 476 | 9/444 (2.03%) |
+| Qwen HK 1.7B · automatic | 256 / 262 | 475 / 505 | 8/444 (1.80%) |
+| Qwen HK 0.6B · English | 134 / 126 | 264 / 290 | 10/444 (2.25%) |
+| Unified · offline | 71 / 72 | 109 / 105 | 7/444 (1.58%) |
+| Unified · 160 ms | 51 / 50 | 109 / 96 | 14/444 (3.15%) |
+| Unified · 320 ms | 54 / 53 | 107 / 103 | 10/444 (2.25%) |
 
 For final text alone, Unified offline had the fewest errors. Streaming at 320 ms saved 17–19 ms at the median and produced the first partial text about 1.31 s from recording start. Both streaming modes only appended text. Finalization added text on 7/35 clips at 160 ms and 17/35 at 320 ms.
 
@@ -45,7 +43,7 @@ Qwen 1.7B labeled 16/35 English clips as Cantonese in automatic mode despite ret
 
 **Start with Qwen prompt processing and single-token decoding.** On mixed speech, those stages together used 77–79% of post-release time. In separate unpaced profiles, the median prompt had 70 positions and the median utterance took 13 serial steps. Across 945 steps, the two runs averaged 9.21 and 9.29 ms per step, accounting for 58–61% of total API time. These are whole-step timings. The [native decoder benchmark](../m2/README.md#matrix-and-decoder-timings) measures individual matrix products separately. For Unified offline, the encoder dominated at 69–72% of post-release time.
 
-A first end-to-end target is **300 ms median and 450 ms p95**. Compare with C++ on the same Mac, audio, weights and language setting. Match the seven reference token sequences, preserve at least 86/102 English words and keep mixed errors at or below 43. Matching the smaller model’s speed with 1.7B accuracy is the longer-term goal.
+The initial target was **200 ms median and 350 ms p95** after the last sample. Compare with C++ on the same Mac, audio, weights and language setting. Match the seven reference token sequences, preserve at least 86/102 English words and keep mixed errors at or below 43. Matching the smaller model’s speed with 1.7B accuracy is the longer-term goal.
 
 **Check for speech before accepting text.** Raw 1.7B returned text for all three digital silences, all three synthetic noise clips and five of six recording tails. One second of silence yielded `我哋嘅生活`. The 0.6B model returned text on all 12 and triggered its repetition guard on six seconds of silence.
 
@@ -65,15 +63,15 @@ Setup builds [transcribe.cpp v0.6.0](https://github.com/handy-computer/transcrib
 ### What the clock measures
 
 - Use the `live` rows for latency. The model stays loaded. Each buffering setting has a separate session and three warm-ups. Trials run one at a time in a seeded shuffle.
-- Replay uses 16 kHz mono audio and 20 ms frames. Offline inference starts at the simulated release. Unified streaming uses 5.6 seconds of left context, then 80 + 80 or 160 + 160 ms of chunk and right context.
-- `end_to_text_ms` includes the 100 ms release delay, queued input, finalization and the Python binding returning text. `ready_ms` omits only the release delay. Model loading, automatic endpoint detection, speech filtering and text insertion are excluded. Nearest-rank p95 is the fourth slowest mixed clip and second slowest English clip.
+- Replay uses 16 kHz mono audio and 20 ms frames. Offline inference starts after the last frame. Unified streaming uses 5.6 seconds of left context, then 80 + 80 or 160 + 160 ms of chunk and right context.
+- Use `ready_ms` for the wait, including queued input, finalization and the Python binding returning text. Model loading, automatic endpoint detection, speech filtering and text insertion are excluded. Nearest-rank p95 is the fourth slowest mixed clip and second slowest English clip.
 - Three unpaced repetitions, untrimmed audio, Qwen profiling and Metal diagnostics run separately. GPU time merges overlapping compute command intervals. The [process counter](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/kern/task.c#L6387-L6443) measures CPU energy only, including replay overhead.
 
 ### Inputs and scoring
 
 The [Common Voice 16.1 Cantonese subset](https://huggingface.co/datasets/hon9kon9ize/commonvoice_16_1_bert_vits2) contains 17,400 WAVs. Its [pinned transcript list](sources.txt) covers 16,182 of them. Just 87 transcripts from 51 speakers contain both Han characters and at least two consecutive Latin letters, including loanwords. We took all 87 for the mixed-language study, plus 12 short Cantonese replies. For English we took one recording per speaker from the 2,620 files in [LibriSpeech test-clean](https://www.openslr.org/12/). Both collections contain read speech. Model training overlap is unknown.
 
-We split by speaker. The **104 dictation clips** are the 69 mixed recordings from 43 evaluation speakers and 35 English recordings. We report the nine evaluation replies separately. To measure time from the last spoken word, we checked speech endings against spectrograms before recognition and trimmed or padded the audio to simulate key release 100 ms later. The [full-file tests](../swap/README.md#time-the-full-common-voice-and-librispeech-sets) use the same recordings at their original lengths alongside the rest of both collections. Controls include 1, 3 and 6 seconds of silence and seeded noise plus six one-second recording tails.
+We split by speaker. The **104 dictation clips** include 69 mixed recordings from 43 evaluation speakers and 35 English recordings. We report nine short replies separately. Before running inference, we checked each speech endpoint against a spectrogram and trimmed or padded the recording to end 100 ms later. The [full-file tests](../swap/README.md#time-the-full-common-voice-and-librispeech-sets) use the same recordings at their original lengths alongside the rest of both collections. Controls include 1, 3 and 6 seconds of silence and seeded noise plus six one-second recording tails.
 
 [Scoring](score.py) applies NFKC and case folding and ignores punctuation except internal apostrophes. Mixed error rate counts edits per reference unit, treating each Han character, English word or digit run as one unit. Traditional and Simplified characters stay distinct. A switch counts as preserved if its two neighboring units match in adjacent positions.
 

@@ -9,11 +9,11 @@ from statistics import median
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "m1"))
 from replay import SMOKE, manifest, reference
-from report import MS, TAIL_MS, distribution, read, release_ms
+from report import MS, distribution, read, release_ms
 
 
 def comparison(rows, index):
-    before, after = ([TAIL_MS + release_ms(r[i]) for r in rows] for i in (0, 1))
+    before, after = ([release_ms(r[i]) for r in rows] for i in (0, 1))
     deltas = [b - a for a, b in zip(before, after, strict=True)]
     # A speaker can have multiple clips in the evaluation set.
     speakers = defaultdict(list)

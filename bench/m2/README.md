@@ -4,18 +4,18 @@ The [native client](../native/main.blood) and the [reference client](../referenc
 
 ## Short dictation
 
-**In M2, live transcription reduced the longest waits when key release interrupted a decode. Offline decoding was slower than the reference.** Both clients scheduled partial results once per second. See [M4](../m4/README.md) for the current 400 ms schedule and verified draft tokens.
+M2 cut the longest waits when the last audio frame interrupted a preview. Offline decoding was slower than stock. Both clients scheduled partial results once per second. See [M4](../m4/README.md) for the current 400 ms schedule and verified draft tokens.
 
 The M2 comparison used the same 69 Cantonese and English recordings from 43 speakers, the Koelony HK 1.7B v2.1 Q8_0 checkpoint and the Cantonese hint. We ran stock, native, native, stock on the same 48 GB M4 Pro, with three warm-ups per pass. The second pair reverses the first pair's order.
 
-Times are **median / p95 in ms** from estimated speech end to final text. Subtract 100 ms for the wait from scheduled release. The paired change is the median of native minus stock on each recording. The two pairs repeat the same speech.
+Times are **median / p95 in ms** from the last sample to final text. Paired change is the median of native minus stock for each recording.
 
 | Mode | Pair | Stock | Native | Paired change | Native faster |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Offline | 1 | 347 / 481 | 386 / 502 | +50 | 7/69 |
-| Offline | 2 | 340 / 473 | 372 / 490 | +35 | 8/69 |
-| Live transcription | 1 | 349 / 539 | 330 / 474 | −15 | 45/69 |
-| Live transcription | 2 | 335 / 577 | 324 / 439 | −9 | 43/69 |
+| Offline | 1 | 247 / 381 | 286 / 402 | +50 | 7/69 |
+| Offline | 2 | 240 / 373 | 272 / 390 | +35 | 8/69 |
+| Live transcription | 1 | 249 / 439 | 230 / 374 | −15 | 45/69 |
+| Live transcription | 2 | 235 / 477 | 224 / 339 | −9 | 43/69 |
 
 Giving each speaker one vote yields the same conclusion. In each pair, the median change per speaker favored native for 30 of 43 speakers during live transcription and 4 of 43 offline.
 

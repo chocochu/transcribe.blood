@@ -217,7 +217,6 @@ def live_stats(rows, offline):
     final = slow["result"]
     return {
         "clips": len(rows),
-        "end_to_text_ms": distribution([TAIL_MS + x for x in waits]),
         "release_ms": distribution(waits),
         "submission_lag_ms": distribution([lag(r) for r in rows]),
         "queue_ms": distribution([queue(r) for r in rows]),

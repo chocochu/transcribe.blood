@@ -1,9 +1,5 @@
 namespace replay
 
-priv fn step(mut s: State, ms: f64, mut cmds: web.Cmds<Msg>) {
-    let _ = notice(mut s, .Frame(REQ_FRAME, web.FrameEvent { now_ms: 0.0, dt_ms: ms, dpr: 1.0, vw: 0.0, vh: 0.0, scroll_y: 0.0 }), mut cmds)
-}
-
 test "recorded runs are in order and fit their columns" {
     for i in 0u32..2u32 {
         let t = Take.get(i)
@@ -18,51 +14,55 @@ test "recorded runs are in order and fit their columns" {
 }
 
 test "a run plays once and stops" {
-    let s = State.new("0")
+    let s = init(Props { clip: "english.mp3", scrub: false })
     let cmds = web.Cmds.new<Msg>()
-    assert !notice(mut s, .Media(REQ_MOTION, false), mut cmds)
-    assert notice(mut s, .Timeout(REQ_START), mut cmds) && s.playing
+    on_mount(mut s, web.Env { motion: .Full }, mut cmds)
+    on(mut s, .AutoPlay, mut cmds)
+    assert s.playing
     let frames: u64 = 0
     while s.playing {
-        step(mut s, 16.0, mut cmds)
+        on(mut s, .Tick, mut cmds)
         frames += 1
     }
     assert frames * 16 >= 3718 && frames * 16 < 3734
-    assert !notice(mut s, .Timeout(REQ_START), mut cmds) && !s.playing
+    on(mut s, .AutoPlay, mut cmds)
+    assert !s.playing
 }
 
 test "reduced motion shows results without playing until asked" {
-    let s = State.new("0")
+    let s = init(Props { clip: "english.mp3", scrub: false })
     let cmds = web.Cmds.new<Msg>()
-    let _ = notice(mut s, .Media(REQ_MOTION, true), mut cmds)
-    assert !notice(mut s, .Timeout(REQ_START), mut cmds)
-    let _ = on(mut s, .Pick(1), web.Event.empty(), mut cmds)
+    on_mount(mut s, web.Env { motion: .Reduced }, mut cmds)
+    on(mut s, .AutoPlay, mut cmds)
+    assert !s.playing
+    on(mut s, .Pick(1), mut cmds)
     assert s.take == 1 && !s.playing
-    let _ = on(mut s, .Tap, web.Event.empty(), mut cmds)
+    on(mut s, .Tap, mut cmds)
     assert s.playing
 }
 
 test "holding past the end waits for the visitor to let go" {
-    let s = State.new("sample.mp3")
+    let s = init(Props { clip: "sample.mp3", scrub: false })
     let cmds = web.Cmds.new<Msg>()
-    let _ = on(mut s, .Press, web.Event.empty(), mut cmds)
-    for _ in 0..100 { step(mut s, 100.0, mut cmds) }
-    assert s.playing && s.held && s.clock == 3312.0
-    let _ = on(mut s, .Lift, web.Event.empty(), mut cmds)
+    on(mut s, .Press, mut cmds)
+    for _ in 0..300 { on(mut s, .Tick, mut cmds) }
+    assert s.playing && s.held && s.clock == 3312u32
+    on(mut s, .Lift, mut cmds)
     // The click that ends a press doesn't start another run.
-    assert !on(mut s, .Tap, web.Event.empty(), mut cmds)
-    while s.playing { step(mut s, 16.0, mut cmds) }
-    assert s.clock >= 3718.0
+    on(mut s, .Tap, mut cmds)
+    assert s.clock == 3312u32
+    while s.playing { on(mut s, .Tick, mut cmds) }
+    assert s.clock >= 3718u32
 }
 
 test "letting go early plays on to the end" {
-    let s = State.new("sample.mp3")
+    let s = init(Props { clip: "sample.mp3", scrub: false })
     let cmds = web.Cmds.new<Msg>()
-    let _ = on(mut s, .Press, web.Event.empty(), mut cmds)
-    step(mut s, 100.0, mut cmds)
-    let _ = on(mut s, .Lift, web.Event.empty(), mut cmds)
-    while s.playing { step(mut s, 16.0, mut cmds) }
-    assert s.clock >= 3718.0
+    on(mut s, .Press, mut cmds)
+    for _ in 0..10 { on(mut s, .Tick, mut cmds) }
+    on(mut s, .Lift, mut cmds)
+    while s.playing { on(mut s, .Tick, mut cmds) }
+    assert s.clock >= 3718u32
 }
 
 test "words fill the sound they came from" {
@@ -81,25 +81,25 @@ test "words fill the sound they came from" {
 }
 
 test "scrubbing is silent and stays within the measured interval" {
-    let s = State.new("revisions")
+    let s = init(Props { clip: "", scrub: true })
     let cmds = web.Cmds.new<Msg>()
-    init(mut s, mut cmds)
-    assert s.scrub && !s.playing && s.clock == qwen().done.to_f64() && s.clip.is_empty()
-    assert on(mut s, .Seek, web.Event.text(web.EVENT_INPUT, "2522.8"), mut cmds)
-    assert s.clock == 2523.0
-    assert on(mut s, .Jump(RELEASE), web.Event.empty(), mut cmds)
-    assert s.clock == 3312.0
-    assert on(mut s, .Seek, web.Event.text(web.EVENT_INPUT, "9000"), mut cmds)
-    assert s.clock == 3372.0
-    assert on(mut s, .Seek, web.Event.text(web.EVENT_INPUT, "-1"), mut cmds)
-    assert s.clock == 0.0 && !s.playing
+    on_mount(mut s, web.Env {}, mut cmds)
+    assert s.scrub && !s.playing && s.clock == qwen().done && s.clip.is_empty()
+    on(mut s, .Seek(ui.kit.slider_snap(2522.8, timeline()).to_u32()), mut cmds)
+    assert s.clock == 2523u32
+    on(mut s, .Jump(RELEASE), mut cmds)
+    assert s.clock == 3312u32
+    on(mut s, .Seek(ui.kit.slider_snap(9000.0, timeline()).to_u32()), mut cmds)
+    assert s.clock == 3372u32
+    on(mut s, .Seek(ui.kit.slider_snap(-1.0, timeline()).to_u32()), mut cmds)
+    assert s.clock == 0u32 && !s.playing
 }
 
 test "both models share one clip and keep their recorded results" {
-    let s = State.new("english.mp3")
+    let s = init(Props { clip: "english.mp3", scrub: false })
     let cmds = web.Cmds.new<Msg>()
     assert Take.get(s.take).tab == "Parakeet Unified"
-    assert on(mut s, .Pick(1), web.Event.empty(), mut cmds)
+    on(mut s, .Pick(1), mut cmds)
     let t = Take.get(s.take)
     assert t.tab == "Qwen3-ASR" && s.clip == "english.mp3"
     assert t.done - RELEASE == 60 && unified().done - RELEASE == 56

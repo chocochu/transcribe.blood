@@ -8,27 +8,27 @@ In these M1 runs, Qwen produced partial results on a one-second schedule. The [c
 
 **Live transcription matched every offline transcript.** Each run matched all 760 reference cases, including detected language and recognition status. Independent stock inference also matched the text and language of all 2,335 displayed partial results (1,163 and 1,172). The two runs used identical release binaries, the same M4 Pro with 48 GB of memory, and the [Phase 0 recordings and weights](../phase0/README.md#inputs-and-scoring). An earlier development run is excluded.
 
-The table shows **run 1 / run 2** in milliseconds from estimated speech end to final text. Subtract 100 ms for the wait from scheduled release. All stalls are included. The M1 and Phase 0 clients use the same inference library.
+Times show **run 1 / run 2** in milliseconds from the last sample to final text, including stalls. M1 and Phase 0 used the same inference library.
 
 | Workload | Mode | Median | p95 | Errors per run |
 | --- | --- | ---: | ---: | ---: |
-| Qwen HK 1.7B · 69 mixed clips | Offline | 329 / 320 | 508 / 465 | 43/886 |
-| | Live transcription | 353 / 333 | 654 / 562 | 43/886 |
-| Qwen HK 1.7B · 9 Cantonese replies | Offline | 212 / 207 | 297 / 237 | 1/25 |
-| | Live transcription | 220 / 199 | 296 / 321 | 1/25 |
-| Unified 0.6B · 35 English clips | Offline | 168 / 167 | 203 / 316 | 7/444 |
-| | Live transcription | 159 / 155 | 198 / 329 | 7/444 |
-| | Streaming | 147 / 142 | 202 / 177 | 10/444 |
+| Qwen HK 1.7B · 69 mixed clips | Offline | 229 / 220 | 408 / 365 | 43/886 |
+| | Live transcription | 253 / 233 | 554 / 462 | 43/886 |
+| Qwen HK 1.7B · 9 Cantonese replies | Offline | 112 / 107 | 197 / 137 | 1/25 |
+| | Live transcription | 120 / 99 | 196 / 221 | 1/25 |
+| Unified 0.6B · 35 English clips | Offline | 68 / 67 | 103 / 216 | 7/444 |
+| | Live transcription | 59 / 55 | 98 / 229 | 7/444 |
+| | Streaming | 47 / 42 | 102 / 77 | 10/444 |
 
 **Qwen.** Both modes kept 86/102 English words and 120/148 language switches on the mixed set. Every live trial showed text, first at a median 1.10 s and then about every 1.04 s. Across the two runs, 123/328 partial results retracted prior text. At release, 47/138 finals revised earlier units.
 
-On 31/138 mixed trials, the decoder was still processing audio at key release. Those trials took a median 95 ms longer than the same recordings offline. The [reference decoder](https://github.com/handy-computer/transcribe.cpp/blob/fcdf11ce393741db1bf7a84c9d3b6d74c6684866/src/arch/qwen3_asr/model.cpp#L639-L643) only checks for cancellation at entry. Other delays matter too. On `cv_10438` in run 2, the client submitted the final frame 140 ms late, waited 2 ms for the decoder and spent 408 ms in inference.
+On 31/138 mixed trials, the decoder was still processing a preview when the last audio frame arrived. Those trials took a median 95 ms longer than the same recordings offline. The [reference decoder](https://github.com/handy-computer/transcribe.cpp/blob/fcdf11ce393741db1bf7a84c9d3b6d74c6684866/src/arch/qwen3_asr/model.cpp#L639-L643) only checks for cancellation at entry. Other delays matter too. On `cv_10438` in run 2, the client submitted the final frame 140 ms late, waited 2 ms for the decoder and spent 408 ms in inference.
 
 **Unified.** Every live trial produced partial results. The first appeared after a median 1.32 s. The median gap was 162 ms. No words were retracted during 855 partial results. The final offline pass revised earlier words on 6/35 clips in each run. Keeping the streaming result saved a paired median of 8 and 12 ms but produced three more word errors. The English p95 is the second slowest clip in each run, so a few stalls can shift it substantially.
 
 **GPU cost.** Per second of mixed speech, Qwen used a median 51 / 53 ms of GPU time offline and 170 / 167 ms during live transcription. For English, Unified used 12 / 12 ms offline, 187 / 158 ms live and 186 / 158 ms in streaming mode. Both live modes used more GPU time than offline transcription.
 
-**Stalls.** Repeating the four Unified trials above 300 ms three times each reproduced one 370 ms delay. The other 11 took 154–209 ms. On three repeats of `cv_10438`, submission lag was 1–5 ms and end-to-text latency was 378–404 ms. The original results stand. The repeats show that the recordings alone do not explain the stalls.
+**Stalls.** We repeated four Unified trials over 200 ms three times each. One repeat took 270 ms and the rest took 54–109 ms. Three repeats of `cv_10438` took 278–304 ms with only 1–5 ms of submission lag. We kept all original trials.
 
 ## Reproduce
 
@@ -61,10 +61,10 @@ Run `blood --frozen test src` to test just the core without compiling C++, stagi
 - **`check`** runs without pacing. Every [Qwen reference](../phase0/reference.tsv) runs in both offline and live modes. [Unified](unified.tsv) has separate references for offline and streaming modes. Live transcription must match the offline result on every clip, including the silence and noise controls. A failed decode produces no successful result.
 - **`live`** feeds 20 ms frames on an absolute timeline. After three warm-ups, play clips in a seeded shuffle and vary mode order within each clip. Use `yue` for Cantonese and mixed speech and `en` for English. Report the [speaker-disjoint evaluation split](../phase0/README.md#inputs-and-scoring) separately by language group.
 - **`idle`** disables previews. Repeat 12 clips spread across durations in four shuffled conditions. Compare back-to-back inference, real-time replay immediately after priming, replay after a 10 s application pause, and the same pause plus decoding 100 ms of silence at recording start. The last condition buffers audio during warm-up. Other applications can still use the GPU.
-- **`pause`** is an optional live transcription test. Each of the 69 mixed or 35 English clips plays three ways. The `paced` recording starts without an added delay, `idle` follows a 10 s gap, and `wake` adds a 100 ms silence decode at recording start after the same gap. Rotate all six orders across clips. Compare first text, stable opening words and time from scheduled release to final text.
+- **`pause`** is an optional live transcription test. Each of the 69 mixed or 35 English clips plays three ways. The `paced` recording starts without an added delay, `idle` follows a 10 s gap, and `wake` adds a 100 ms silence decode at recording start after the same gap. Rotate all six orders across clips. Compare first text, stable opening words and the wait for final text.
 - **`metal`** repeats the paced workload with command-buffer timestamps enabled. Merge overlapping GPU intervals within each recording, then divide by the duration of its input audio. Three additional trials isolate the GPU cost of warming up. Only the uninstrumented `live` run supplies dictation latency.
 
-Final latency starts at the estimated end of speech and includes 100 ms until release, any input backlog, queueing and the return of the final text. For the slowest clip in each group, the report splits the wait after scheduled release into late submission, queue delay, inference and delivery. Queue delay runs from submitting the final frame to starting its decode. The idle comparison measures from submission to return. No measurement includes loading weights, detecting endpoints or inserting text.
+`release_ms` runs from when the last sample is due until the caller receives final text. The report breaks down the slowest clip in each group into late submission, queueing, inference and delivery. The idle comparison starts at submission. Both exclude loading weights, detecting endpoints and inserting text.
 
 Two clocks start when recording begins. The caller polls every 20 ms.
 

@@ -1,6 +1,6 @@
 # transcribe.blood implementation plan
 
-## v0.1 launch plan
+## Launch plan for transcribe.blood 0.1.0 alpha
 
 **Developers should be able to swap the library in a transcribe.cpp v0.6.0 app and get faster dictation with the same code, settings and GGUF files.** Ship a prebuilt macOS library and CLI for Apple Silicon. Run inference in Blood and Metal without linking transcribe.cpp or ggml.
 
@@ -8,7 +8,7 @@ The [local candidate](../packaging/INSTALL.md) covers the four checkpoints below
 
 ### Model priorities
 
-Require the four models below for v0.1, starting with Q8_0. Publish support by tested checkpoint, quantization and mode.
+Require the four models below for the alpha, starting with Q8_0. Publish support by tested checkpoint, quantization and mode.
 
 | Model | Required workflow | What to verify |
 | --- | --- | --- |
@@ -33,11 +33,11 @@ Live transcription is optional. Apps can display partial results while recording
 
 The source build supports optional [Silero voice activity detection](../native/silero/README.md) during live transcription. Keep unfiltered runs as the baseline when measuring recognition accuracy. Report missed speech separately when testing the filter.
 
-Defer the Hex adapter (M5), caption UI, HTTP server, new language bindings, full CLI flag parity and advanced batch scheduling. Speaker diarization, language ID models, turn detection and additional platforms or GPU backends can follow v0.1.
+Defer the Hex adapter (M5), caption UI, HTTP server, new language bindings, full CLI flag parity and advanced batch scheduling. Speaker diarization, language ID models, turn detection and additional platforms or GPU backends can follow the alpha.
 
 ## Dictation performance target
 
-**The target is a median under 200 ms from speech end to final text on the 48 GB M4 Pro.** The primary test uses Koelony Cantonese HK v2.1 Q8_0, a Cantonese language hint and 69 short Cantonese–English clips. The 100 ms between speech end and release leaves less than 100 ms to finish. Report the 95th percentile, accuracy, preview behavior and GPU time alongside that result.
+**The target is a median under 100 ms from the last audio sample to final text on the 48 GB M4 Pro.** The primary test uses Koelony Cantonese HK v2.1 Q8_0, a Cantonese language hint and 69 short Cantonese–English clips. Report the 95th percentile, accuracy, preview behavior and GPU time alongside that result.
 
 ## M0–M1 · Reference and sessions
 

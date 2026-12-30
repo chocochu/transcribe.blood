@@ -1,40 +1,37 @@
 # Dictation and transcription on the M4 Pro
 
-**Dictation** measures the wait for a final transcript after speech ends or you release the key. **File transcription** measures how fast an engine processes a complete recording. [Recompute the results](#reproduce) from the saved timings or see the [earlier package](#earlier-package) for historical diagnostics.
+We compared [transcribe.blood 0.1.0 alpha](#tested-package) with [transcribe.cpp v0.6.0](https://github.com/handy-computer/transcribe.cpp/tree/fcdf11ce393741db1bf7a84c9d3b6d74c6684866) on a 48 GB M4 Pro running macOS 27.3 on AC power. Both engines used Metal, the same Q8_0 weights in memory and identical 16 kHz audio. We ran one request at a time with voice activity detection off.
 
-For **multilingual Qwen3-ASR 1.7B with language detection**, see the [English dictation and full-file comparison](../m4/README.md#multilingual-qwen3-asr). The Qwen rows below use the separate Koelony HK checkpoint.
-
-We compared the [release candidate](#tested-package) at `c81a4de` with [transcribe.cpp v0.6.0](https://github.com/handy-computer/transcribe.cpp/tree/fcdf11ce393741db1bf7a84c9d3b6d74c6684866) on one 48 GB M4 Pro running macOS 27.3 on AC power. Both engines used Metal, the same resident Q8_0 weights and identical 16 kHz audio, one request at a time, with voice activity detection off.
-
-For dictation, Qwen3-ASR 1.7B (Koelony Cantonese HK v2.1, `yue`) heard 69 Cantonese–English Common Voice clips from 43 speakers. Parakeet Unified EN 0.6B (`en`) heard 35 English LibriSpeech clips from 35 speakers. Each clip was under nine seconds. We used these recordings during tuning. The [public accuracy tests](#public-accuracy) include all 104 at their original lengths.
-
-**Both engines returned identical final transcripts** in live, offline and file transcription on these clips. Each made 43 errors in 886 [mixed units](../phase0/README.md#cantonese-and-english-in-one-utterance) for Qwen (4.85%) and 7 errors in 444 words for Unified (1.58%). We scored each recording once.
+[Multilingual Qwen3-ASR](../m4/README.md#multilingual-qwen3-asr) · [Recompute results](#reproduce) · [Earlier package](#earlier-package)
 
 ## Dictation
 
-The [replay client](../m1/main.blood) sends 20 ms frames in real time. It simulates a finger lift **100 ms after estimated speech end** and includes new audio in the last frame. The timer stops when the caller receives the final transcript. It includes queueing and excludes microphone hardware, automatic endpoint detection and text insertion.
+The [client](../m1/main.blood) replays audio in 20 ms frames at speaking speed. We time the wait **from the last audio sample to final text**, including late submissions and queueing. We exclude microphone hardware, endpoint detection and text insertion.
 
-In live transcription (`.Live`), the engine works during speech and can display partial results. On release, Blood verifies Qwen’s draft tokens against the whole recording. Unified makes a fresh pass. `.Offline` defers recognition until release. Unified’s `.Stream` keeps the streaming final.
+- **Live** processes audio as it arrives. At the end, Blood verifies Qwen’s draft tokens against the full recording. Unified makes a fresh pass.
+- **Offline** waits for the whole recording before starting recognition.
+- **Streaming** keeps Unified’s streaming result and skips the final pass.
 
-From **scheduled release to the final transcript**, Qwen live took **79 / 137 ms** in Blood and 234 / 505 ms in C++ (median / p95). Unified took **57 / 100 ms** in Blood and 60 / 103 ms in C++. The table adds the 100 ms finger lift to show the wait from speech end.
-
-| [Mode](rc-live.tsv) | Blood median / p95 from speech end | C++ median / p95 from speech end | Blood faster | GPU ms per audio second, Blood / C++ |
+| [Mode](rc-live.tsv) | Blood median / p95 | C++ median / p95 | Blood faster | GPU ms per audio second, Blood / C++ |
 | --- | ---: | ---: | ---: | ---: |
-| Qwen · live | **179 / 237 ms** | 334 / 605 ms | 136/138 | 204 / 388 |
-| Unified · live | **157 / 200 ms** | 160 / 203 ms | 90/140 | 179 / 195 |
-| Qwen · offline | 288 / 453 ms | 326 / 493 ms | 124/138 | 42 / 51 |
-| Unified · offline | 177 / 219 ms | 170 / 208 ms | 48/140 | 8.5 / 10.5 |
-| Unified · streaming | 138 / 163 ms | 151 / 204 ms | 118/140 | 180 / 196 |
+| Qwen HK · live | **79 / 137 ms** | 234 / 505 ms | 136/138 | 204 / 388 |
+| Unified · live | **57 / 100 ms** | 60 / 103 ms | 90/140 | 179 / 195 |
+| Qwen HK · offline | 188 / 353 ms | 226 / 393 ms | 124/138 | 42 / 51 |
+| Unified · offline | 77 / 119 ms | 70 / 108 ms | 48/140 | 8.5 / 10.5 |
+| Unified · streaming | 38 / 63 ms | 51 / 104 ms | 118/140 | 180 / 196 |
 
-Each Qwen clip ran twice, once in each engine order. Each Unified clip ran four times. The p95 is the time by which 95% of trials finished.
+Both engines returned identical transcripts within each mode. Unified’s streaming result differed from its full pass on 29 of 35 clips. Six differences survived normalization, raising word errors from 7 to 10 in 444 words.
 
-- **Qwen live** saved a median 154.9 ms per pair. Blood finished under 200 ms from speech end on 102/138 trials, including 91/102 shorter than five seconds and 11/36 at least five seconds long. Resampling the 43 speakers as groups gave a 95% range of 171–186 ms for the median (1,999 draws, seed 1441).
-- **Unified live** saved a median 4.6 ms per pair. The saving fell from 7.6 ms in the first two passes to 1.3 ms in the repeat. **Unified offline took 6.7 ms longer per pair in Blood.**
-- **Unified streaming** changed 29 of 35 transcripts compared with the full pass. Six differences survived normalization. The streaming final made 10 word errors in 444 words, up from 7.
+### Recordings and trial order
 
-The GPU column divides total active GPU time by total audio duration in separate instrumented replays. This includes partial results, cancelled work and final recognition. GPU work overlaps speech and the wait after release.
+We used these clips during tuning. All were under nine seconds. The [public accuracy tests](#public-accuracy) include them at their original lengths.
 
-All 1,464 measured final transcripts and detected languages matched their mode-specific references. This count includes nine additional Cantonese controls. Independent stock inference on the same audio prefixes matched every displayed partial result (4,990 Blood and 4,931 C++).
+- **Qwen3-ASR 1.7B, Koelony HK v2.1** (`yue`) used 69 Cantonese–English Common Voice clips from 43 speakers, once per engine order. Both engines made 43 errors in 886 [mixed units](../phase0/README.md#cantonese-and-english-in-one-utterance) (4.85%). Resampling speakers gave a 95% range of 71–86 ms for Blood’s live median (1,999 draws, seed 1441).
+- **Parakeet Unified EN 0.6B** (`en`) used 35 English LibriSpeech clips from 35 speakers, twice per order. Both engines scored 1.58% word error in live and offline mode. Blood’s median saving per live pair fell from 7.6 ms in the first round to 1.3 ms in the repeat.
+
+GPU time comes from separate runs. It includes partial results, cancelled work and final recognition, some of which overlap with speech.
+
+All 1,464 final transcripts and language IDs matched their mode-specific references, including nine extra Cantonese controls. Independent stock inference on the same audio prefixes matched all displayed partial results (4,990 Blood and 4,931 C++).
 
 ## Transcription
 
@@ -42,33 +39,29 @@ The [C client](../swap/latency.c) starts the clock when it submits a complete re
 
 ### Full recordings
 
-We timed **20,020 original-length recordings** (26.16 hours of audio). Each pass used a fresh resident client per engine and three untimed warmups per client. We ran C++ first on a shuffled order (seed 1441), then reversed both the library order and the recording order. LibriSpeech ran for two rounds, one before Common Voice and one after it.
+Each pass used a fresh client per engine with three untimed warmups. We shuffled the recordings (seed 1441), ran C++ first, then reversed both orders. We ran LibriSpeech before and after Common Voice, for 26.16 hours of unique audio across both collections.
 
 | [Full collections](rc-full.tsv) | Files | Blood speed | C++ speed | Blood median / p95 | C++ median / p95 | Blood faster |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Qwen · Common Voice 16.1 Cantonese subset | 17,400 | 28.2× | 22.9× | 138 / 269 ms | 173 / 318 ms | 34,682/34,800 |
 | Unified · LibriSpeech test-clean | 2,620 | 121.1× | 117.3× | 49 / 132 ms | 54 / 126 ms | 7,369/10,480 |
 
-**Qwen used 18.6% less recognition time.** For 20.76 hours of Cantonese audio, the timed calls totaled 44 min 14 s in Blood and 54 min 21 s in C++ on average per pass. Blood was faster on 17,282 of 17,400 files in both orders. All 1,218 files without labels count toward speed. See [public accuracy](#public-accuracy) for scoring.
+A full pass over 20.76 hours of Common Voice took 44 min 14 s in Blood and 54 min 21 s in C++ on average. We included unlabeled recordings for speed and excluded them from [accuracy scoring](#public-accuracy).
 
 ### LibriSpeech test-clean
 
-Blood ran at 121.2× and 121.1× across the two rounds. C++ ran at 117.4× and 117.3×. The table pools all four passes.
-
-**C++ was faster on recordings of nine seconds or more.** On the 1,903 files under nine seconds, Blood ran at 109.0× and C++ at 99.6×. On the 717 longer files, Blood ran at 134.6× and C++ at 139.7×. This split is exploratory. We chose the cutoff after inspecting the initial accuracy run.
+**File length changed which engine was faster.** On the 1,903 files under nine seconds, Blood ran at 109.0× and C++ at 99.6×. On the 717 longer files, Blood ran at 134.6× and C++ at 139.7×. We chose this cutoff after inspecting the initial accuracy run.
 
 Two additional passes are outside the balanced comparison. The initial C++-first accuracy run measured 104.6× for Blood and 119.8× for C++ (186.008 and 162.364 seconds for 19,452.481 seconds of audio). A reverse pass switched to battery power during the run (118.5× and 99.9×). We repeated that pass on AC power. All runs returned the same transcripts.
 
 ### Short recordings
 
-Each of the 104 tuning clips ran four times, twice in each order. These recordings end at simulated key release.
+We ran the 104 dictation clips as complete files, twice in each engine order.
 
 | [Short files](rc-api.tsv) | Blood speed | C++ speed | Blood median / p95 | C++ median / p95 | Blood faster | Median GPU ms, Blood / C++ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Qwen | **23.8×** | 20.0× | 166 / 309 ms | 198 / 353 ms | 269/276 | 155 / 185 |
 | Unified | **106.4×** | 79.4× | 39 / 69 ms | 48 / 122 ms | 136/140 | 22 / 32 |
-
-Across four passes, Qwen processed 1,146.88 seconds in 48.244 seconds with Blood and 57.260 with C++. Unified processed 651.26 seconds in 6.119 and 8.203 seconds. The median saving per pair was 34.0 ms for Qwen and 6.0 ms for Unified.
 
 **Nine of 35 Unified calls exceeded 100 ms in the first C++ pass.** None did in the other three. We could not establish the cause. We repeated both orders for all file workloads and kept every trial. The second round began about five hours after the first. Unified’s first and second rounds ran at 104.0× and 109.0× in Blood, 67.4× and 96.7× in C++.
 
@@ -120,7 +113,7 @@ Each [timing row](rc-checkpoints.tsv) repeats **one recording** ten times in eac
 
 ## Tested package
 
-The file tests use the dylib unpacked from the arm64 archive. We also checked the packaged CLI on one Qwen and one Unified recording in file and live modes. The paced sessions used two release builds of the [same replay client](../m1/main.blood) with the [native engine](../native) or the [stock library adapter](../reference). The native replay links the matching engine source directly. We used Blood 0.0.26 with a macOS 15.0 deployment target for the candidate and 27.3 for the stock adapter.
+The main run used revision `c81a4de`. File tests used the dylib from the arm64 archive. We also checked the packaged CLI on one Qwen and one Unified recording in file and live modes. The paced sessions used two release builds of the [same replay client](../m1/main.blood) with the [native engine](../native) or the [stock library adapter](../reference). The native replay links the matching engine source directly. We used Blood 0.0.26 with a macOS 15.0 deployment target for transcribe.blood and 27.3 for the stock adapter.
 
 | Artifact | SHA-256 |
 | --- | --- |
@@ -133,11 +126,12 @@ The file tests use the dylib unpacked from the arm64 archive. We also checked th
 
 ## Reproduce
 
-From the project root, run `python3 -B bench/results/summary.py` to recompute throughput, short-clip timings and accuracy, and the two full-collection error rates. It needs no models, recordings or GPU. Add `--historical` for the [earlier package](#earlier-package). For short clips, the summary checks recording IDs, lengths and run orders. It scores the [Qwen](../phase0/reference.tsv) and [Unified](../m1/unified.tsv) transcripts against the [human labels](../phase0/clips.tsv) once per clip. The [replay](../m1/replay.py) and [C client](../swap/latency.py) check every final transcript and detected language against the frozen output for that mode before accepting a timing.
+From the project root, run `python3 -B bench/results/summary.py` to recompute throughput, short-clip timings and accuracy, and the two full-collection error rates. It needs no models, recordings or GPU. For short clips, the summary checks recording IDs, lengths and run orders. It scores the [Qwen](../phase0/reference.tsv) and [Unified](../m1/unified.tsv) transcripts against the [human labels](../phase0/clips.tsv) once per clip. The [replay](../m1/replay.py) and [C client](../swap/latency.py) check every final transcript and detected language against the frozen output for that mode before accepting a timing.
 
 ### Reading the samples
 
-- [Dictation](rc-live.tsv) starts at scheduled release. Add 100 ms to `stock_ms` or `blood_ms` for the speech-end clock. `mix` and `en` are the headline groups. `yue` adds nine Cantonese controls. `live` processes speech during capture, `offline` waits until release and `flush` keeps Unified’s streaming final. `*_previews` counts displayed partial results.
+- [Dictation](rc-live.tsv) uses `stock_ms` and `blood_ms` directly. The timer starts when the last sample is due. The [clip preparation code](../phase0/corpus.py) trims or pads the short recordings to 100 ms past estimated speech end. That audio is part of the input. We add no delay to the timings.
+- Select `mix` for Qwen HK or `en` for Unified. `yue` adds nine Cantonese controls. `flush` means streaming. `*_previews` counts displayed partial results.
 - [File calls](rc-api.tsv) use the same clips. `unified-stream` feeds a complete recording in frames as fast as possible. `*_flush_ms` covers only its last call. `*_adjacent_ms` comes from the separate alternating-client test.
 - The [full-file table](rc-full.tsv) has one row per collection and pass. Divide total `samples` by 16,000 and total `*_ms` by 1,000, then divide audio seconds by recognition seconds. Count `units` and `*_edits` once per collection. [Rerun the benchmark](../swap/README.md#time-the-full-common-voice-and-librispeech-sets) to calculate per-file percentiles or compare the same file in both orders. The individual logs include transcripts and stay local.
 - [TDT and Whisper](rc-checkpoints.tsv) include the repetition number within each order. Each repetition is a new call on the same recording.
@@ -199,40 +193,28 @@ For the paired [Common Voice and LibriSpeech runs](../swap/README.md#time-the-fu
 
 ## Earlier package
 
-The following timings, longer recordings and compatibility counts come from `22dbd1c` unless another build is named.
-
-On the same short recordings, **both uses returned identical final transcripts** for Qwen (69 clips) and Unified (35 clips) in both engines. We used these clips while tuning. For evidence beyond this set, see the [public accuracy benchmarks](accuracy.md) and [longer recordings](#longer-recordings).
-
-We compared transcribe.blood at `22dbd1c` (Blood 0.0.26) with [transcribe.cpp v0.6.0](https://github.com/handy-computer/transcribe.cpp/tree/fcdf11ce393741db1bf7a84c9d3b6d74c6684866) on one 48 GB M4 Pro running macOS 27.3 on AC power. Both used Metal, the same resident Q8_0 weights and the same 16 kHz audio, one request at a time. Qwen3-ASR 1.7B used Koelony Cantonese HK v2.1 with a Cantonese hint (`yue`). Parakeet Unified EN 0.6B used English. Compare the engines within each row. The two models heard different speech.
+These tests used the earlier `22dbd1c` build (Blood 0.0.26) and transcribe.cpp v0.6.0 on the [same Mac and short recordings](#recordings-and-trial-order). Both engines returned identical final transcripts for live dictation, offline dictation and file transcription. We used these recordings during tuning. See [public accuracy](accuracy.md) for a broader comparison.
 
 ### Dictation on 22dbd1c
 
-**Hold a shortcut, speak, then let go.** The engine works while you speak. The app can show partial results or ignore them. On release, Blood verifies Qwen’s draft tokens against the whole recording. Unified makes a fresh pass over all the audio. The clock stops when the caller receives the final transcript.
+The [same worker](../m1/main.blood) drove the [native](../native) and [C++](../reference) adapters. We ran each Qwen clip once per engine order and each Unified clip twice per order, including the [repeat after C++ stalls](#unified-repeat).
 
-| Speech | Blood median / p95 from speech end | C++ median / p95 from speech end | Final errors, both |
+| Mode | Blood median / p95 from last sample | C++ median / p95 | GPU ms per audio second, Blood / C++ |
 | --- | ---: | ---: | ---: |
-| Qwen · Cantonese–English | **187 / 251 ms** | 354 / 652 ms | 4.85% mixed |
-| Unified · English | **158 / 196 ms** | 161 / 252 ms | 1.58% word |
-
-The [test client](../m1/main.blood) sends 20 ms of audio every 20 ms and schedules release **100 ms after estimated speech end**. This fixed delay simulates lifting a finger. From scheduled release alone, Blood took **87 / 151 ms** for Qwen and **58 / 96 ms** for Unified. The p95 is the time by which 95% of trials finished. Microphone hardware, automatic speech detection and inserting text into an app are outside the clock.
-
-The same Blood worker drove both engines through the [native](../native) and [C++](../reference) adapters. Each Qwen clip ran twice in opposite engine orders. Each Unified clip ran four times, including a [repeat after stalls in C++](#unified-repeat). We kept all trials.
+| Qwen HK · live | 87 / 151 ms | 254 / 552 ms | 225 / 426 |
+| Qwen HK · offline | 210 / 376 ms | 242 / 376 ms | 47 / 61 |
+| Unified · live | 58 / 96 ms | 61 / 152 ms | 168 / 206 |
+| Unified · offline | 72 / 118 ms | 73 / 127 ms | 9 / 11 |
+| Unified · streaming | 38 / 69 ms | 51 / 107 ms | 167 / 204 |
 
 ### Transcription on 22dbd1c
 
-**Submit a recording that’s already available.** The same [C client](../swap/latency.c) calls each library once per clip, starting with the audio in memory and stopping when it retrieves the full text. The client runs as fast as possible. Model loading, reading files and printing text are outside the timer.
+The [C client](../swap/latency.c) processed complete recordings from memory. Both engines scored 4.85% mixed error on Qwen and 1.58% word error on Unified.
 
-| Short recordings | Blood speed | C++ speed | Final errors, both |
-| --- | ---: | ---: | ---: |
-| Qwen · Cantonese–English | **23.8×** | 20.0× | 4.85% mixed |
-| Unified · English | **110.4×** | 90.9× | 1.58% word |
-
-Speed is total seconds of audio divided by total seconds spent processing it. Across both run orders, Qwen processed 573.44 seconds in 24.10 seconds with Blood and 28.74 with C++. Unified processed 325.63 seconds in 2.95 and 3.58 seconds. Each file was under nine seconds. These rates describe a collection of short recordings.
-
-| Time per file | Blood median / p95 | C++ median / p95 | Blood faster | Median saving per pair |
-| --- | ---: | ---: | ---: | ---: |
-| Qwen | 166 / 291 ms | 201 / 340 ms | 138/138 | 29.9 ms |
-| Unified | 36 / 66 ms | 45 / 91 ms | 70/70 | 4.8 ms |
+| Short recordings | Blood speed | C++ speed | Blood median / p95 | C++ median / p95 | Blood faster | Median saving per pair |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Qwen HK | 23.8× | 20.0× | 166 / 291 ms | 201 / 340 ms | 138/138 | 29.9 ms |
+| Unified | 110.4× | 90.9× | 36 / 66 ms | 45 / 91 ms | 70/70 | 4.8 ms |
 
 ### Longer recordings
 
@@ -251,17 +233,15 @@ Unified's [C++ implementation](https://github.com/handy-computer/transcribe.cpp/
 
 ### Where the time goes
 
-**Qwen dictation took 187.40 ms at the median, including 87.40 ms after release.** To show an additive breakdown, we sorted 138 calls by total time for each engine and averaged the stages of the two middle calls. The parts add to the median before rounding. A median computed separately for each stage would describe different calls.
+For each engine, we sorted 138 Qwen calls by total wait and averaged the stages of the two middle calls. This preserves the median total. Taking each stage’s median separately would mix different calls.
 
 | Dictation stage | Blood | C++ |
 | --- | ---: | ---: |
-| Last word to scheduled release | 100 ms | 100 ms |
 | Wake the client and submit the last frame | 4.91 ms | 6.83 ms |
 | Wait for the worker | 0.02 ms | 0.01 ms |
 | Run final recognition | 82.45 ms | 247.19 ms |
 | Return text to the caller | 0.02 ms | 0.01 ms |
-| **After release** | **87.40 ms** | **254.04 ms** |
-| **After speech ends** | **187.40 ms** | **354.04 ms** |
+| **Last sample to final text** | **87.40 ms** | **254.04 ms** |
 
 **Inside final recognition.** A separate diagnostic run instrumented the final pass on all 69 Qwen clips. These averages describe that run and cannot be added to the median above. All 69 final transcripts matched.
 
@@ -294,23 +274,11 @@ Across the main replays, the pause test and the second speech corpus, all 7,404 
 
 - **Qwen.** With a Cantonese hint, both engines made 43 edits in 886 [mixed units](../phase0/README.md#cantonese-and-english-in-one-utterance). Both kept 86/102 English words, 18/20 names or terms and 120/148 language switches. [Silence and noise can produce text](../m2/README.md#correctness).
 - **Unified.** Dictation and transcription each made 7 errors in 444 English words. Compare each mode with [its own stock output](../m3/README.md#how-the-modes-differ).
-- **Additional mixed speech.** On [48 untrimmed recordings](../m4/README.md#check-mixed-speech-from-another-source), all 144 final transcripts matched across engines. Both made 55 edits in 806 units in each setting, including automatic language detection. We checked all 582 Blood partial results independently on stock. Release to final transcript (p50 / p95) took 479 / 742 ms in C++ and 105 / 166 ms in Blood. This check ran C++ first only. The recordings have no labeled speech endpoint.
+- **Additional mixed speech.** On [48 untrimmed recordings](../m4/README.md#check-mixed-speech-from-another-source), all 144 final transcripts matched across engines. Both made 55 edits in 806 units in each setting, including automatic language detection. We checked all 582 Blood partial results independently on stock. Last sample to final text (p50 / p95) took 479 / 742 ms in C++ and 105 / 166 ms in Blood. This check ran C++ first only. The recordings have no labeled speech endpoint.
 
 ### Work during dictation
 
-**Ignoring partial results and deferring recognition have different costs.** With `.Live`, recognition proceeds while the speaker talks even if the caller ignores partial results. With `.Offline`, the engine buffers audio and can prepare weights, but recognition begins on release. Both paths produced identical final transcripts in 138/138 Qwen pairs and 140/140 Unified pairs per engine.
-
-| Engine behavior | Blood median / p95 after speech | C++ median / p95 after speech | GPU ms per audio second, Blood / C++ |
-| --- | ---: | ---: | ---: |
-| Qwen · process during speech | 187 / 251 ms | 354 / 652 ms | 225 / 426 |
-| Qwen · wait for release | 310 / 476 ms | 342 / 476 ms | 47 / 61 |
-| Unified · process during speech | 158 / 196 ms | 161 / 252 ms | 168 / 206 |
-| Unified · wait for release | 172 / 218 ms | 173 / 227 ms | 9 / 11 |
-| Unified · keep the streaming final | 138 / 169 ms | 151 / 207 ms | 167 / 204 |
-
-Both engines schedule Qwen partial results every 400 ms when available. In Blood, processing during speech cut the median wait after release from 210 to 87 ms for Qwen and from 72 to 58 ms for Unified. GPU time includes partial results, cancelled work and final recognition. It overlaps with the wait. We did not measure battery drain.
-
-We also ran a separate Qwen pass with the caller ignoring partial results. All 69 final transcripts matched. The median wait after release was 85 ms with partial results ignored, 83 ms with them read and 217 ms with recognition deferred. The two-millisecond difference between reading and ignoring partial results is too small to interpret from one run.
+Hiding live text leaves recognition running. In a separate Qwen check, the median wait was 85 ms with previews ignored, 83 ms with them read and 217 ms with recognition deferred. All 69 transcripts matched. A single run can’t establish a two-millisecond difference.
 
 Unified can also keep the streaming final (`.Stream`). It changed the text on 29 of 35 recordings compared with a full pass. Six differed even after scoring normalization, including “Edison” becoming “Addison”. This faster option made 10 word errors instead of 7.
 
@@ -320,7 +288,7 @@ Sending a complete file to Unified in 20 ms frames as fast as possible took 412 
 
 ### Run order
 
-We repeated the transcription and streaming calls with [two warm clients](alternating.tsv), one per library. They took turns on each recording and swapped who went first on the return pass. Blood won 273/278 pairs. The first two timing columns below give the median saving per pair in the original runs. The last column shows the alternating run.
+We repeated the transcription and streaming calls with two warm clients, one per library. They took turns on each recording and swapped who went first on the return pass. Blood won 273/278 pairs. The first two timing columns below give the median saving per pair in the original runs. The last column shows the alternating run.
 
 | Workload | C++ first | Blood first | Adjacent pairs |
 | --- | ---: | ---: | ---: |
@@ -330,11 +298,9 @@ We repeated the transcription and streaming calls with [two warm clients](altern
 
 ### Qwen live transcription
 
-**94/138 replays finished under 200 ms.** The median was 190 ms with C++ first and 186 ms with Blood first. Blood saved a median 168 ms per pair. Of the 69 clips, 44 cleared 200 ms twice, six once and 19 neither time.
+The median wait was 90 ms with C++ first and 86 ms with Blood first. Resampling 43 speakers as groups (1,999 draws, seed 1441) gave a 95% range of 82–95 ms for Blood’s median.
 
-Resampling the 43 speakers as groups (1,999 draws, seed 1441) gave a central 95% range of **182–195 ms** for the median. This checks sensitivity to the speaker mix here. It cannot predict results with a different microphone, room or device. The previous build (`dfae719`) measured 193 ms at the median and 254 ms at p95. Both builds used the same Qwen graph.
-
-**Most misses were on longer clips.** Of the replays with less than five seconds of submitted audio, 89/102 finished under 200 ms. At five seconds or longer, 5/36 did. Even when the last partial result matched the final transcript exactly, 12/16 longer replays missed the target. We chose the split after seeing the timings. Duration includes the 100 ms release delay.
+Blood finished within 100 ms on 94 of 138 replays. It did so on 89/102 replays under five seconds and 5/36 longer ones. We chose that split after seeing the timings. Even with an exact preview, 12/16 longer replays missed the target.
 
 **What happens at release.** In the 25 pairs where both engines were still decoding a partial result, the median wait for final recognition to start fell from 168 ms in C++ to 4.4 ms in Blood. In the 70 pairs where both were free, Blood still saved a median 113 ms per pair. The groups contain different recordings, so the difference between them does not isolate the effect of cancellation.
 
@@ -342,30 +308,26 @@ Resampling the 43 speakers as groups (1,999 draws, seed 1441) gave a central 95%
 
 ### Unified repeat
 
-One C++ pass had 13 calls that took more than 175 ms after release. The longest took 5.44 seconds, almost entirely in inference. We could not establish the cause. We repeated both orders and kept all observations from the [initial run](live.tsv) and [repeat](unified-repeat.tsv). The slowest call in the repeat took 134 ms after release.
+Thirteen C++ calls in one pass took over 175 ms. The longest took 5.44 seconds, almost entirely in inference. We couldn’t identify the cause. We repeated both orders and kept both the initial run and the repeat. The final column gives the median change per pair.
 
-Times below start at estimated speech end. The last column gives the median change within pairs.
-
-| Dictation mode | C++ p50 / p95, ms | Blood p50 / p95, ms | Blood wins | Blood per pair |
+| Mode | C++ p50 / p95, ms | Blood p50 / p95, ms | Blood wins | Blood per pair |
 | --- | ---: | ---: | ---: | ---: |
-| Process during speech · initial | 164 / 464 | 160 / 194 | 43/70 | 2.9 ms faster |
-| Process during speech · repeat | 158 / 206 | 157 / 197 | 49/70 | 7.7 ms faster |
-| Wait for release · initial | 176 / 322 | 175 / 218 | 35/70 | 0.1 ms faster |
-| Wait for release · repeat | 171 / 208 | 167 / 219 | 39/70 | 2.5 ms faster |
-| Keep the streaming final · initial | 151 / 250 | 139 / 175 | 56/70 | 10.0 ms faster |
-| Keep the streaming final · repeat | 151 / 180 | 136 / 159 | 63/70 | 14.4 ms faster |
+| Live · initial | 64 / 364 | 60 / 94 | 43/70 | 2.9 ms faster |
+| Live · repeat | 58 / 106 | 57 / 97 | 49/70 | 7.7 ms faster |
+| Offline · initial | 76 / 222 | 75 / 118 | 35/70 | 0.1 ms faster |
+| Offline · repeat | 71 / 108 | 67 / 119 | 39/70 | 2.5 ms faster |
+| Streaming · initial | 51 / 150 | 39 / 75 | 56/70 | 10.0 ms faster |
+| Streaming · repeat | 51 / 80 | 36 / 59 | 63/70 | 14.4 ms faster |
 
-- **Processing while recording.** Blood saved 5.3 ms per pair and won 92/140. Both engines showed the first partial result at a median 1.32 s. Blood retracted text on 24/140 releases and C++ on 25/140.
-- **Waiting for release.** The engines were close to a tie. Blood won 74/140 pairs and saved 1.1 ms per pair. Its p95 was 12 ms slower in the repeat.
-- **Keeping the streaming final** saved a median 12.5 ms per pair and won 119/140.
+In live mode, the first preview appeared after a median 1.32 s in both engines. Blood retracted text on 24/140 final results and C++ on 25/140.
 
-We isolated the effect of [preparing Unified weights](preparation.tsv) on `dfae719`. Asking Metal to keep weights resident every 400 ms during offline capture saved 12.7 ms per pair against the same build without the hint, winning 59/70 pairs. We rotated all six orders of C++, Blood and Blood with preparation across six groups of clips, then reversed the sequence. Preparation performs no recognition and leaves one-shot C calls unchanged.
+We isolated the effect of preparing Unified weights on `dfae719`. Asking Metal to keep weights resident every 400 ms during offline capture saved 12.7 ms per pair against the same build without the hint, winning 59/70 pairs. We rotated all six orders of C++, Blood and Blood with preparation across six groups of clips, then reversed the sequence. Preparation performs no recognition and leaves one-shot C calls unchanged.
 
 ### Qwen after a ten-second pause
 
-[Each of 69 mixed clips](pause.tsv) ran under three conditions. We rotated all six orderings. The gap measures application inactivity. We did not measure GPU power states. First text and stable opening are measured from recording start. All three columns show medians.
+Each of 69 mixed clips ran under three conditions. We rotated all six orderings. The gap measures application inactivity. We did not measure GPU power states. First text and stable opening are measured from recording start. All three columns show medians.
 
-| Qwen live transcription | First text | Stable opening | Release to final transcript |
+| Qwen live transcription | First text | Stable opening | Last sample to final text |
 | --- | ---: | ---: | ---: |
 | Back to back | 485 ms | 1,287 ms | 81 ms |
 | After a 10 s gap | 560 ms | 1,301 ms | 82 ms |
@@ -416,7 +378,7 @@ GPU times come from separate instrumented runs. We count overlapping command buf
 
 ### Reproduce the earlier runs
 
-Use `python3 -B bench/results/summary.py --historical` for these tables. The [hardware procedure](#repeat-on-hardware) above now includes an extra round of file calls. To repeat the two additional historical diagnostics on the earlier engine, also run the following commands with a fresh output directory.
+The pre-release `22dbd1c` raw TSVs are omitted from the release tree; the [hardware procedure](#repeat-on-hardware) above covers the current candidate (`rc-live.tsv`, `rc-api.tsv`, `rc-full.tsv`). To repeat the two additional diagnostics on your own hardware, run the following commands with a fresh output directory.
 
 ```sh
 python3.13 -B bench/m4/holdout.py "$out/holdout" --live
@@ -424,11 +386,11 @@ python3.13 -B bench/m1/replay.py --native --model hk17 --out "$out/pause" pause
 python3.13 -B bench/m1/report.py "$out/pause" --model hk17 --suite pause --verify-previews
 ```
 
-The main comparisons use fresh processes in C++, Blood, Blood, C++ order. For the timing pairs in [transcription](api.tsv) and [dictation](live.tsv), `pass_id` 1 means C++ first and 2 means Blood first. These correspond to `pass` 0 and 1 in the C client logs. The C client reverses the recording order for its second pass. The dictation test keeps it fixed. We exclude warmups, pool both orders, and use nearest-rank p95. Win counts include repeats.
+The main comparisons use fresh processes in C++, Blood, Blood, C++ order. For the timing pairs, `pass_id` 1 means C++ first and 2 means Blood first. These correspond to `pass` 0 and 1 in the C client logs. The C client reverses the recording order for its second pass. The dictation test keeps it fixed. We exclude warmups, pool both orders, and use nearest-rank p95. Win counts include repeats.
 
-- In the dictation tables, `stock_ms` and `blood_ms` start at scheduled release. Add 100 ms for the estimated speech-end clock except on the untrimmed `mce` recordings. The [Unified repeat](unified-repeat.tsv) has the same columns and clip order.
+- In the dictation tables, `stock_ms` and `blood_ms` start when the last sample is due.
 - `mix` marks the primary Cantonese–English group. `yue` contains nine other Cantonese recordings. `en` contains 35 English recordings.
-- In [dictation](live.tsv), `live` processes speech during capture, `offline` waits until release and `flush` keeps the streaming final. In [transcription](api.tsv), `unified-stream` uses streaming calls.
+- In dictation tables, `live` processes speech during capture, `offline` waits until release and `flush` keeps the streaming final. In transcription tables, `unified-stream` uses streaming calls.
 - For each engine (`stock_` or `blood_`), `release_changed` marks any change from the last partial result, including appends. Only a retraction of displayed words or characters sets `release_edit`.
 - Dictation GPU measurements appear on pass 1 only. Blank cells mean the quantity was unavailable or did not apply.
 

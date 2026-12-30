@@ -220,8 +220,6 @@ def main():
                         r["gpu_intervals"] = intervals
                     if profile:
                         r["profile"] = profile[-1]
-                    if paced and group != "control":
-                        r["end_to_text_ms"] = TAIL_MS + r["ready_ms"]
                     emit(
                         kind="trial",
                         id=k,

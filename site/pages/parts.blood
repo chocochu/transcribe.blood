@@ -1,6 +1,8 @@
 /// Page frame and the small helpers every page shares.
 namespace pages
 
+priv const VERSION: str = "0.1.0 alpha"
+
 /// Addresses that depend on where the site is served from.
 pub struct Links {
     pub home: str
@@ -11,7 +13,6 @@ pub struct Links {
     pub file_trials: str
     pub file_totals: str
     pub checkpoint_trials: str
-    pub preview_trials: str
     pub css: str
     pub wasm: str
     pub audio: str
@@ -23,13 +24,12 @@ pub struct Links {
     pub icon: str
     pub font_display: str
     pub font_text: str
-    pub font_han: str
     pub share: str
     pub origin: str
 }
 
 /// Text with `code` in backticks and [labels](address) as links.
-pub fn View.rich(mut v: web.View<web.NoMsg>, s: str) {
+pub fn View.rich(mut v: web.View<()>, s: str) {
     let from: u64 = 0
     while from < s.len() {
         let at = from
@@ -43,19 +43,16 @@ pub fn View.rich(mut v: web.View<web.NoMsg>, s: str) {
         } else {
             let mid = s.find_from("](", at) ?? return
             let end = s.find_from(")", mid) ?? return
-            v.a(s[mid + 2..end].clone()) { v => v.text(s[at + 1..mid].clone()) }
+            v.link(s[mid + 2..end].clone()) { v => v.text(s[at + 1..mid].clone()) }
             from = end + 1
         }
     }
 }
 
-pub fn para(mut v: web.View<web.NoMsg>, s: str) { v.p { v => View.rich(mut v, s) } }
+pub fn para(mut v: web.View<()>, s: str) { v.p { v => View.rich(mut v, s) } }
 
-pub fn note(mut v: web.View<web.NoMsg>, s: str) {
-    v.p { v =>
-        v.class("note")
-        View.rich(mut v, s)
-    }
+pub fn note(mut v: web.View<()>, s: str) {
+    v.p(web.Attrs { class: "note" }) { v => View.rich(mut v, s) }
 }
 
 /// Use the same Blood UI theme and control metrics for all the server-rendered pages.
@@ -72,57 +69,52 @@ priv fn controls() -> str {
     css
 }
 
-priv fn button(mut v: web.View<web.NoMsg>, href: str, label: str, current: bool) {
-    v.a(href) { v =>
-        v.class("btn")
-        if current { v.aria("current", "page") }
+priv fn button(mut v: web.View<()>, href: str, label: str, current: bool) {
+    v.link(href, web.Attrs { class: "btn" }) { v =>
+        if current { v.aria(.Current("page")) }
         v.text(label)
-        v.span { v =>
-            v.aria_hidden()
-            v.text("→")
-        }
+        v.span(web.Attrs { decorative: true }) { v => v.text("→") }
     }
 }
 
 /// A fragment targeting the content opens the enclosing disclosure in the browser.
-priv fn fold(mut v: web.View<web.NoMsg>, id: str, label: str, body: (mut web.View<web.NoMsg>) -> ()) {
-    v.details { v =>
-        v.summary { v => v.text(label) }
-        v.div { v =>
-            if !id.is_empty() { v.id(id) }
-            v.class("more")
-            body(mut v)
-        }
+priv fn fold(mut v: web.View<()>, id: str, label: str, body: (mut web.View<()>) -> ()) {
+    v.el("details") { v =>
+        v.el("summary") { v => v.text(label) }
+        v.div(web.Attrs { id, class: "more" }) { v => body(mut v) }
     }
 }
 
-priv fn tab(mut v: web.View<web.NoMsg>, group: str, id: str, label: str, on: bool) {
-    v.button { v =>
-        v.type_attr("button")
-        v.id("tab-$id")
-        v.aria("controls", "panel-$id")
-        v.client_tab(group, id, on)
+priv fn tab(mut v: web.View<()>, group: str, id: str, label: str, on: bool) {
+    let tid = "tab-$id"
+    v.el("button", web.Attrs { id: tid }) { v =>
+        v.attr("type", "button")
+        v.aria(.Other("controls", "panel-$id"))
+        v.tap(.Tab { group: group.clone(), panel: id.clone(), selected: on })
         v.text(label)
     }
 }
 
-priv fn tab_panel(mut v: web.View<web.NoMsg>, group: str, id: str, on: bool) {
-    v.id("panel-$id")
-    v.aria("labelledby", "tab-$id")
-    v.tabindex("0")
-    v.client_tab_panel(group, id, on)
+priv fn tab_panel(mut v: web.View<()>, group: str, id: str, on: bool, body: (mut web.View<()>) -> ()) {
+    let pid = "panel-$id"
+    v.div(web.Attrs { id: pid, role: "tabpanel", tab: .Yes, hidden: !on }) { v =>
+        v.aria(.Other("labelledby", "tab-$id"))
+        v.attr("data-bw-panel-group", group)
+        v.attr("data-bw-panel-id", id)
+        body(mut v)
+    }
 }
 
-priv fn column_heading(mut v: web.View<web.NoMsg>, title: str, hint: str) {
-    v.th { v =>
+priv fn column_heading(mut v: web.View<()>, title: str, hint: str) {
+    v.el("th") { v =>
         v.attr("scope", "col")
         v.text(title)
-        if !hint.is_empty() { v.small { v => v.text(hint) } }
+        if !hint.is_empty() { v.el("small") { v => v.text(hint) } }
     }
 }
 
 /// Keep a flag such as --release together when a long command wraps.
-priv fn command(mut v: web.View<web.NoMsg>, text: str) {
+priv fn command(mut v: web.View<()>, text: str) {
     let start: u64 = 0
     while start < text.len() {
         let at = text.find_from(" -", start) ?? break
@@ -135,155 +127,178 @@ priv fn command(mut v: web.View<web.NoMsg>, text: str) {
     v.text(text[start..text.len()].clone())
 }
 
+/// Color Blood code by token, leaving names and calls in the default text color.
+priv fn highlighted(mut v: web.View<()>, text: str) {
+    let lexer = syntax.start("blood")
+    let spans: Vec<syntax.Span> = []
+    let first = true
+    for line in text.split("\n") {
+        if !first { v.text("\n") }
+        first = false
+        syntax.lex_line(mut lexer, line, mut spans)
+        for s in spans {
+            let part = line[s.start..s.end].clone()
+            let class = match s.tone {
+                .Keyword => "kw"
+                .StringLit => "str"
+                .Type => "ty"
+                .Punctuation | .Operator => "op"
+                _ => ""
+            }
+            if class.is_empty() { v.text(part) } else { v.span(web.Attrs { class: class }) { v => v.text(part) } }
+        }
+    }
+}
+
 /// Keep example output outside the selectable command and its copy payload.
-priv fn code(mut v: web.View<web.NoMsg>, language: str, text: str, output: str) {
-    v.div { v =>
-        v.class("cmd")
-        v.div { v =>
-            v.class("cmd__head")
+priv fn code(mut v: web.View<()>, language: str, text: str, output: str) {
+    v.div(web.Attrs { class: "cmd" }) { v =>
+        v.div(web.Attrs { class: "cmd__head" }) { v =>
             v.span { v =>
-                v.svg_el("svg") { v =>
+                v.el("svg", web.Attrs { decorative: true }) { v =>
                     v.attr("viewBox", "0 0 20 20")
-                    v.aria_hidden()
-                    v.svg_path(if language == "Blood" { "M6 5l-4 5 4 5M14 5l4 5-4 5M12 3L8 17" } else { "M3 5l5 5-5 5M10 15h7" })
+                    v.el("path") { v =>
+                        v.attr("d", if language == "Blood" { "M6 5l-4 5 4 5M14 5l4 5-4 5M12 3L8 17" } else { "M3 5l5 5-5 5M10 15h7" })
+                    }
                 }
                 v.text(language)
             }
-            v.button { v =>
-                v.type_attr("button")
-                v.class("cmd__copy")
-                v.client_copy(text, "Copied")
+            v.el("button", web.Attrs { class: "cmd__copy" }) { v =>
+                v.attr("type", "button")
+                v.tap(.Copy { text: text.clone(), done: "Copied" })
                 v.text("Copy")
             }
         }
-        v.pre { v =>
+        v.pre(web.Attrs { class: if language == "Blood" { "blood" } else { "" } }) { v =>
             v.code { v =>
-                if language == "Terminal" { command(mut v, text) } else { v.text(text) }
+                if language == "Terminal" { command(mut v, text) } else if language == "Blood" { highlighted(mut v, text) } else { v.text(text) }
             }
         }
         if !output.is_empty() {
-            v.div { v =>
-                v.class("cmd__result")
-                v.span { v =>
-                    v.class("sr")
-                    v.text("Output")
-                }
+            v.div(web.Attrs { class: "cmd__result" }) { v =>
+                v.span(web.Attrs { class: "sr" }) { v => v.text("Output") }
                 v.text(output)
             }
         }
     }
 }
 
-priv fn shell(mut v: web.View<web.NoMsg>, text: str) { code(mut v, "Terminal", text, "") }
+priv fn shell(mut v: web.View<()>, text: str) { code(mut v, "Terminal", text, "") }
 
-priv fn guide(mut v: web.View<web.NoMsg>, title: str, lead: str, sections: str, body: (mut web.View<web.NoMsg>) -> ()) {
-    v.div { v =>
-        v.class("wrap guide")
-        v.div { v =>
-            v.class("intro")
+priv fn guide(mut v: web.View<()>, title: str, lead: str, sections: str, body: (mut web.View<()>) -> ()) {
+    v.div(web.Attrs { class: "wrap guide" }) { v =>
+        v.div(web.Attrs { class: "intro" }) { v =>
             v.h1 { v => v.text(title) }
             para(mut v, lead)
-            v.nav { v =>
-                v.aria_label("On this page")
+            v.nav(web.Attrs { label: "On this page" }) { v =>
                 View.rich(mut v, sections)
             }
         }
-        v.article { v =>
-            v.class("read")
-            body(mut v)
-        }
+        v.el("article", web.Attrs { class: "read" }) { v => body(mut v) }
     }
 }
 
 /// The name across the foot of the page, each letter as loud as it likes. Widths follow the font.
-priv fn wordmark(mut v: web.View<web.NoMsg>) {
+priv fn wordmark(mut v: web.View<()>) {
     let name = "transcribe.blood"
     let widths: [u32; 16] = [57, 51, 69, 72, 69, 72, 51, 30, 78, 74, 29, 78, 30, 76, 76, 78]
     let heights: [u32; 16] = [7, 9, 13, 17, 15, 11, 9, 13, 17, 13, 13, 15, 17, 13, 11, 15]
-    v.div { v =>
-        v.class("wrap voice wordmark")
-        v.aria_hidden()
+    v.div(web.Attrs { class: "wrap voice wordmark", decorative: true }) { v =>
         for i in 0..name.len() {
-            v.svg_el("svg") { v =>
-                v.style_attr("--w:${widths[i]};--n:${heights[i]}")
-                replay.stretched<web.NoMsg>(mut v, name[i..i + 1].clone())
+            v.el("svg") { v =>
+                v.attr("style", "--w:${widths[i]};--n:${heights[i]}")
+                replay.stretched<()>(mut v, name[i..i + 1].clone())
             }
         }
     }
 }
 
 /// Header, `body` and footer. `here` is the address of the page being drawn.
-pub fn page(links: Links, here: str, title: str, about: str, body: (mut web.View<web.NoMsg>) -> ()) -> web.Document {
-    let v = web.View.new<web.NoMsg>()
-    v.a("#main") { v =>
-        v.class("skip")
-        v.text("Skip to content")
-    }
-    v.header { v =>
-        v.class("top")
-        v.div { v =>
-            v.class("wrap")
-            v.a(links.home) { v =>
-                v.class("name")
-                v.img(links.icon, "") { v =>
-                    v.width_attr("34")
-                    v.height_attr("34")
-                }
-                v.text("transcribe.blood")
-                v.span { v => v.text("v0.1 preview") }
-            }
-            v.nav { v =>
-                v.aria_label("Main")
-                v.a(links.benchmarks) { v =>
-                    if here == links.benchmarks { v.aria("current", "page") }
-                    v.text("Benchmarks")
-                }
-                button(mut v, links.install, "Install", here == links.install)
+pub fn add_page(
+    mut site: web.build.Site,
+    route: str,
+    links: Links,
+    here: str,
+    title: str,
+    about: str,
+    extra: [web.Head.Tag],
+    noindex: bool,
+    body: (mut web.View<()>) -> (),
+) {
+    let theme_bg = rgb(ui.Theme.dark().bg)
+    let inline_css = "${fonts(links)}${controls()}"
+    let canonical = if !links.origin.is_empty() && !here.is_empty() { "${links.origin}$here" } else { "" }
+    let is_bench = here == links.benchmarks
+    let social = if !links.origin.is_empty() && !here.is_empty() {
+        web.Social {
+            card: .LargeImage
+            site_name: "transcribe.blood"
+            image: if is_bench { "${links.origin}${links.benchmarks}share.png" } else { "${links.origin}${links.share}" }
+            image_width: 1200u32
+            image_height: 630u32
+            image_alt: if is_bench {
+                "Qwen3-ASR 1.7B on an M4 Pro. Median time from the last audio sample to final text was 350 ms for transcribe.cpp v0.6.0 and 93 ms for transcribe.blood $VERSION. All 70 trials matched."
+            } else {
+                "transcribe.blood. Speech to text, right on your Mac. An English transcript follows the shape of the audio waveform."
             }
         }
+    } else {
+        web.Social { site_name: "transcribe.blood" }
     }
-    v.main_el { v =>
-        v.id("main")
-        body(mut v)
+    let more: Vec<web.Head.Tag> = [web.Head.Tag { kind: "style", attrs: [], body: inline_css }]
+    for i in 0..extra.len() {
+        more.push(extra[i].clone())
     }
-    footer(mut v, links)
-
-    let h = web.Head.new(title)
-    h.description = about.clone()
-    h.theme_color = rgb(ui.Theme.dark().bg)
-    h.favicon_svg(links.icon)
-    h.preload_font(links.font_display)
-    h.preload_font(links.font_text)
-    h.stylesheet(links.css)
-    h.inline_css.push(fonts(links))
-    h.inline_css.push(controls())
-    h.og = web.OgMeta { site_name: "transcribe.blood", title: title.clone(), description: about.clone() }
-    if !links.origin.is_empty() {
-        h.canonical = "${links.origin}$here"
-        h.og.image = "${links.origin}${links.share}"
-        h.og.image_width = "1200"
-        h.og.image_height = "630"
-        h.og.image_alt = "transcribe.blood. Speech to text, right on your Mac. An English transcript follows the shape of the audio waveform."
-        if here == links.benchmarks {
-            h.og.image = "${links.origin}${links.benchmarks}share.png"
-            h.og.image_alt = "Qwen3-ASR 1.7B on an M4 Pro. Median time from key release to final text was 350 ms for transcribe.cpp and 93 ms for transcribe.blood. All 70 trials matched."
+    let head = web.Head {
+        title
+        description: about
+        canonical
+        icons: web.Icons { svg: links.icon.clone() }
+        theme_color: theme_bg
+        styles: [links.css.clone()]
+        preload_fonts: [links.font_display.clone(), links.font_text.clone()]
+        social
+        noindex
+        more
+    }
+    site.add_page(route, head, web.build.PageOptions { in_sitemap: !noindex }, { v =>
+        v.link("#main", web.Attrs { class: "skip" }) { v => v.text("Skip to content") }
+        v.header(web.Attrs { class: "top" }) { v =>
+            v.div(web.Attrs { class: "wrap" }) { v =>
+                let brand = "transcribe.blood $VERSION"
+                v.link(links.home, web.Attrs { class: "name", label: brand }) { v =>
+                    v.el("img") { v =>
+                        v.attr("src", links.icon)
+                        v.attr("alt", "")
+                        v.attr("width", "34")
+                        v.attr("height", "34")
+                    }
+                    v.text("transcribe.blood")
+                    v.span { v => v.text(VERSION) }
+                }
+                v.nav(web.Attrs { label: "Main" }) { v =>
+                    v.link(links.benchmarks) { v =>
+                        if here == links.benchmarks { v.aria(.Current("page")) }
+                        v.text("Benchmarks")
+                    }
+                    button(mut v, links.install, "Install", here == links.install)
+                }
+            }
         }
-        h.twitter = web.TwitterMeta { title: title.clone(), description: about.clone() }
-    }
-    web.Document.from_view(move h, v)
+        v.main(web.Attrs { id: "main" }) { v => body(mut v) }
+        footer(mut v, links)
+    })
 }
 
 priv fn fonts(links: Links) -> str {
     let face = "@font-face{font-display:swap;font-family:"
-    "${face}Display;src:url(${links.font_display})format(\"woff2\")}${face}Han;src:url(${links.font_han})format(\"woff2\")}${face}Text;font-weight:400 700;src:url(${links.font_text})format(\"woff2\")}"
+    "${face}Display;src:url(${links.font_display})format(\"woff2\")}${face}Text;font-weight:400 700;src:url(${links.font_text})format(\"woff2\")}"
 }
 
-priv fn footer(mut v: web.View<web.NoMsg>, links: Links) {
+priv fn footer(mut v: web.View<()>, links: Links) {
     v.footer { v =>
-        v.div { v =>
-            v.class("wrap foot")
-            v.nav { v =>
-                v.aria_label("Footer")
+        v.div(web.Attrs { class: "wrap foot" }) { v =>
+            v.nav(web.Attrs { label: "Footer" }) { v =>
                 View.rich(mut v, "[Home](${links.home}) [Install](${links.install}) [Models](${links.install}#model) [Benchmarks](${links.benchmarks})")
             }
             fold(mut v, "credits", "Credits & licenses", { v =>

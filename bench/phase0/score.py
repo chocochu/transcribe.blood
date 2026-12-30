@@ -218,10 +218,8 @@ def load_run(path):
                 raise ValueError(f"Invalid clock accounting for {r['id']}")
             if r["id"] in refs:
                 duration = int(refs[r["id"]]["end_ms"]) + TAIL_MS
-                if r["samples"] != duration * 16 or not math.isclose(
-                    r["end_to_text_ms"], r["ready_ms"] + TAIL_MS
-                ):
-                    raise ValueError(f"Invalid release timing for {r['id']}")
+                if r["samples"] != duration * 16:
+                    raise ValueError(f"Invalid sample count for {r['id']}")
     return meta, refs, trials
 
 
@@ -241,7 +239,6 @@ def summarize(rows, refs):
         "unstable": sum(len(v) > 1 for v in variants.values()),
     }
     for field in (
-        "end_to_text_ms",
         "ready_ms",
         "backlog_ms",
         "finalize_ms",
@@ -257,7 +254,7 @@ def summarize(rows, refs):
         vals = [r[field] for r in rows if r.get(field) is not None]
         if vals:
             summary[field] = round(median(vals), 2)
-            if field in ("end_to_text_ms", "ready_ms", "finalize_ms"):
+            if field in ("ready_ms", "finalize_ms"):
                 summary[field + "_p95"] = round(p95(vals), 2)
     if rows[0]["window"]:
         summary["revisions"] = sum(r["prefix_rewrites"] for r in rows)

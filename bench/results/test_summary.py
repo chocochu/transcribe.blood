@@ -35,7 +35,7 @@ class SavedTrials(unittest.TestCase):
         report = output.getvalue()
         self.assertIn("c81a4de short · 35 clips · Blood faster in 70/70 live pairs", report)
         self.assertIn("10/444 word errors", report)
-        self.assertIn("unchanged at release 50/70", report)
+        self.assertIn("unchanged at last sample 50/70", report)
         with tempfile.TemporaryDirectory() as tmp:
             sample = Path(tmp) / "paired.tsv"
 
@@ -181,7 +181,7 @@ class SavedTrials(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "times.tsv"
             path.write_text(header + first + second)
-            self.assertEqual(speaker_range(trials(path, "hk17", clips), clips), (135, 135))
+            self.assertEqual(speaker_range(trials(path, "hk17", clips), clips), (35, 35))
             for bad in (
                 "",
                 first,
@@ -256,8 +256,8 @@ class SavedTrials(unittest.TestCase):
             comparison("Live", rows, paced=True)
             comparison("Files", rows)
         self.assertIn("2/4 pairs", out.getvalue())
-        self.assertIn("250.00 / 300.00 ms from speech end", out.getvalue())
-        self.assertIn("150.00 / 200.00 ms from release", out.getvalue())
+        self.assertNotIn("from speech end", out.getvalue())
+        self.assertIn("150.00 / 200.00 ms from last sample", out.getvalue())
         self.assertIn("30.00 GPU ms/audio s", out.getvalue())
         self.assertIn("12.00 s audio / 0.600 s = 20.0×", out.getvalue())
 

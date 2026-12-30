@@ -121,7 +121,6 @@ class FixtureTests(unittest.TestCase):
                 "ready_ms": 8,
                 "backlog_ms": 3,
                 "finalize_ms": 5,
-                "end_to_text_ms": TAIL_MS + 8,
             }
             for k, r in manifest("long").items()
         ]
@@ -133,6 +132,14 @@ class FixtureTests(unittest.TestCase):
                 return load_run(report)[2]
 
             self.assertEqual(read(trials), trials)
+            # Older logs also stored a fixed speech-end estimate.
+            old = [{**r, "status": "ok", "text": "", "end_to_text_ms": TAIL_MS + 8} for r in trials]
+            stats = summarize(read(old), manifest("long"))
+            self.assertEqual(stats["ready_ms"], 8)
+            self.assertEqual(stats["ready_ms_p95"], 8)
+            self.assertNotIn("end_to_text_ms", stats)
+            with self.assertRaisesRegex(ValueError, "sample count"):
+                read([{**trials[0], "samples": trials[0]["samples"] - 1}, *trials[1:]])
             for bad in (trials[:-1], trials + trials[:1]):
                 with self.assertRaisesRegex(ValueError, "Missing, duplicate"):
                     read(bad)

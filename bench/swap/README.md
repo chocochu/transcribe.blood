@@ -63,7 +63,7 @@ By default the [runner](latency.py) starts fresh processes in stock, Blood, Bloo
 
 Use `--alternate` to check whether the time between measurements affects a result. This keeps two clients open and runs them one at a time on the same clip. The first provider alternates with each clip. The return trip reverses the whole sequence so each provider goes first once per clip. In both tests, pass 0 means stock went first, pass 1 means Blood did. Run `--gpu` separately.
 
-Each JSONL row identifies the clip, pass, provider and whether it was a warm-up. `summary.json` reports median and p95 in milliseconds, paired differences (Blood minus stock) and peak process RSS in MiB. RSS excludes some mapped pages and GPU memory. GPU time counts overlapping Metal intervals once. Use the uninstrumented run for wall time. These runs measure an app that starts processing at release. For partial results and latency from the end of speech, see [live transcription](../m4/README.md).
+Each JSONL row identifies the clip, pass, provider and whether it was a warm-up. `summary.json` reports median and p95 in milliseconds, paired differences (Blood minus stock) and peak process RSS in MiB. RSS excludes some mapped pages and GPU memory. GPU time counts overlapping Metal intervals once. Use the uninstrumented run for wall time. These runs measure an app that starts processing at release. For live previews and the wait after the last audio sample, see [live transcription](../m4/README.md).
 
 ## Measure accuracy on public data
 

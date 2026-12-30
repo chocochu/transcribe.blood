@@ -2,7 +2,7 @@
 :root {
   --red: #e81728;
   --hot: #ff737b;
-  --display: Display, Han, "Arial Black", "PingFang HK", sans-serif;
+  --display: Display, "Arial Black", "PingFang HK", sans-serif;
   --text: Text, "Helvetica Neue", Arial, "PingFang HK", "Noto Sans HK", sans-serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, "PingFang HK", monospace;
   --ease: cubic-bezier(.22, 1, .36, 1);
@@ -131,10 +131,16 @@ p code, td code { color: var(--ink); }
 .cmd__copy:hover { background: var(--border); }
 .cmd pre { padding: 20px; font: .875rem/1.68 var(--mono); white-space: pre-wrap; text-indent: 3ch hanging each-line; }
 .cmd pre code { font: inherit; }
-.cmd code span { display: inline-block; color: #ff9fa5; }
+.cmd pre:not(.blood) span { display: inline-block; color: #ff9fa5; }
+.blood .kw { color: var(--hot); }
+.blood .str { color: #ffc89b; }
+.blood .ty { color: #d9b8f0; }
+.blood .op { color: var(--muted); }
 .cmd__result { align-items: baseline; margin-top: auto; background: var(--surface); padding: 13px 20px; border-radius: 0 0 11px 11px; border-top: 1px solid var(--border); white-space: pre-line; color: #d4d4d8; font-size: .98rem; line-height: 1.6; }
 .cmd__result::before { content: "↳"; color: var(--muted); }
 .shell .cmd { min-height: 202px; margin-top: 18px; }
+.shell > .cmd { min-height: 0; margin-top: 0; }
+.shell > .cmd pre, #setup > .cmd pre { text-wrap: balance; }
 .shell .cmd pre { align-content: center; flex: 1; }
 
 /* Scrub the measured corrections */
@@ -208,7 +214,6 @@ summary:hover, summary:hover::after { color: var(--hot); }
 
 /* Each native percentile control affects just the charts in its own section. */
 .selectors { display: flex; align-items: center; gap: 16px; }
-.read [role=tablist] { margin-top: 14px; }
 .read .selectors { margin-top: 18px; }
 .read .more > .selectors:first-child { margin-top: 0; }
 .selectors .stats { flex-shrink: 0; width: fit-content; padding: 3px; }
@@ -222,22 +227,13 @@ summary:hover, summary:hover::after { color: var(--hot); }
 :has(> .selectors input[value=p50]:checked) .p95,
 :has(> .selectors input[value=p95]:checked) .p50 { display: none; }
 @container (max-width: 470px) {
-  .read [role=tablist] { gap: 8px; }
-  .read [role=tab] { flex: 1 0 auto; font-size: .94rem; padding-inline: 0; }
   .selectors { gap: 10px; }
   .selectors .stat-help { font-size: .875rem; }
   .stats label { padding-inline: 10px; font-size: .9rem; }
 }
 @container (max-width: 310px) {
-  .read [role=tab] { font-size: .86rem; }
   .selectors .stat-help { font-size: .82rem; }
   .stats label { padding-inline: 6px; }
-}
-
-/* Follow the selected clock, keeping the mode comparison open across tab changes. */
-@media (scripting: enabled) {
-  #panel-release[hidden] ~ details .modes-release,
-  #panel-speech[hidden] ~ details .modes-speech { display: none; }
 }
 
 /* Engine measurements and model support use the same Blood UI surface. */
@@ -267,15 +263,14 @@ summary:hover, summary:hover::after { color: var(--hot); }
 .metrics tbody tr:last-child .diff { border-radius: 0 0 11px; }
 .metrics .unit { white-space: nowrap; }
 .metrics .unit::before { content: " · "; }
-.metrics .brief { display: none; }
 .engine::before { content: ""; display: inline-block; width: 8px; height: 8px; vertical-align: 1px; margin-right: 6px; background: var(--red); border-radius: 50%; }
 .engine + .engine::before { background: var(--ink); }
 .meter { display: block; width: 84%; height: 5px; margin: 8px auto 0; border-radius: 4px; background: var(--border); }
 .meter::before { content: ""; display: block; border-radius: inherit; height: 100%; background: var(--red); width: var(--length); }
 .metrics td + td .meter::before { background: var(--ink); }
 @container (max-width: 670px) {
-  .metrics .brief { display: inline; }
-  .metrics .full { display: none; }
+  .engine::before { content: none; }
+  .metrics thead th.engine { font-size: .84rem; letter-spacing: -.02em; }
   .matrix th, .matrix td { padding: 12px 4px; }
   .matrix th:first-child { padding-left: 12px; }
   .matrix thead th { font-size: .92rem; }
@@ -309,19 +304,12 @@ summary:hover, summary:hover::after { color: var(--hot); }
   .meter { width: 72%; }
 }
 @container (max-width: 345px) {
+  .metrics thead th.engine { font-size: .78rem; }
   .models th:first-child { padding-left: 7px; }
   .models :is(th, td) { font-size: .9rem; }
   .models small, .models code { font-size: .78rem; }
 }
 
-.clock { margin-top: 20px; }
-.clock p { font-weight: 600; }
-.clock div { display: grid; grid-template-columns: calc(100% * var(--lift) / (var(--lift) + var(--wait))) auto; font-size: .9rem; color: var(--muted); }
-.clock div:first-of-type { margin-block: 10px 6px; border-radius: 8px; overflow: hidden; }
-.clock strong { padding: .68em 0; text-align: center; color: var(--bg); background: var(--ink); font: 400 clamp(1.05rem, 2vw, 1.4rem)/1 var(--display); }
-.clock strong + strong { color: white; background: var(--accent); }
-.clock span:nth-child(2) { grid-column: 2; grid-row: 1; justify-self: start; transform: translateX(-50%); }
-.clock span:last-child { grid-column: 2; grid-row: 1; justify-self: end; }
 .data-links { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
 .data-links a { display: flex; align-items: center; gap: 12px; padding: 0 12px; min-height: var(--control); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); font-weight: 550; font-size: .95rem; text-decoration: none; }
 .data-links a::after { content: "TSV"; letter-spacing: .04em; font-size: .7rem; color: var(--muted); }
@@ -414,7 +402,6 @@ footer { border-top: 1px solid var(--border); }
   .talk__note strong { font-size: 1.06rem; }
   .talk__note span { max-width: 113px; font-size: .8rem; line-height: 1.24; }
   .read h2 { font-size: 1.3rem; }
-  .clock div { font-size: .84rem; }
   .foot { padding-bottom: 16px; }
   .foot nav { gap: 6px 16px; }
   .wordmark { --size: 1.1vw; }
@@ -430,7 +417,7 @@ footer { border-top: 1px solid var(--border); }
   .draft + p { min-height: 3em; }
   .readout { font-size: .85rem; }
   .cmd pre { padding: 15px; font-size: .8rem; }
-  .cmd pre:has(span) { text-indent: 6ch hanging each-line; }
+  .cmd pre:not(.blood):has(span) { text-indent: 6ch hanging each-line; }
   .cmd__head, .cmd__result { padding-inline: 14px; }
   .cmd__head { padding-right: 5px; }
   .step { gap: 11px; }
@@ -467,7 +454,6 @@ footer { border-top: 1px solid var(--border); }
   .cmd pre { padding: 14px 10px; font-size: .75rem; letter-spacing: -.033em; }
   .run .change { font-size: .95rem; }
   .draft { min-height: 2.8em; }
-  .clock div { font-size: .76rem; }
   .readout { font-size: .8rem; }
   .methods > details > summary { font-size: .88rem; }
 }

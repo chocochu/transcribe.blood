@@ -18,20 +18,20 @@ The [frontend](../../native/conformer/mel.blood) computes a paired 512-point rea
 
 ## First native build
 
-The initial Blood implementation agreed with transcribe.cpp on the final text and language of every paired trial. It took about **29 ms longer offline** on the typical recording. Using the streaming result was fastest in both engines, with three more word errors than the offline final on this set.
+Both engines returned the same final text and language in every paired trial.
 
 The [English workload](../phase0/README.md) has 35 recordings and 444 reference words. Offline and live transcription made 7 word errors each (1.58% WER). Streaming mode made 10 (2.25%). Each mode uses its own frozen reference. This set is small and contains read English.
 
-Times below are **median / p95 milliseconds from estimated speech end**, including the same 100 ms until release for both engines. The final column gives the median of the 35 within-recording differences. A positive number means Blood finished later.
+Times are **median / p95 in ms** from the last sample to final text. The last column gives the median difference per recording. Positive values mean Blood finished later.
 
 | Run order | Mode | transcribe.cpp | Blood | Paired difference |
 |---|---|---:|---:|---:|
-| C++ first | Offline | 177 / 226 | 199 / 301 | +28.8 |
-| Blood first | Offline | 173 / 219 | 209 / 242 | +29.3 |
-| C++ first | Live transcription | 169 / 634 | 168 / 231 | +4.7 |
-| Blood first | Live transcription | 159 / 210 | 172 / 226 | +13.1 |
-| C++ first | Streaming | 147 / 210 | 148 / 220 | +3.2 |
-| Blood first | Streaming | 148 / 189 | 149 / 194 | +5.9 |
+| C++ first | Offline | 77 / 126 | 99 / 201 | +28.8 |
+| Blood first | Offline | 73 / 119 | 109 / 142 | +29.3 |
+| C++ first | Live transcription | 69 / 534 | 68 / 131 | +4.7 |
+| Blood first | Live transcription | 59 / 110 | 72 / 126 | +13.1 |
+| C++ first | Streaming | 47 / 110 | 48 / 120 | +3.2 |
+| Blood first | Streaming | 48 / 89 | 49 / 94 | +5.9 |
 
 Blood finished earlier offline on 4 of 35 recordings in each order. C++ took unusually long to return the final transcript in two live trials on the first pass. Both are included above. The delays did not recur on the second pass. Across matching audio prefixes, Blood took a median 7.2 and 9.3 ms longer to have the next update ready. Polling every 20 ms amplified the difference to about 19 ms on screen.
 

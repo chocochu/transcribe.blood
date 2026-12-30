@@ -14,7 +14,6 @@ fi
 
 mkdir -p target
 blood pkg fetch
-blood --frozen build replay.root -o target/replay.wasm --emit cdylib --target wasm32-unknown-unknown --opt z
+blood --frozen build replay.bw_call -o target/replay.wasm --emit cdylib --target wasm32-unknown-unknown --opt z --lto full
 blood --frozen build pages.main -o target/pages
-rm -rf dist
 target/pages dist "${1:-}" "${2:-}"

@@ -6,10 +6,12 @@ priv fn timeline() -> ui.kit.SliderSpec {
 }
 
 priv fn jump(mut v: web.View<Msg>, at: u32, back: bool, disabled: bool) {
-    v.button { v =>
-        v.type_attr("button")
-        v.aria_label(if back { "Previous change" } else { "Next change" })
-        v.disabled(disabled)
+    v.el("button",
+        key: if back { "prev" } else { "next" },
+        label: if back { "Previous change" } else { "Next change" },
+        disabled: disabled,
+    ) { v =>
+        v.attr("type", "button")
         v.on_click(.Jump(at))
         v.text(if back { "←" } else { "→" })
     }
@@ -25,14 +27,12 @@ priv fn revision_view(now: u32, mut v: web.View<Msg>) {
     let next = if i < t.guesses.len() { t.guesses[i].at } else if now < RELEASE { RELEASE } else { t.done }
     let phase = if now == t.done { "Final · ${t.done - RELEASE} ms after release" } else if now >= RELEASE { "Key released" } else if i == 0 { "Listening" } else { "Partial $i" }
     let text = if now == t.done { t.text.clone() } else if i > 0 { t.guesses[i - 1].text.clone() } else { "" }
-    v.div { v =>
-        v.class("readout")
+    v.div(class: "readout") { v =>
         v.span { v => v.text(phase) }
         v.span { v => v.text("$now ms") }
     }
-    v.p { v =>
-        v.class("draft")
-        v.aria("live", "polite")
+    v.p(class: "draft") { v =>
+        v.aria(.Live(.Polite))
         if text.is_empty() { v.text("…") }
         let words = pieces(text)
         let kept = pieces(t.text)
@@ -48,27 +48,26 @@ priv fn revision_view(now: u32, mut v: web.View<Msg>) {
     v.p { v =>
         v.text(if i == 0 { "Waiting for the first words" } else if text == t.text { "Matches the final transcript" } else { "Crossed-out words change later" })
     }
-    v.div { v =>
-        v.class("scrub")
+    v.div(class: "scrub") { v =>
         jump(mut v, previous, true, now == 0)
-        v.div { v =>
-            v.class("track")
+        v.div(class: "track") { v =>
             let ratio = ui.kit.slider_ratio(now.to_f32(), timeline())
-            v.style_attr("--played:${ratio * 100.0}%;--release:${ui.kit.slider_ratio(RELEASE.to_f32(), timeline()) * 100.0}%")
-            v.div { v =>
-                v.aria_hidden()
+            v.attr("style", "--played:${ratio * 100.0}%;--release:${ui.kit.slider_ratio(RELEASE.to_f32(), timeline()) * 100.0}%")
+            v.div(decorative: true) { v =>
                 for c in 0..LEVELS.len() {
                     if c.to_u32() * (RELEASE + TAIL_MS) >= t.done * LEVELS.len().to_u32() { break }
-                    v.el("i") { v => v.style_attr("--n:${tall(level(c.to_u32()))}") }
+                    v.el("i") { v => v.attr("style", "--n:${tall(level(c.to_u32()))}") }
                 }
             }
-            v.input { v =>
-                v.type_attr("range")
-                v.aria_label("Scrub through Qwen’s transcript")
-                v.aria("valuetext", "$now milliseconds, $phase. $text")
+            v.el("input", label: "Scrub through Qwen’s transcript") { v =>
+                v.attr("type", "range")
+                v.aria(.Other("valuetext", "$now milliseconds, $phase. $text"))
                 v.attr("max", "${t.done}")
-                v.value_prop("$now")
-                v.on_input(.Seek)
+                v.value("$now")
+                v.on(web.INPUT) { ev =>
+                    let snapped = ui.kit.slider_snap(std.num.parse_f32(ev.value) ?? 0.0, timeline()).to_u32()
+                    .Some(.Seek(snapped))
+                }
             }
         }
         jump(mut v, next, false, now == t.done)

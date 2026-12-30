@@ -1,10 +1,24 @@
-# Try transcribe.blood locally
+# Install transcribe.blood 0.1.0 alpha
 
-This local candidate targets Apple Silicon, macOS 15.0 and Metal. It includes a standalone CLI, a dynamic library and public transcribe.cpp v0.6.0 headers. Bring your own supported GGUF and 16 kHz mono WAV. The headers describe the full API. Model and operation support can be narrower.
+Use an Apple Silicon Mac with macOS 15+ and Metal 3.2. Start with a **16 kHz mono WAV**.
+
+Install the CLI with [Homebrew](https://brew.sh/).
+
+```sh
+brew install chocochu/tap/transcribe-blood
+```
+
+Transcribe an English recording with Parakeet.
+
+```sh
+transcribe -m parakeet recording.wav
+```
+
+The first run downloads the selected model. See [model options](#transcribe-a-recording) for other languages.
 
 ## Verify and unpack
 
-Start in the directory containing the archive and its trusted checksum. A checksum detects changed bytes. It does not authenticate the publisher. This package has no Developer ID or notarization guarantee.
+The full archive includes the CLI, the dynamic library and public transcribe.cpp v0.6.0 headers. Start in the directory containing the archive and its trusted checksum. A checksum detects changed bytes. It does not authenticate the publisher. This package has no Developer ID or notarization guarantee.
 
 ```sh
 archive=transcribe.blood-macos-arm64.tar.gz
@@ -13,19 +27,34 @@ shasum -a 256 -c "$archive.sha256" &&
   tar -xzf "$archive" -C "$dest" &&
   pkg="$dest/transcribe.blood-macos-arm64" &&
   (cd "$pkg" && shasum -a 256 -c SHA256SUMS) &&
-  "$pkg/bin/transcribe" --help
+  lib="$pkg/lib/libtranscribe.dylib" &&
+  export PATH="$pkg/bin:$PATH" &&
+  transcribe --help
 ```
 
-Stop on any error. Keep the folder together, including the relative links in `lib/`. No global install is needed.
+Stop on any error. Keep the folder together, including the relative links in `lib/`. This adds `transcribe` to the current terminal session only. Use the same terminal for the commands below.
 
 ## Transcribe a recording
 
-```sh
-"$pkg/bin/transcribe" -m /path/to/qwen.gguf recording.wav
-"$pkg/bin/transcribe" -m /path/to/unified.gguf --live english.wav
-```
+Choose one command for your recording. On first use, the CLI downloads the selected model from Hugging Face and verifies its SHA-256 checksum. Later runs work offline. Your audio stays on your Mac.
 
-Use the multilingual Qwen3-ASR 1.7B checkpoint for automatic language detection or pass a hint such as `-l es` for Spanish. Use Parakeet Unified EN for English. The final text goes to stdout. `--live` replays the file in real time and sends replaceable previews to stderr. Silence can produce text.
+| Speech | Command | Download |
+| --- | --- | ---: |
+| English | `transcribe -m parakeet recording.wav` | 731 MB |
+| Multilingual, automatic language detection | `transcribe -m qwen recording.wav` | 2.19 GB |
+| Cantonese and English, Koelony HK v2.1 | `transcribe -m qwen-hk -l yue recording.wav` | 2.19 GB |
+
+Add `--live` to replay the file at speaking speed. Replaceable previews go to stderr and the final transcript goes to stdout. Silence can produce text.
+
+To use your own GGUF without a download, run `transcribe -m ./model.gguf recording.wav`.
+
+### Manage downloaded models
+
+- `transcribe models list` shows sizes, download status and the cache directory.
+- `transcribe models pull qwen` downloads Qwen ahead of time and prints its path.
+- `transcribe models remove qwen` frees the space used by that cached model.
+
+The cache in `~/Library/Application Support/transcribe.blood/models` is separate from the archive.
 
 ## Switch an existing v0.6.0 app and roll back
 
@@ -33,7 +62,7 @@ Use the multilingual Qwen3-ASR 1.7B checkpoint for automatic language detection 
 2. For the stock Python binding, set the library for one process. Repeat the same command without the prefix to restore the previous provider.
 
    ```sh
-   TRANSCRIBE_LIBRARY="$pkg/lib/libtranscribe.dylib" python3 app.py
+   TRANSCRIBE_LIBRARY="$lib" python3 app.py
    python3 app.py
    ```
 
