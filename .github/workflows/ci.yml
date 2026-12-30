@@ -1,0 +1,149 @@
+name: CI
+
+on:
+  push:
+    branches: ['main']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runs_on }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS arm64
+            os: macos
+            runs_on: macos-26
+            blood_archive: blood-0.0.28-macos-arm64.tar.gz
+            blood_sha256: 67037f4b13d6e8eacfd9f320dac2a02f9f6fe393263bed06d02ba281db2d9ee1
+            python: python3
+            cli_out: .native/bin/transcribe
+            abi_out: .native/bin/libtranscribe.dylib
+          - name: Linux x86_64
+            os: linux
+            runs_on: ubuntu-24.04
+            blood_archive: blood-0.0.28-linux-x86_64.tar.gz
+            blood_sha256: 6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b
+            python: python3
+            cli_out: .native/bin/transcribe
+            abi_out: .native/bin/libtranscribe.so
+          - name: Windows x86_64
+            os: windows
+            runs_on: windows-2025
+            blood_archive: blood-0.0.28-windows-x86_64.zip
+            blood_sha256: 096ab95093b94792736121437f43f5eed7a240d14030196c126db79dd1f6aa0b
+            python: python
+            cli_out: .native/bin/transcribe.exe
+            abi_out: .native/bin/transcribe.dll
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install pinned Blood compiler
+        shell: bash
+        env:
+          BLOOD_ARCHIVE: ${{ matrix.blood_archive }}
+          BLOOD_SHA256: ${{ matrix.blood_sha256 }}
+          TARGET_OS: ${{ matrix.os }}
+        run: |
+          version=$(sed -n 's/.*toolchain: "\([0-9.]*\)".*/\1/p' workspace.blood)
+          expected="blood-$version-"
+          if [[ "$BLOOD_ARCHIVE" != "$expected"* ]]; then
+            echo "CI archive $BLOOD_ARCHIVE does not match workspace.blood toolchain $version" >&2
+            exit 1
+          fi
+          tools="$RUNNER_TEMP/blood-v$version"
+          mkdir -p "$tools"
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 "https://github.com/anomalyco/blood/releases/download/v$version/$BLOOD_ARCHIVE" -o "$BLOOD_ARCHIVE"
+          if command -v sha256sum >/dev/null 2>&1; then
+            echo "$BLOOD_SHA256  $BLOOD_ARCHIVE" | sha256sum -c -
+          else
+            echo "$BLOOD_SHA256  $BLOOD_ARCHIVE" | shasum -a 256 -c -
+          fi
+          if [[ "$BLOOD_ARCHIVE" == *.zip ]]; then
+            unzip -q "$BLOOD_ARCHIVE" -d "$tools"
+          else
+            tar -xzf "$BLOOD_ARCHIVE" -C "$tools"
+          fi
+          if [[ "$TARGET_OS" == "windows" ]]; then
+            cygpath -w "$tools" >> "$GITHUB_PATH"
+          else
+            echo "$tools" >> "$GITHUB_PATH"
+          fi
+
+      - name: Fetch locked Blood dependencies and v0.6.0 C headers
+        shell: bash
+        run: |
+          blood --version
+          blood pkg fetch
+          mkdir -p .bench/cpp
+          git clone --depth 1 --branch v0.6.0 https://github.com/handy-computer/transcribe.cpp.git .bench/cpp/source
+          ref=fcdf11ce393741db1bf7a84c9d3b6d74c6684866
+          if [[ "$(git -C .bench/cpp/source rev-parse HEAD)" != "$ref" ]]; then
+            echo "Expected transcribe.cpp v0.6.0 at $ref" >&2
+            exit 1
+          fi
+
+      - name: Check, lint, and run Blood tests
+        shell: bash
+        env:
+          TARGET_OS: ${{ matrix.os }}
+        run: |
+          blood --frozen check
+          blood --frozen lint
+          if [[ "$TARGET_OS" == "macos" ]]; then
+            # Hosted macOS runners expose paravirtual Metal GPUs that do not match Apple Silicon compute.
+            blood --frozen test src cmd abi native/weights native/silero native/tiny native/engine
+          else
+            # Non-macOS runs automatically skip @target(os: "macos") GPU tests.
+            blood --frozen test
+          fi
+
+      - name: Build CLI and C ABI library with native ABI tests
+        shell: bash
+        env:
+          TARGET_OS: ${{ matrix.os }}
+          PYTHON: ${{ matrix.python }}
+          CLI_OUT: ${{ matrix.cli_out }}
+          ABI_OUT: ${{ matrix.abi_out }}
+          MACOSX_DEPLOYMENT_TARGET: '15.0'
+        run: |
+          mkdir -p .native/bin
+          BLOOD_CPU=generic blood --frozen build asr.main --release --offline -o "$CLI_OUT"
+          BLOOD_CPU=generic TRANSCRIBE_ABI_TESTS=1 "$PYTHON" -B abi/build.py "$ABI_OUT"
+
+          if [[ "$TARGET_OS" == "macos" ]]; then
+            bash packaging/check_seal.sh "$CLI_OUT" "$ABI_OUT"
+            # Also exercise the two-library --emit cdylib path used on Windows.
+            BLOOD_CPU=generic TRANSCRIBE_ABI_TESTS=1 "$PYTHON" -B abi/build.py --runtime cdylib .native/cdylib/libtranscribe.dylib
+          elif [[ "$TARGET_OS" == "linux" ]]; then
+            count=$(nm -D --defined-only "$ABI_OUT" | awk '$2 == "T" && $3 ~ /^transcribe_/ { n++ } END { print n + 0 }')
+            leaked=$(nm -D --defined-only "$ABI_OUT" | awk '$2 == "T" && $3 ~ /^(tb_|blood_)/ { print $3 }')
+            echo "Linux exported transcribe_* symbols: $count"
+            [[ "$count" -eq 171 ]]
+            [[ -z "$leaked" ]]
+            readelf -d "$ABI_OUT" | grep -F 'libtranscribe.so.0.6'
+          else
+            test -f .native/bin/transcribe.dll
+            test -f .native/bin/transcribe.lib
+            test -f .native/bin/transcribe_runtime.dll
+            if command -v llvm-readobj >/dev/null 2>&1; then
+              count=$(llvm-readobj --coff-exports .native/bin/transcribe.dll | grep -c 'Name: transcribe_')
+              echo "Windows exported transcribe_* symbols: $count"
+              [[ "$count" -eq 171 ]]
+            fi
+          fi
