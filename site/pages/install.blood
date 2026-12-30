@@ -7,7 +7,7 @@ pub fn add_install(mut site: web.build.Site, links: Links) {
         links,
         links.install,
         "Install | transcribe.blood",
-        "Install transcribe.blood $VERSION on Apple Silicon, transcribe a WAV with Parakeet or Qwen3-ASR, manage offline models or switch a transcribe.cpp v0.6.0 app.",
+        "Install transcribe.blood $VERSION on Apple Silicon, transcribe a WAV with Parakeet, Qwen3-ASR or Cohere, manage offline models or switch a transcribe.cpp v0.6.0 app.",
         [],
         false,
         { v =>
@@ -95,7 +95,7 @@ priv fn checkpoint(mut v: web.View<()>, model: str, language: str, argument: str
 priv fn transcribe_file(mut v: web.View<()>, links: Links) {
     v.section(web.Attrs { id: "model" }) { v =>
         step_title(mut v, "2", "Choose a model")
-        para(mut v, "Start with `parakeet` for English (731 MB). Use `qwen` for automatic language detection or `qwen-hk` for Cantonese mixed with English (2.19 GB each).")
+        para(mut v, "Start with `parakeet` for English (731 MB). Use `qwen` for automatic language detection or `qwen-hk` for Cantonese mixed with English (2.19 GB each). `cohere-nano` is fast in 14 languages (528 MB), and [TinyASR](${links.cli}#models) is the smallest download (33–41 MB).")
         para(mut v, "The first run downloads your chosen model from Hugging Face and verifies its SHA-256 checksum. Later runs work offline. Your audio stays on your Mac.")
         fold(mut v, "downloads", "Manage model downloads", { v =>
             para(mut v, "Check download sizes and see which models are installed.")
@@ -108,12 +108,12 @@ priv fn transcribe_file(mut v: web.View<()>, links: Links) {
             para(mut v, "Pass a local path instead of a model name to skip the download. Replace `./model.gguf` and `recording.wav` with your files.")
             shell(mut v, "transcribe -m ./model.gguf recording.wav")
         })
-        fold(mut v, "checkpoints", "Compare Q8_0 checkpoints", { v =>
+        fold(mut v, "checkpoints", "Compare models", { v =>
             para(mut v, "Pass the name or a local file path to `-m`. Download TDT and Whisper manually. Each model has its own terms.")
-            v.el("table", web.Attrs { class: "matrix models", label: "Tested Q8_0 models and mode support" }) { v =>
+            v.el("table", web.Attrs { class: "matrix models", label: "Tested models and mode support" }) { v =>
                 v.el("thead") { v =>
                     v.el("tr") { v =>
-                        column_heading(mut v, "Q8_0 model", "Name or path")
+                        column_heading(mut v, "Model", "Name or path")
                         column_heading(mut v, "Dictation", "Live")
                         column_heading(mut v, "Files", "Recorded")
                     }
@@ -122,11 +122,17 @@ priv fn transcribe_file(mut v: web.View<()>, links: Links) {
                     checkpoint(mut v, "[Parakeet Unified EN 0.6B]($UNIFIED_URL)", "English", "parakeet", true)
                     checkpoint(mut v, "[Qwen3-ASR 1.7B]($QWEN_URL)", "Multilingual", "qwen", true)
                     checkpoint(mut v, "[Qwen3-ASR · Koelony HK v2.1]($HK_URL)", "Cantonese + English", "qwen-hk", true)
+                    checkpoint(mut v, "[Parakeet Ultra 0.6B]($ULTRA_URL)", "25 European languages", "parakeet-ultra", false)
+                    checkpoint(mut v, "[Cohere Transcribe 2 Nano]($COHERE_NANO_URL)", "14 languages", "cohere-nano", false)
+                    checkpoint(mut v, "[Cohere Transcribe 2]($COHERE_URL)", "14 languages", "cohere", false)
+                    checkpoint(mut v, "[TinyASR]($TINY_URL) on the CPU", "Cantonese", "tinyasr-yue", true)
+                    checkpoint(mut v, "[TinyASR]($TINY_URL) on the CPU", "English, Russian, Ukrainian", "tinyasr-en-ru-uk", true)
+                    checkpoint(mut v, "[TinyASR]($TINY_URL) on the CPU", "English, Spanish, Italian, Portuguese", "tinyasr-en-es-it-pt", true)
                     checkpoint(mut v, "[Parakeet TDT 0.6B v3]($TDT_URL)", "Multilingual", "./tdt.gguf", false)
                     checkpoint(mut v, "[Whisper base]($WHISPER_URL)", "Multilingual", "./whisper.gguf", false)
                 }
             }
-            note(mut v, "Qwen requests a new preview every 400 ms. Unified uses 160 ms chunks with 160 ms of lookahead. Whisper supports multiple windows. The source build also accepts additional Whisper (`tiny` through `large-v3-turbo`, including `.en`) and Parakeet RNN-T/TDT variants in `Q8_0`/`F16`/`F32`; parity and benchmarks cover the verified checkpoints above.")
+            note(mut v, "Qwen requests a new preview every 400 ms. Unified uses 160 ms chunks with 160 ms of lookahead. Whisper supports multiple windows. GGUF models above are `Q8_0`. The source build also accepts additional Whisper (`tiny` through `large-v3-turbo`, including `.en`) and Parakeet RNN-T/TDT variants in `Q8_0`/`F16`/`F32`; the [benchmarks](${links.benchmarks}) cover Qwen, Unified, TDT and Whisper base.")
         })
     }
     v.section(web.Attrs { id: "transcribe" }) { v =>
@@ -190,10 +196,10 @@ priv fn swap(mut v: web.View<()>) {
     fold(mut v, "compatibility", "Compatibility and test coverage", { v =>
         v.el("table", web.Attrs { class: "matrix", label: "C ABI compatibility and limits" }) { v =>
             v.el("tbody") { v =>
-                fact_row(mut v, "Backend", "Local Blood + Metal (no `transcribe.cpp` or `ggml`); batches run serially; Parakeet predictor uses 1 CPU thread")
+                fact_row(mut v, "Backend", "Local Blood + Metal (no `transcribe.cpp` or `ggml`); TinyASR runs on up to 4 CPU threads; batches run serially")
                 fact_row(mut v, "KV cache & streaming", "Qwen requires default or F16 KV cache; only Unified streams through the C API")
-                fact_row(mut v, "Timestamps", "Parakeet token times & Whisper segment times (`TRANSCRIBE_TIMESTAMPS_NONE` for CLI parity)")
-                fact_row(mut v, "Client checks", "33 swap/rollback cases across C, Python, TypeScript, Rust & Swift; upstream Python suite 187 pass / 47 skip / 25 fail (CPU-only or unsupported models)")
+                fact_row(mut v, "Timestamps", "Parakeet token times, TinyASR word times, Whisper & Cohere segment times (`TRANSCRIBE_TIMESTAMPS_NONE` for CLI parity)")
+                fact_row(mut v, "Client checks", "33 swap/rollback cases across C, Python, TypeScript, Rust & Swift; upstream Python suite 187 pass / 47 skip / 25 fail (CPU-only or unsupported models), run with 0.1.0")
             }
         }
     })
@@ -215,6 +221,10 @@ priv fn embed(mut v: web.View<()>, links: Links) {
 priv const QWEN_URL: str = "https://huggingface.co/handy-computer/Qwen3-ASR-1.7B-gguf/blob/0e0a596e3959c3f3f2ab7d443a5b6f0f4a4bba6f/Qwen3-ASR-1.7B-Q8_0.gguf"
 priv const HK_URL: str = "https://huggingface.co/koelony/Qwen3-ASR-1.7B-Cantonese-HK-GGUF/blob/13ada9659b14a04e85dd1ac5ec9759f151464019/transcribe-cpp/Qwen3-ASR-1.7B-Cantonese-HK-transcribe-cpp-Q8_0.gguf"
 priv const UNIFIED_URL: str = "https://huggingface.co/handy-computer/parakeet-unified-en-0.6b-gguf/blob/843b1b175ace04f5a89d379c79e2518c0d065b25/parakeet-unified-en-0.6b-Q8_0.gguf"
+priv const ULTRA_URL: str = "https://huggingface.co/handy-computer/parakeet-ultra-gguf/blob/a1539be1b849ea7463b88343e5277b373d0c4ea9/parakeet-ultra-Q8_0.gguf"
+priv const COHERE_NANO_URL: str = "https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf/blob/e964315c3683c5c767418452ccce0819f455ac11/cohere-transcribe-2.0-nano-Q8_0.gguf"
+priv const COHERE_URL: str = "https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf/blob/c5ee570b152bafdede71a08da15a10526d889209/cohere-transcribe-2.0-Q8_0.gguf"
+priv const TINY_URL: str = "https://huggingface.co/TelegramMessenger/TinyASR/tree/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models"
 priv const TDT_URL: str = "https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v3-gguf/blob/d8d8c32cb2017c57e5307767343e97870f8a7f53/parakeet-tdt-0.6b-v3-Q8_0.gguf"
 priv const WHISPER_URL: str = "https://huggingface.co/handy-computer/whisper-base-gguf/blob/42fcd2077de47c36d779309e0e91b76ec620f56d/whisper-base-Q8_0.gguf"
 

@@ -1,7 +1,9 @@
 /// Page frame and the small helpers every page shares.
 namespace pages
 
-priv const VERSION: str = "0.1.0 alpha"
+priv const VERSION: str = "0.2.0 alpha"
+/// The release the benchmark pages describe.
+priv const MEASURED: str = "0.1.0 alpha"
 priv const REPOSITORY: str = "https://github.com/chocochu/transcribe.blood"
 
 /// Addresses that depend on where the site is served from.
@@ -239,7 +241,7 @@ pub fn add_page(
             image_width: 1200u32
             image_height: 630u32
             image_alt: if is_bench {
-                "Qwen3-ASR 1.7B on an M4 Pro. Median time from the last audio sample to final text was 350 ms for transcribe.cpp v0.6.0 and 93 ms for transcribe.blood $VERSION. All 70 trials matched."
+                "Qwen3-ASR 1.7B on an M4 Pro. Median time from the last audio sample to final text was 350 ms for transcribe.cpp v0.6.0 and 93 ms for transcribe.blood $MEASURED. All 70 trials matched."
             } else {
                 "transcribe.blood. Speech to text, right on your Mac. An English transcript follows the shape of the audio waveform."
             }

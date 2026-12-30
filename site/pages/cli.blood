@@ -60,8 +60,8 @@ priv fn cli_flags(mut v: web.View<()>) {
                 }
             }
             v.el("tbody") { v =>
-                kv_row(mut v, "`-m, --model <MODEL>`", "Required", "Catalog name (`parakeet`, `qwen`, `qwen-hk`) or local `.gguf` path. Any value containing `/` or `.`, or matching an existing file, opens directly as a local path.")
-                kv_row(mut v, "`-l, --language <CODE>`", "Default: auto", "ISO language hint such as `en`, `yue`, `es`, `fr` or `auto` for automatic detection.")
+                kv_row(mut v, "`-m, --model <MODEL>`", "Required", "[Catalog name](#models) such as `parakeet`, or a local `.gguf` or TinyASR pack. Any value containing `/` or `.`, or matching an existing file, opens directly as a local path.")
+                kv_row(mut v, "`-l, --language <CODE>`", "Default: auto", "ISO language hint such as `en`, `yue`, `es`, `fr` or `auto` for automatic detection. Required for TinyASR packs with several languages.")
                 kv_row(mut v, "`--live`", "Optional", "Replay the WAV at speaking speed in 20 ms frames, printing replaceable partial transcripts to `stderr` and the final transcript to `stdout`.")
                 kv_row(mut v, "`--vad <PATH>`", "Requires --live", "Silero VAD v6.2 GGUF (up to 64 MiB). Runs on CPU; skips GPU recognition and prints an empty final if no speech is detected.")
                 kv_row(mut v, "`<FILE>`", "Required", "Path to a non-empty 16 kHz mono PCM WAV file. One file per invocation.")
@@ -97,12 +97,18 @@ priv fn cli_models(mut v: web.View<()>, links: Links) {
             }
             v.el("tbody") { v =>
                 kv_row(mut v, "`parakeet`", "731 MB", "Parakeet Unified English 0.6B (`Q8_0`) · live & file")
+                kv_row(mut v, "`parakeet-ultra`", "740 MB", "Parakeet Ultra 0.6B (`Q8_0`) · file, 25 European languages")
                 kv_row(mut v, "`qwen`", "2.19 GB", "Qwen3-ASR 1.7B multilingual (`Q8_0`) · live & file, auto language")
                 kv_row(mut v, "`qwen-hk`", "2.19 GB", "Koelony Qwen3-ASR 1.7B Cantonese HK v2.1 (`Q8_0`) · live & file")
+                kv_row(mut v, "`cohere-nano`", "528 MB", "Cohere Transcribe 2 Nano (`Q8_0`) · file, 14 languages, fast")
+                kv_row(mut v, "`cohere`", "2.35 GB", "Cohere Transcribe 2 (`Q8_0`) · file, 14 languages")
+                kv_row(mut v, "`tinyasr-yue`", "41 MB", "TinyASR Cantonese · live & file, on the CPU")
+                kv_row(mut v, "`tinyasr-en-ru-uk`", "35 MB", "TinyASR English, Russian, Ukrainian · live & file, on the CPU, needs `-l`")
+                kv_row(mut v, "`tinyasr-en-es-it-pt`", "33 MB", "TinyASR English, Spanish, Italian, Portuguese · live & file, on the CPU, needs `-l`")
             }
         }
         shell(mut v, "transcribe models list\ntranscribe models pull qwen\ntranscribe -m ./local-model.gguf recording.wav")
-        note(mut v, "Passing a local GGUF path works fully offline with any supported architecture, including [Parakeet TDT and Whisper](${links.install}#checkpoints).")
+        note(mut v, "TinyASR sizes include the 1 MB Silero voice detector it needs. Passing a local GGUF path works fully offline with any supported architecture, including [Parakeet TDT and Whisper](${links.install}#checkpoints).")
     }
 }
 
@@ -122,7 +128,7 @@ priv fn cli_audio(mut v: web.View<()>) {
 priv fn cli_live(mut v: web.View<()>, links: Links) {
     v.section(web.Attrs { id: "live" }) { v =>
         v.h2 { v => v.text("Live replay & Silero VAD") }
-        para(mut v, "`--live` feeds 20 ms chunks at real-time pace so you can test dictation behavior from a recorded WAV. Supported with `parakeet`, `qwen` and `qwen-hk`.")
+        para(mut v, "`--live` feeds 20 ms chunks at real-time pace so you can test dictation behavior from a recorded WAV. Supported with `parakeet`, `qwen`, `qwen-hk` and TinyASR.")
         v.el("table", web.Attrs { class: "matrix kv", label: "Live replay and VAD behavior" }) { v =>
             v.el("thead") { v =>
                 v.el("tr") { v =>

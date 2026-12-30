@@ -238,7 +238,7 @@ priv fn size_row(mut v: web.View<()>, item: str, detail: str, blood_bytes: u64, 
 
 priv fn footprint_table(mut v: web.View<()>) {
     para(mut v, "Sizes exclude model weights and macOS system libraries.")
-    measurements(mut v, .Size, VERSION, "Download and binary sizes on Apple Silicon", { v =>
+    measurements(mut v, .Size, MEASURED, "Download and binary sizes on Apple Silicon", { v =>
         size_row(mut v, "Download", ".tar.gz", CLI_DOWNLOAD_BYTES, "[Homebrew CLI]($CLI_RELEASE)", 2_823_711, "[Libraries only](https://github.com/handy-computer/transcribe.cpp/releases/tag/v0.6.0)")
         size_row(mut v, "CLI", "Built from source", 1_668_583, "1 binary", 10_674_104, "CLI + 5 dylibs")
         size_row(mut v, "C library", "Built from source", 1_164_376, "1 dylib", 10_509_448, "5 dylibs")
@@ -255,14 +255,14 @@ priv fn footprint(mut v: web.View<()>) {
 
 priv fn full_files(mut v: web.View<()>) {
     para(mut v, "We processed 26.16 hours one file at a time. Speed is audio duration divided by processing time.")
-    measurements(mut v, .File, VERSION, "Complete collections at original recording lengths", { v =>
+    measurements(mut v, .File, MEASURED, "Complete collections at original recording lengths", { v =>
         speed_row(mut v, unified().name, "LibriSpeech clean · 2,620 files", 121.1, 117.3, true)
         speed_row(mut v, qwen_hk().name, "Common Voice · 17,400 files", 28.2, 22.9, true)
     })
 }
 
 priv fn dictation_chart(mut v: web.View<()>) {
-    measurements(mut v, .Wait, VERSION, "Time from the last audio sample to final text", { v =>
+    measurements(mut v, .Wait, MEASURED, "Time from the last audio sample to final text", { v =>
         for pair in [qwen_base(), unified(), qwen_hk()] {
             latency(mut v, pair.name, pair.sample, pair.blood.p50, pair.blood.p95, pair.cpp.p50, pair.cpp.p95, true)
         }
@@ -276,12 +276,12 @@ pub fn add_benchmarks(mut site: web.build.Site, links: Links) {
         links,
         links.benchmarks,
         "Benchmarks | transcribe.blood",
-        "Compare dictation latency, transcription speed and accuracy for transcribe.blood $VERSION and transcribe.cpp v0.6.0 on an M4 Pro.",
+        "Compare dictation latency, transcription speed and accuracy for transcribe.blood $MEASURED and transcribe.cpp v0.6.0 on an M4 Pro.",
         [],
         false,
         { v =>
             guide(mut v, "Benchmarks",
-                "transcribe.blood $VERSION and transcribe.cpp v0.6.0 ran on the same M4 Pro with identical audio and weights. Voice activity detection was off.",
+                "transcribe.blood $MEASURED and transcribe.cpp v0.6.0 ran on the same M4 Pro with identical audio and weights. Voice activity detection was off.",
                 "[Dictation](#dictation) [Transcription](#transcription) [Size](#footprint) [Longer files](#longer) [Accuracy](#accuracy) [Raw data](#repeat)",
                 { v =>
                     dictation(mut v)
@@ -303,7 +303,7 @@ priv fn dictation(mut v: web.View<()>) {
         dictation_chart(mut v)
         fold(mut v, "qwen-english", "Qwen3-ASR on new speakers and longer recordings", { v =>
             para(mut v, "LibriSpeech test-other uses new speakers. The Earnings22 excerpts come from six calls.")
-            measurements(mut v, .Wait, VERSION, "Qwen3-ASR · final text after the last sample", { v =>
+            measurements(mut v, .Wait, MEASURED, "Qwen3-ASR · final text after the last sample", { v =>
                 latency(mut v, "LibriSpeech other", "33 clips · 2–9 s", 77, 129, 354, 724, false)
                 latency(mut v, "Earnings22", "18 clips · 12–30 s", 293, 601, 1265, 2190, false)
             })
@@ -311,7 +311,7 @@ priv fn dictation(mut v: web.View<()>) {
         })
         fold(mut v, "qwen-repeat", "Qwen3-ASR repeat with both clients rebuilt", { v =>
             para(mut v, "The original clients targeted different macOS versions. We rebuilt both from one revision for macOS 27.3.")
-            measurements(mut v, .Wait, VERSION, "Qwen3-ASR repeat · wait for final text", { v =>
+            measurements(mut v, .Wait, MEASURED, "Qwen3-ASR repeat · wait for final text", { v =>
                 latency(mut v, "Short dictation", "35 English clips", 75, 147, 323, 797, false)
                 latency(mut v, "Earnings22", "18 excerpts", 282, 437, 1200, 2254, false)
             })
@@ -332,7 +332,7 @@ priv fn dictation(mut v: web.View<()>) {
             para(mut v, "Live mode works as you speak. Offline mode starts when recording stops. Unified streaming skips the final pass.")
             let q = qwen_hk()
             let u = unified()
-            measurements(mut v, .Wait, VERSION, "Dictation modes · wait for final text", { v =>
+            measurements(mut v, .Wait, MEASURED, "Dictation modes · wait for final text", { v =>
                 latency(mut v, q.name, "Live", q.blood.p50, q.blood.p95, q.cpp.p50, q.cpp.p95, true)
                 latency(mut v, q.name, "Offline", 188, 353, 226, 393, true)
                 latency(mut v, u.name, "Live", u.blood.p50, u.blood.p95, u.cpp.p50, u.cpp.p95, true)
@@ -353,7 +353,7 @@ priv fn transcription(mut v: web.View<()>) {
         note(mut v, "On LibriSpeech files lasting nine seconds or more, transcribe.cpp was faster.")
         fold(mut v, "qwen-files", "Base Qwen3-ASR on the same English audio", { v =>
             para(mut v, "We ran each file twice through the same C client with automatic language detection.")
-            measurements(mut v, .File, VERSION, "Base Qwen3-ASR file speed relative to real time", { v =>
+            measurements(mut v, .File, MEASURED, "Base Qwen3-ASR file speed relative to real time", { v =>
                 speed_row(mut v, "LibriSpeech clean", "35 short clips", 21.2, 17.9, false)
                 speed_row(mut v, "LibriSpeech other", "33 clips · 2–9 s", 20.5, 16.6, false)
                 speed_row(mut v, "Earnings22", "18 clips · 12–30 s", 27.9, 24.2, false)
@@ -363,7 +363,7 @@ priv fn transcription(mut v: web.View<()>) {
         fold(mut v, "full", "Time per file and test order", { v =>
             para(mut v, "We ran on AC power and reversed engine and recording order between passes.")
             timing_options(mut v, "full")
-            measurements(mut v, .Duration, VERSION, "Time per original recording", { v =>
+            measurements(mut v, .Duration, MEASURED, "Time per original recording", { v =>
                 latency(mut v, q.name, "17,400 files · 2 passes", 138, 269, 173, 318, false)
                 latency(mut v, u.name, "2,620 files · 4 passes", 49, 132, 54, 126, false)
             })
@@ -372,12 +372,12 @@ priv fn transcription(mut v: web.View<()>) {
         })
         fold(mut v, "files", "The 104 short files used for tuning", { v =>
             para(mut v, "Each file ran twice per engine order.")
-            measurements(mut v, .File, VERSION, "File transcription speed relative to real time, four passes per clip", { v =>
+            measurements(mut v, .File, MEASURED, "File transcription speed relative to real time, four passes per clip", { v =>
                 speed_row(mut v, u.name, u.sample, 106.4, 79.4, true)
                 speed_row(mut v, q.name, q.sample, 23.8, 20.0, true)
             })
             timing_options(mut v, "files")
-            measurements(mut v, .Duration, VERSION, "Time per short file, four passes per file", { v =>
+            measurements(mut v, .Duration, MEASURED, "Time per short file, four passes per file", { v =>
                 latency(mut v, q.name, "69 files · under 9 s", 166, 309, 198, 353, false)
                 latency(mut v, u.name, "35 files · under 9 s", 39, 69, 48, 122, false)
             })
@@ -385,7 +385,7 @@ priv fn transcription(mut v: web.View<()>) {
         })
         fold(mut v, "rounds", "Short files by round", { v =>
             para(mut v, "In the first C++ pass, nine Unified calls took over 100 ms. None did in later passes. We kept all trials.")
-            measurements(mut v, .File, VERSION, "File speed by round, one pass in each engine order", { v =>
+            measurements(mut v, .File, MEASURED, "File speed by round, one pass in each engine order", { v =>
                 speed_row(mut v, q.name, "First · passes 1–2", 23.0, 19.8, false)
                 speed_row(mut v, q.name, "Repeat · passes 3–4", 24.6, 20.3, false)
                 speed_row(mut v, u.name, "First · passes 1–2", 104.0, 67.4, false)
@@ -395,7 +395,7 @@ priv fn transcription(mut v: web.View<()>) {
         fold(mut v, "multilingual", "Parakeet TDT and Whisper", { v =>
             para(mut v, "We repeated each recording ten times per engine order. TDT includes Python result creation. Whisper times the native call.")
             timing_options(mut v, "multilingual")
-            measurements(mut v, .Duration, VERSION, "Time per individual file", { v =>
+            measurements(mut v, .Duration, MEASURED, "Time per individual file", { v =>
                 latency(mut v, "TDT", "English · 3.64 s", 33, 34, 43, 45, false)
                 latency(mut v, "TDT", "German · 11.16 s", 88, 89, 92, 94, false)
                 latency(mut v, "TDT", "Russian · 33.84 s", 249, 254, 265, 269, false)
@@ -482,7 +482,7 @@ priv fn accuracy(mut v: web.View<()>, links: Links) {
     v.section(web.Attrs { id: "accuracy" }) { v =>
         v.h2 { v => v.text("Accuracy") }
         agreement(mut v, "Both engines returned identical text on 41,260 recordings across eight collections.")
-        measurements(mut v, .ErrorRate, VERSION, "Public recordings · each engine compared with reference transcripts", { v =>
+        measurements(mut v, .ErrorRate, MEASURED, "Public recordings · each engine compared with reference transcripts", { v =>
             score(mut v, "LibriSpeech clean", "Unified · 2,620 files", .Same(860), 53029, "words")
             score(mut v, "LibriSpeech other", "Unified · 2,939 files", .Same(1640), 52884, "words")
             score(mut v, "VoxPopuli", "Unified · 1,842 files", .Same(2540), 44079, "words")
@@ -500,7 +500,7 @@ priv fn accuracy(mut v: web.View<()>, links: Links) {
             note(mut v, "Koelony used MCE for training and development. Overlap with our sample is unknown.")
         })
         fold(mut v, "english-score", "Qwen3-ASR on English speech", { v =>
-            measurements(mut v, .ErrorRate, VERSION, "Base Qwen3-ASR · errors against human transcripts", { v =>
+            measurements(mut v, .ErrorRate, MEASURED, "Base Qwen3-ASR · errors against human transcripts", { v =>
                 score(mut v, "LibriSpeech clean", "35 tuning clips", .Same(10), 444, "words")
                 score(mut v, "LibriSpeech other", "33 new speakers", .Same(12), 452, "words")
                 score(mut v, "Earnings22", "18 excerpts", .Same(61), 864, "words")
@@ -510,7 +510,7 @@ priv fn accuracy(mut v: web.View<()>, links: Links) {
         })
         fold(mut v, "tuning", "Unified and Qwen HK on the 104 tuning clips", { v =>
             agreement(mut v, "Transcripts matched across engines in both dictation and file transcription.")
-            measurements(mut v, .ErrorRate, VERSION, "Tuning clips · each engine compared with human transcripts", { v =>
+            measurements(mut v, .ErrorRate, MEASURED, "Tuning clips · each engine compared with human transcripts", { v =>
                 score(mut v, "LibriSpeech clean", "Unified · 35 clips", .Same(7), 444, "words")
                 score(mut v, "Common Voice", "Qwen HK · 69 clips", .Same(43), 886, "mixed units")
             })
@@ -518,7 +518,7 @@ priv fn accuracy(mut v: web.View<()>, links: Links) {
         })
         fold(mut v, "samples", "TDT and Whisper on FLEURS", { v =>
             para(mut v, "TDT spans six languages. The Whisper samples are too small to compare languages.")
-            measurements(mut v, .ErrorRate, VERSION, "FLEURS samples · each engine compared with human transcripts", { v =>
+            measurements(mut v, .ErrorRate, MEASURED, "FLEURS samples · each engine compared with human transcripts", { v =>
                 score(mut v, "Parakeet TDT v3", "8 files", .Same(5), 188, "words")
                 score(mut v, "Whisper · Japanese", "1 file", .Same(5), 38, "characters")
                 score(mut v, "Whisper · Korean", "1 file", .Same(14), 36, "characters")
@@ -554,7 +554,7 @@ priv fn reproduce(mut v: web.View<()>, links: Links) {
             v.el("table", web.Attrs { class: "matrix", label: "Benchmark environment and methodology" }) { v =>
                 v.el("tbody") { v =>
                     fact_row(mut v, "Hardware & OS", "48 GB Apple M4 Pro · macOS 27.3 · Metal · 1 request at a time · Q8_0 resident")
-                    fact_row(mut v, "Builds", "transcribe.blood $VERSION (Blood 0.0.26) vs [transcribe.cpp v0.6.0](https://github.com/handy-computer/transcribe.cpp/tree/fcdf11ce393741db1bf7a84c9d3b6d74c6684866)")
+                    fact_row(mut v, "Builds", "transcribe.blood $MEASURED (Blood 0.0.26) vs [transcribe.cpp v0.6.0](https://github.com/handy-computer/transcribe.cpp/tree/fcdf11ce393741db1bf7a84c9d3b6d74c6684866)")
                     fact_row(mut v, "Revisions", "Main run `$BUILD_ID` · Qwen repeat `$REPEAT_BUILD` · earlier tests `$EARLIER_BUILD`")
                     fact_row(mut v, "Models", "Base Qwen3-ASR 1.7B (`auto`), Koelony HK v2.1 (`yue`), Parakeet Unified EN (`en`) · [Checkpoints](${links.install}#checkpoints)")
                     fact_row(mut v, "Run order", "Odd passes C++ first, even passes Blood first · warmups excluded · median and nearest-rank p95")

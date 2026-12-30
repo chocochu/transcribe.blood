@@ -1,4 +1,4 @@
-# Install transcribe.blood 0.1.1 alpha
+# Install transcribe.blood 0.2.0 alpha
 
 Use an Apple Silicon Mac with macOS 15+ and Metal 3.2. Start with a **16 kHz mono WAV**.
 
@@ -43,11 +43,12 @@ Choose one command for your recording. On first use, the CLI downloads the selec
 | English | `transcribe -m parakeet recording.wav` | 731 MB |
 | Multilingual, automatic language detection | `transcribe -m qwen recording.wav` | 2.19 GB |
 | Cantonese and English, Koelony HK v2.1 | `transcribe -m qwen-hk -l yue recording.wav` | 2.19 GB |
+| 25 European languages | `transcribe -m parakeet-ultra recording.wav` | 740 MB |
 | 14 languages, fast | `transcribe -m cohere-nano recording.wav` | 528 MB |
 | Cantonese, smallest download | `transcribe -m tinyasr-yue recording.wav` | 41 MB |
 | English, smallest download | `transcribe -m tinyasr-en-ru-uk -l en recording.wav` | 35 MB |
 
-Add `--live` to replay the file at speaking speed. Replaceable previews go to stderr and the final transcript goes to stdout. Silence can produce text.
+Add `--live` to replay the file at speaking speed with Parakeet Unified, Qwen or TinyASR. Replaceable previews go to stderr and the final transcript goes to stdout. Silence can produce text.
 
 To use your own GGUF without a download, run `transcribe -m ./model.gguf recording.wav`.
 
