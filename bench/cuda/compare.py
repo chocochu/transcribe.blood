@@ -63,12 +63,12 @@ def native(model, wav):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--model", default="qwen", help="catalog name of the model to download and run")
+    p.add_argument("--model", default="qwen", help="GGUF to run, or catalog name of one to download")
     p.add_argument("--wav", type=Path, default=ROOT / ".cuda/english.wav")
     p.add_argument("--output", type=Path, default=ROOT / ".cuda/result.json")
     a = p.parse_args()
     gpu = output("nvidia-smi", "--query-gpu=name,driver_version,memory.total", "--format=csv,noheader")
-    model = Path(output("./transcribe", "models", "pull", a.model))
+    model = Path(a.model) if a.model.endswith(".gguf") else Path(output("./transcribe", "models", "pull", a.model))
     pcm = samples(a.wav)
     result = {
         "gpu": gpu,

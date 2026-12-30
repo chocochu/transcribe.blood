@@ -610,7 +610,7 @@ int32_t asr_matmul(uint64_t enc, const View *w, uint32_t kind, const View *x, co
 
 // Most kernels keep the grid that the models chose for Metal.
 typedef enum {
-    SAME_GRID, EXACT_PRODUCT, PRODUCT, PAIR, ENCODER_ATTENTION, DECODER_ATTENTION, STEP, RELATIVE, RELATIVE_ATTENTION, COHERE_ATTENTION
+    SAME_GRID, EXACT_PRODUCT, PRODUCT, PAIR, ENCODER_ATTENTION, DECODER_ATTENTION, STEP, RELATIVE, RELATIVE_ATTENTION, COHERE_ATTENTION, WHISPER_ATTENTION
 } Grid;
 static const struct { const char *name; uint32_t views, words; Grid grid; uint32_t kind; } kernels[] = {
     {"mv_q8", 3, 3, EXACT_PRODUCT, 8},      {"mv_f16", 3, 3, EXACT_PRODUCT, 1},  {"mv_f32", 3, 3, EXACT_PRODUCT, 0},
@@ -630,6 +630,7 @@ static const struct { const char *name; uint32_t views, words; Grid grid; uint32
     {"co_spatial", 5, 3, SAME_GRID, 0}, {"co_flatten", 3, 3, SAME_GRID, 0}, {"co_swiglu", 4, 2, SAME_GRID, 0},
     {"co_heads_half", 3, 5, SAME_GRID, 0}, {"co_heads_float", 3, 5, SAME_GRID, 0}, {"co_half", 2, 2, SAME_GRID, 0},
     {"co_attention", 4, 3, COHERE_ATTENTION, 0},
+    {"whisper_im2col", 2, 3, SAME_GRID, 0}, {"wh_cache", 5, 2, SAME_GRID, 0}, {"wh_attention", 6, 4, WHISPER_ATTENTION, 0},
 };
 
 int32_t asr_dispatch(uint64_t enc, const uint8_t *name, size_t len, const View *views, size_t count,
@@ -685,6 +686,12 @@ int32_t asr_dispatch(uint64_t enc, const uint8_t *name, size_t len, const View *
         case RELATIVE_ATTENTION: {
             uint32_t grid[] = {groups[0], 1 + (args[0] - 1) / 8, 1}, block[] = {256, 1, 1};
             return args[0] ? record(b, "pk_attention", views, 3, args, 8, grid, block) : fail("invalid dispatch dimensions");
+        }
+        case WHISPER_ATTENTION: {
+            // The first row of a window reads the projections, not the cache.
+            const char *kernel = args[2] == 0 && args[3] == 1 ? "wh_attention_float" : "wh_attention_half";
+            uint32_t grid[] = {groups[0], groups[1], 1}, block[] = {256, 1, 1};
+            return record(b, kernel, views, 6, args, 3, grid, block);
         }
         case COHERE_ATTENTION: {
             const char *kernel = args[0] == 96 ? "co_attention_96" : args[0] == 128 ? "co_attention_128" : "co_attention_160";

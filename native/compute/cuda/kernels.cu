@@ -453,9 +453,13 @@ extern "C" __global__ void enc_norm(const float4 *x, const float4 *weight, const
 // Several warps can share a query by taking turns at those groups of keys.
 // Keys and values of a head span 256 bytes: 64 floats or 128 halves.
 struct alignas(8) Half4 { unsigned short v[4]; };
+struct alignas(4) Half2 { unsigned short v[2]; };
 struct alignas(8) Float2 { float v[2]; };
 __device__ __forceinline__ void unpack(Half4 a, float *out) {
     for (uint i = 0; i < 4; ++i) out[i] = half_to_float(a.v[i]);
+}
+__device__ __forceinline__ void unpack(Half2 a, float *out) {
+    for (uint i = 0; i < 2; ++i) out[i] = half_to_float(a.v[i]);
 }
 __device__ __forceinline__ void unpack(Float2 a, float *out) {
     for (uint i = 0; i < 2; ++i) out[i] = a.v[i];
@@ -548,34 +552,45 @@ extern "C" __global__ void dec_attention(const float *q, const Half4 *keys, cons
     for (uint i = 0; i < 4; ++i) out[at + threadIdx.x % 32 * 4 + i] = acc[i] / total;
 }
 
-// The same for few rows, with the eight warps of a block on one query.
-extern "C" __global__ void dec_step(const float *q, const Half4 *keys, const Half4 *values, float *out,
-                                    uint heads, uint kv_heads, uint rows, uint past) {
-    __shared__ float parts[8][128], peaks[8], totals[8];
-    const uint row = blockIdx.y, head = blockIdx.x, part = threadIdx.x / 32, lane = threadIdx.x % 32;
-    const u64 at = (u64(row) * heads + head) * 128;
-    const uint kv = head / (heads / kv_heads) * 32;
-    float query[4], acc[4], peak, total;
-    load_query(q + at, query);
-    attend(query, keys + kv, values + kv, kv_heads * 32, part * 32, past + row + 1,
-           [](uint, float x) { return x * HEAD_128; }, 8, acc, peak, total);
-    for (uint i = 0; i < 4; ++i) parts[part][lane * 4 + i] = acc[i];
+// The same for few rows, with the eight warps of a block on one query. The
+// result lands in the first warp, which returns true.
+template <typename T, uint Width, typename Score>
+__device__ __forceinline__ bool attend_split(const float (&query)[Width], const T *keys, const T *values, uint stride,
+                                             uint end, Score score_of, float (&acc)[Width]) {
+    __shared__ float parts[8][32 * Width], peaks[8], totals[8];
+    const uint part = threadIdx.x / 32, lane = threadIdx.x % 32;
+    float peak, total;
+    attend(query, keys, values, stride, part * 32, end, score_of, 8, acc, peak, total);
+    for (uint i = 0; i < Width; ++i) parts[part][lane * Width + i] = acc[i];
     if (lane == 0) {
         peaks[part] = peak;
         totals[part] = total;
     }
     __syncthreads();
-    if (part) return;
+    if (part) return false;
     float top = peaks[0];
     for (uint p = 1; p < 8; ++p) top = fmaxf(top, peaks[p]);
     total = 0.0f;
-    for (uint i = 0; i < 4; ++i) acc[i] = 0.0f;
+    for (uint i = 0; i < Width; ++i) acc[i] = 0.0f;
     for (uint p = 0; p < 8; ++p) {
         const float factor = expf(peaks[p] - top);
         total = fmaf(totals[p], factor, total);
-        for (uint i = 0; i < 4; ++i) acc[i] = fmaf(parts[p][lane * 4 + i], factor, acc[i]);
+        for (uint i = 0; i < Width; ++i) acc[i] = fmaf(parts[p][lane * Width + i], factor, acc[i]);
     }
-    for (uint i = 0; i < 4; ++i) out[at + lane * 4 + i] = acc[i] / total;
+    for (uint i = 0; i < Width; ++i) acc[i] /= total;
+    return true;
+}
+
+extern "C" __global__ void dec_step(const float *q, const Half4 *keys, const Half4 *values, float *out,
+                                    uint heads, uint kv_heads, uint rows, uint past) {
+    const uint row = blockIdx.y, head = blockIdx.x, lane = threadIdx.x % 32;
+    const u64 at = (u64(row) * heads + head) * 128;
+    const uint kv = head / (heads / kv_heads) * 32;
+    float query[4], acc[4];
+    load_query(q + at, query);
+    if (!attend_split(query, keys + kv, values + kv, kv_heads * 32, past + row + 1,
+                      [](uint, float x) { return x * HEAD_128; }, acc)) return;
+    for (uint i = 0; i < 4; ++i) out[at + lane * 4 + i] = acc[i];
 }
 
 // Decoder. Kind is the GGML type of the embedding table.
@@ -914,3 +929,45 @@ extern "C" __global__ void co_half(const float4 *x, Half4 *y, uint live, uint n)
 CO_ATTENTION(96, Halves<3>)
 CO_ATTENTION(128, Half4)
 CO_ATTENTION(160, Halves<5>)
+
+// Whisper. The three taps of each input channel, zero outside the window.
+extern "C" __global__ void whisper_im2col(const float *x, float *patch, uint channels, uint frames, uint stride) {
+    const uint c = blockIdx.x * blockDim.x + threadIdx.x, row = blockIdx.y;
+    if (c >= channels) return;
+    for (uint tap = 0; tap < 3; ++tap) {
+        const uint t = row * stride + tap - 1;
+        patch[(u64(row) * channels + c) * 3 + tap] = t < frames ? x[u64(t) * channels + c] : 0.0f;
+    }
+}
+
+// Keys have no bias.
+extern "C" __global__ void wh_cache(const float4 *k, const float4 *v, const float4 *bias, Half4 *keys, Half4 *values,
+                                    uint n, uint period) {
+    const uint i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    const float4 a = k[i], b = add(v[i], bias[i % period]);
+    keys[i] = {{float_to_half(a.x), float_to_half(a.y), float_to_half(a.z), float_to_half(a.w)}};
+    values[i] = {{float_to_half(b.x), float_to_half(b.y), float_to_half(b.z), float_to_half(b.w)}};
+}
+
+// 64-channel heads. A query sees `limit` rows of audio, or the text up to its
+// own row if that is zero. Values from the cache already include their bias.
+template <typename T>
+__device__ __forceinline__ void whisper_attention(const float *q, const float *bias, const T *keys, const T *values,
+                                                  const float *value_bias, float *out, uint heads, uint limit, uint past) {
+    const uint row = blockIdx.y, head = blockIdx.x * 64 + threadIdx.x % 32 * 2;
+    const u64 at = u64(row) * heads * 64 + head;
+    float query[2], acc[2];
+    for (uint i = 0; i < 2; ++i) query[i] = to_half_and_back(q[at + i] + bias[head + i]);
+    if (!attend_split(query, keys + blockIdx.x * 32, values + blockIdx.x * 32, heads * 32, limit ? limit : past + row + 1,
+                      [](uint, float x) { return x * 0.125f; }, acc)) return;
+    for (uint i = 0; i < 2; ++i) out[at + i] = value_bias ? acc[i] + value_bias[head + i] : acc[i];
+}
+extern "C" __global__ void wh_attention_half(const float *q, const float *bias, const Half2 *keys, const Half2 *values,
+                                             const float *, float *out, uint heads, uint limit, uint past) {
+    whisper_attention(q, bias, keys, values, nullptr, out, heads, limit, past);
+}
+extern "C" __global__ void wh_attention_float(const float *q, const float *bias, const Float2 *keys, const Float2 *values,
+                                              const float *value_bias, float *out, uint heads, uint limit, uint past) {
+    whisper_attention(q, bias, keys, values, value_bias, out, heads, limit, past);
+}

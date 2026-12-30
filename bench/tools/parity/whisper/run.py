@@ -36,16 +36,18 @@ from fixtures import (
 
 # Spawned timing workers inherit this path. Keep Whisper's run.py first.
 sys.path.append(str(HERE.parents[2] / "shared"))
+from paths import GPU, REFERENCES, is_pinned
 from score import align
 
-LIBRARIES = {"stock": CPU, "probe": PROBE, "metal": METAL, "metal-probe": METAL_PROBE, "native": NATIVE}
+LIBRARIES = {"stock": CPU, "probe": PROBE, GPU: METAL, "metal-probe": METAL_PROBE, "native": NATIVE}
 GOLDEN = HERE / "golden.jsonl"
-METAL_GOLDEN = HERE / "metal.jsonl"
+# Every NVIDIA card has its own reference, captured on the machine under test.
+GPU_GOLDEN = HERE / "metal.jsonl" if GPU == "metal" else REFERENCES / "whisper" / f"{GPU}.jsonl"
 CPU_ENGINES = ("stock", "probe")
 
 
 def baseline(engine):
-    return GOLDEN if engine in CPU_ENGINES else METAL_GOLDEN
+    return GOLDEN if engine in CPU_ENGINES else GPU_GOLDEN
 
 
 def read_rows(path):
@@ -215,10 +217,10 @@ def open_session(engine, library=None, logger=None):
     sys.path.insert(0, str(UPSTREAM / "bindings/python/src"))
     import transcribe_cpp as tc
 
-    backend = "cpu" if engine in CPU_ENGINES else "metal"
+    backend = "cpu" if engine in CPU_ENGINES else GPU
     if Path(tc.library_path()).resolve() != path or tc.native_version() != "0.6.0":
         raise ValueError(f"Expected v0.6.0 ABI at {path}")
-    if engine != "native" and (len(tc.native_commit()) < 7 or not COMMIT.startswith(tc.native_commit())):
+    if engine != "native" and not is_pinned(tc.native_commit(), COMMIT):
         raise ValueError(f"Wrong upstream commit at {path}")
     tc.set_log_callback(logger)
     with tc.Model(MODEL, backend=backend) as model, model.session(n_threads=2) as session:
@@ -295,7 +297,7 @@ def execute(args, cases, reference, output, scratch):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("engine", choices=LIBRARIES)
-    p.add_argument("--library", type=Path, help="Path to a different native libtranscribe.dylib")
+    p.add_argument("--library", type=Path, help="Path to a different native libtranscribe")
     add_cases(p)
     p.add_argument("--out", type=Path, help="Write observations to a new JSONL file")
     p.add_argument("--dump", type=Path, help="New tensor directory for one stock or probe case")
@@ -306,7 +308,7 @@ def main():
     cases = [c for c in CASES if not a.case or c.id in a.case]
     if a.library and a.engine != "native":
         p.error("Only the native library may be overridden")
-    if a.record and (a.engine not in ("stock", "metal") or not a.out):
+    if a.record and (a.engine not in ("stock", GPU) or not a.out):
         p.error("--record requires an unmodified stock library and --out")
     if a.dump and (len(cases) != 1 or a.engine == "native"):
         p.error("--dump requires one --case and an upstream library")

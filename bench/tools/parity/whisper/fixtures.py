@@ -16,16 +16,16 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.append(str(HERE.parents[2] / "shared"))
-from paths import CPP, MODELS, REFERENCES, STOCK, UPSTREAM
+from paths import CPP, MODELS, REFERENCES, STOCK, SUFFIX, UPSTREAM
 from paths import NATIVE as BUILDS
 
 WORK = REFERENCES / "whisper"
 MODEL = MODELS / "whisper.gguf"
-CPU = CPP / "whisper/src/libtranscribe.dylib"
-PROBE = CPU.with_name("probe.dylib")
+CPU = CPP / f"whisper/src/libtranscribe{SUFFIX}"
+PROBE = CPU.with_name(f"probe{SUFFIX}")
 METAL = STOCK
 METAL_PROBE = CPP / "whisper-metal-probe/src/libtranscribe.dylib"
-NATIVE = BUILDS / "libtranscribe.dylib"
+NATIVE = BUILDS / f"libtranscribe{SUFFIX}"
 COMMIT = "fcdf11ce393741db1bf7a84c9d3b6d74c6684866"
 REVISION = "42fcd2077de47c36d779309e0e91b76ec620f56d"
 SHA256 = "81c069428bc8a24551a8169cf31cf09bcfd9d4cf50389ae281323c9aa9648c81"

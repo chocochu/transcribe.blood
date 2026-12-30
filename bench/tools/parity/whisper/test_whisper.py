@@ -12,7 +12,7 @@ from trace import tensor_error
 from fixtures import CASES, labels
 from run import (
     GOLDEN,
-    METAL_GOLDEN,
+    GPU_GOLDEN,
     accepted,
     baseline,
     character_errors,
@@ -37,8 +37,8 @@ class Whisper(unittest.TestCase):
         for engine in ("stock", "probe"):
             self.assertEqual(baseline(engine), GOLDEN)
         for engine in ("metal", "metal-probe", "native"):
-            self.assertEqual(baseline(engine), METAL_GOLDEN)
-        metal = read_rows(METAL_GOLDEN)
+            self.assertEqual(baseline(engine), GPU_GOLDEN)
+        metal = read_rows(GPU_GOLDEN)
         self.assertEqual(list(self.rows), list(metal))
         changed = set()
         for key, cpu in self.rows.items():

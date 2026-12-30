@@ -65,7 +65,7 @@ python3 -m pip install -q --no-deps --target .cuda/python --upgrade ".cuda/downl
 
 # Put transcribe.cpp where the benchmarks look for it.
 source=.bench/cpp/source
-mkdir -p .bench/{models,datasets,results,references/tdt} .bench/cpp/build
+mkdir -p .bench/{models,datasets,results,references/{tdt,whisper}} .bench/cpp/build
 [[ -d $source ]] || git clone -q --depth 1 --branch v0.6.0 https://github.com/handy-computer/transcribe.cpp.git $source
 ln -sfn "$root/.cuda/python/transcribe_cpp_native_cu12/_native" .bench/cpp/build/src
 
