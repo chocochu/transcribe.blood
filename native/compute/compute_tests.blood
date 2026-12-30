@@ -208,8 +208,8 @@ test "mapped and copied weights are read-only and end at the real file length" {
     }
 }
 
-// Metal follows its reference, which rounds larger batches. CUDA never rounds.
-test "Q8_0 prompt products round only on Metal, from 17 rows" {
+// Rounding to halves is what makes long prompts fast.
+test "Q8_0 prompt products round from 17 rows" {
     provide { Api } {
         let g = Gpu.open()?
         defer g.close()
@@ -241,7 +241,7 @@ test "Q8_0 prompt products round only on Metal, from 17 rows" {
         assert result[0] == weight * v
         let rounded = weight.to_f16().to_f32() * v.to_f16().to_f32()
         assert rounded != result[0]
-        assert result[16] == if std.os.target() is .MacOs { rounded } else { result[0] }
+        assert result[16] == rounded
     }
 }
 

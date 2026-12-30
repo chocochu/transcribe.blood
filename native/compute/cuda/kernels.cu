@@ -248,7 +248,97 @@ __device__ __forceinline__ void mm_many(const W *w, const float4 *x, float *y, u
     }
 }
 
+// C[16,8] += A[16,16] * B[16,8] on the tensor cores, with halves in A and B.
+// Lane t holds words t % 4 (two values along K) and t % 4 + 4 of rows t / 4
+// and t / 4 + 8 in A, and of column t / 4 in B.
+__device__ __forceinline__ void tensor_product(float *c, const uint *a, const uint *b) {
+#if __CUDA_ARCH__ >= 800
+    asm("mma.sync.aligned.m16n8k16.row.col.f32.f16.f16.f32 {%0,%1,%2,%3},{%4,%5,%6,%7},{%8,%9},{%0,%1,%2,%3};"
+        : "+f"(c[0]), "+f"(c[1]), "+f"(c[2]), "+f"(c[3])
+        : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b[0]), "r"(b[1]));
+#else
+#pragma unroll
+    for (uint i = 0; i < 2; ++i)
+        asm("mma.sync.aligned.m16n8k8.row.col.f32.f16.f16.f32 {%0,%1,%2,%3},{%4,%5},{%6},{%0,%1,%2,%3};"
+            : "+f"(c[0]), "+f"(c[1]), "+f"(c[2]), "+f"(c[3])
+            : "r"(a[2 * i]), "r"(a[2 * i + 1]), "r"(b[i]));
+#endif
+}
+
+__device__ __forceinline__ uint two_halves(float low, float high) {
+    return uint(float_to_half(low)) | uint(float_to_half(high)) << 16;
+}
+
+// For many rows. Tensor cores need inputs and weights rounded to halves, so
+// these rows can't stand in for those of mm_one. A block owns 128 rows and 128
+// columns, and a warp 32 rows and 64 columns. While a block multiplies 32
+// values of K from shared memory, it loads the next 32.
+template <typename W>
+__device__ __forceinline__ void mm_tensor(const W *w, const float *x, float *y, uint k, uint n, uint m) {
+    // Eight values of K per element, in the order that the lanes read them.
+    __shared__ uint4 xs[4][128], ws[4][128];
+    const uint thread = threadIdx.x, warp = thread / 32, lane = thread % 32, blocks = (k + 31) / 32;
+    const uint row = blockIdx.x * 128, col = blockIdx.y * 128;
+    const uint warp_row = warp / 2 * 32, warp_col = warp % 2 * 64;
+    Weights<W> weights;
+    float4 in[4];
+    const auto fetch = [&](uint block) {
+        if (thread < 128) weights.fetch(w, k, min(col + thread, n - 1), block);
+#pragma unroll
+        for (uint i = 0; i < 4; ++i)
+            in[i] = four_of(x + u64(min(row + i / 2 * 64 + thread / 4, m - 1)) * k, block * 32 + thread % 4 * 8 + i % 2 * 4, k);
+    };
+    float acc[2][8][4];
+#pragma unroll
+    for (uint i = 0; i < 64; ++i) acc[i / 32][i / 4 % 8][i % 4] = 0.0f;
+    fetch(0);
+    for (uint block = 0; block < blocks; ++block) {
+#pragma unroll
+        for (uint i = 0; i < 2; ++i) {
+            const float4 a = in[2 * i], b = in[2 * i + 1];
+            xs[thread % 4][i * 64 + thread / 4] =
+                make_uint4(two_halves(a.x, a.y), two_halves(a.z, a.w), two_halves(b.x, b.y), two_halves(b.z, b.w));
+        }
+        if (thread < 128) {
+            weights.prepare();
+#pragma unroll
+            for (uint i = 0; i < 4; ++i) {
+                const float4 a = weights.four(2 * i), b = weights.four(2 * i + 1);
+                ws[i][thread] = make_uint4(two_halves(a.x, a.y), two_halves(a.z, a.w), two_halves(b.x, b.y), two_halves(b.z, b.w));
+            }
+        }
+        __syncthreads();
+        if (block + 1 < blocks) fetch(block + 1);
+        if (row + warp_row < m) {
+#pragma unroll
+            for (uint i = 0; i < 4; i += 2) {
+                uint a[2][4], b[2];
+#pragma unroll
+                for (uint j = 0; j < 8; ++j)
+                    a[j / 4][j % 4] = ((const uint *)&xs[i + j % 4 / 2][warp_row + j / 4 * 16 + j % 2 * 8 + lane / 4])[lane % 4];
+#pragma unroll
+                for (uint c = 0; c < 8; ++c) {
+#pragma unroll
+                    for (uint j = 0; j < 2; ++j) b[j] = ((const uint *)&ws[i + j][warp_col + c * 8 + lane / 4])[lane % 4];
+                    tensor_product(acc[0][c], a[0], b);
+                    tensor_product(acc[1][c], a[1], b);
+                }
+            }
+        }
+        __syncthreads();
+    }
+#pragma unroll
+    for (uint i = 0; i < 64; ++i) {
+        const uint r = row + warp_row + i / 32 * 16 + i % 4 / 2 * 8 + lane / 4;
+        const uint c = col + warp_col + i / 4 % 8 * 8 + lane % 4 * 2 + i % 2;
+        if (r < m && c < n) y[u64(r) * n + c] = acc[i / 32][i / 4 % 8][i % 4];
+    }
+}
+
 #define PRODUCTS(TYPE, W) \
+    extern "C" __global__ void mm_tensor_##TYPE(const W *w, const float *x, float *y, uint k, uint n, uint m) { \
+        mm_tensor<W>(w, x, y, k, n, m); \
+    } \
     extern "C" __global__ void mm_one_##TYPE(const W *w, const float *x, float *y, uint k, uint n, uint parts) { \
         mm_one<W>(w, x, y, k, n, parts); \
     } \
@@ -359,6 +449,7 @@ extern "C" __global__ void enc_norm(const float4 *x, const float4 *weight, const
 
 // Attention. A warp owns one query of one head and streams 32 keys at a time
 // with online softmax, so a row does not depend on the others in its batch.
+// Several warps can share a query by taking turns at those groups of keys.
 // Keys and values of a head span 256 bytes: 64 floats or 128 halves.
 struct alignas(8) Half4 { unsigned short v[4]; };
 struct alignas(8) Float2 { float v[2]; };
@@ -370,13 +461,16 @@ __device__ __forceinline__ void unpack(Float2 a, float *out) {
 }
 
 // All pointers start at the head. `stride` counts elements of T per row.
+// The result is `acc` over `total`, both relative to exp(`peak`).
 template <typename T, uint Width>
-__device__ __forceinline__ void attend(const float *q, const T *keys, const T *values, float *out,
-                                       uint stride, uint end, float scale) {
+__device__ __forceinline__ void attend(const float *q, const T *keys, const T *values, uint stride, uint end,
+                                       float scale, uint part, uint parts, float (&acc)[Width], float &peak, float &total) {
     const uint lane = threadIdx.x % 32;
-    float query[Width], acc[Width], peak = -FLT_MAX, total = 0.0f;
+    float query[Width];
+    peak = -FLT_MAX;
+    total = 0.0f;
     for (uint i = 0; i < Width; ++i) { query[i] = q[lane * Width + i]; acc[i] = 0.0f; }
-    for (uint start = 0; start < end; start += 32) {
+    for (uint start = part * 32; start < end; start += parts * 32) {
         const uint n = min(32u, end - start);
         // Request all 32 rows before using any. Masked rows repeat the last.
         T row[32];
@@ -407,8 +501,6 @@ __device__ __forceinline__ void attend(const float *q, const T *keys, const T *v
         total = fmaf(total, factor, warp_sum(w));
         peak = top;
     }
-    const float inverse = 1.0f / total;
-    for (uint i = 0; i < Width; ++i) out[lane * Width + i] = acc[i] * inverse;
 }
 
 // 64-channel heads. Every row attends to all rows.
@@ -416,17 +508,50 @@ extern "C" __global__ void enc_attention(const float *q, const Float2 *k, const 
     const uint row = blockIdx.y * (blockDim.x / 32) + threadIdx.x / 32;
     if (row >= rows) return;
     const u64 at = u64(row) * d + blockIdx.x * 64;
-    attend<Float2, 2>(q + at, k + blockIdx.x * 32, v + blockIdx.x * 32, y + at, d / 2, rows, 0.125f);
+    float acc[2], peak, total;
+    attend(q + at, k + blockIdx.x * 32, v + blockIdx.x * 32, d / 2, rows, 0.125f, 0, 1, acc, peak, total);
+    for (uint i = 0; i < 2; ++i) y[at + threadIdx.x % 32 * 2 + i] = acc[i] / total;
 }
 
 // 128-channel heads over a cache of halves. Row r attends to 0..past + r.
+constexpr float HEAD_128 = 0.08838834764831845f;
 extern "C" __global__ void dec_attention(const float *q, const Half4 *keys, const Half4 *values, float *out,
                                          uint heads, uint kv_heads, uint rows, uint past) {
     const uint row = blockIdx.y * (blockDim.x / 32) + threadIdx.x / 32, head = blockIdx.x;
     if (row >= rows) return;
     const u64 at = (u64(row) * heads + head) * 128;
     const uint kv = head / (heads / kv_heads) * 32;
-    attend<Half4, 4>(q + at, keys + kv, values + kv, out + at, kv_heads * 32, past + row + 1, 0.08838834764831845f);
+    float acc[4], peak, total;
+    attend(q + at, keys + kv, values + kv, kv_heads * 32, past + row + 1, HEAD_128, 0, 1, acc, peak, total);
+    for (uint i = 0; i < 4; ++i) out[at + threadIdx.x % 32 * 4 + i] = acc[i] / total;
+}
+
+// The same for few rows, with the eight warps of a block on one query.
+extern "C" __global__ void dec_step(const float *q, const Half4 *keys, const Half4 *values, float *out,
+                                    uint heads, uint kv_heads, uint rows, uint past) {
+    __shared__ float parts[8][128], peaks[8], totals[8];
+    const uint row = blockIdx.y, head = blockIdx.x, part = threadIdx.x / 32, lane = threadIdx.x % 32;
+    const u64 at = (u64(row) * heads + head) * 128;
+    const uint kv = head / (heads / kv_heads) * 32;
+    float acc[4], peak, total;
+    attend(q + at, keys + kv, values + kv, kv_heads * 32, past + row + 1, HEAD_128, part, 8, acc, peak, total);
+    for (uint i = 0; i < 4; ++i) parts[part][lane * 4 + i] = acc[i];
+    if (lane == 0) {
+        peaks[part] = peak;
+        totals[part] = total;
+    }
+    __syncthreads();
+    if (part) return;
+    float top = peaks[0];
+    for (uint p = 1; p < 8; ++p) top = fmaxf(top, peaks[p]);
+    total = 0.0f;
+    for (uint i = 0; i < 4; ++i) acc[i] = 0.0f;
+    for (uint p = 0; p < 8; ++p) {
+        const float factor = expf(peaks[p] - top);
+        total = fmaf(totals[p], factor, total);
+        for (uint i = 0; i < 4; ++i) acc[i] = fmaf(parts[p][lane * 4 + i], factor, acc[i]);
+    }
+    for (uint i = 0; i < 4; ++i) out[at + lane * 4 + i] = acc[i] / total;
 }
 
 // Decoder. Kind is the GGML type of the embedding table.

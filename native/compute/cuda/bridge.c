@@ -526,9 +526,9 @@ static uint32_t column_parts(uint32_t k) {
     return parts < 8 ? parts : 8;
 }
 
-// A row has the same bits alone and in any batch.
-int32_t asr_matmul(uint64_t enc, const View *w, uint32_t kind, const View *x, const View *y,
-                   uint32_t k, uint32_t n, uint32_t m) {
+// With `exact`, a row has the same bits alone and in any batch.
+static int32_t matmul(uint64_t enc, const View *w, uint32_t kind, const View *x, const View *y,
+                      uint32_t k, uint32_t n, uint32_t m, bool exact) {
     if (!k || !n || !m || (kind == 8 && k % 32)) return fail("invalid matrix dimensions");
     if (kind != 0 && kind != 1 && kind != 8) return fail("unsupported matrix type");
     size_t stride = kind == 8 ? (size_t)(k / 32) * 34 : (size_t)k * (kind == 1 ? 2 : 4);
@@ -551,6 +551,14 @@ int32_t asr_matmul(uint64_t enc, const View *w, uint32_t kind, const View *x, co
         if (b->packed_rows && overlap(*y, y_stride, b->packed, (size_t)b->packed_rows * b->packed_k * 4)) b->packed_rows = 0;
         return 0;
     }
+    if (!exact && m > 16) {
+        View views[] = {*w, *x, *y};
+        uint32_t groups[] = {1 + (m - 1) / 128, 1 + (n - 1) / 128, 1}, threads[] = {256, 1, 1}, args[] = {k, n, m};
+        snprintf(name, sizeof name, "mm_tensor_%s", type);
+        if (!append(b, name, views, 3, args, 3, groups, threads)) return -1;
+        if (b->packed_rows && overlap(*y, m * y_stride, b->packed, (size_t)b->packed_rows * b->packed_k * 4)) b->packed_rows = 0;
+        return 0;
+    }
     // Pack at most 512 rows at a time, which bounds the packing area.
     for (uint32_t row = 0; row < m; row += 512) {
         uint32_t rows = m - row < 512 ? m - row : 512, blocks = 1 + (k - 1) / 32;
@@ -571,6 +579,11 @@ int32_t asr_matmul(uint64_t enc, const View *w, uint32_t kind, const View *x, co
         if (overlap(out, rows * y_stride, b->packed, (size_t)b->packed_rows * k * 4)) b->packed_rows = 0;
     }
     return 0;
+}
+
+int32_t asr_matmul(uint64_t enc, const View *w, uint32_t kind, const View *x, const View *y,
+                   uint32_t k, uint32_t n, uint32_t m) {
+    return matmul(enc, w, kind, x, y, k, n, m, false);
 }
 
 // Most kernels keep the grid that the models chose for Metal.
@@ -606,7 +619,7 @@ int32_t asr_dispatch(uint64_t enc, const uint8_t *name, size_t len, const View *
         case SAME_GRID:
             return record(b, key, views, (uint32_t)count, args, (uint32_t)words, groups, threads);
         case PRODUCT:
-            return asr_matmul(enc, &views[0], kernels[i].kind, &views[1], &views[2], args[0], args[1], args[2]);
+            return matmul(enc, &views[0], kernels[i].kind, &views[1], &views[2], args[0], args[1], args[2], true);
         case PAIR: {
             uint32_t k = args[0], n = args[1];
             if (!k || k % 32 || !n) return fail("invalid matrix dimensions");
@@ -614,19 +627,20 @@ int32_t asr_dispatch(uint64_t enc, const uint8_t *name, size_t len, const View *
             uint32_t grid[] = {1 + (n - 1) / cols, 1, 1}, block[] = {32 * parts * cols, 1, 1};
             return record(b, key, views, (uint32_t)count, pair, 3, grid, block);
         }
-        // Metal has separate kernels for few rows. Here a warp per query
-        // covers every row count, so a row always has the same bits.
-        case ENCODER_ATTENTION:
-        case DECODER_ATTENTION:
+        // Eight queries per block, except in decoder steps, whose rows then
+        // have the same bits in any batch.
+        case ENCODER_ATTENTION: {
+            uint32_t grid[] = {groups[0], 1 + (args[0] - 1) / 8, 1}, block[] = {256, 1, 1};
+            return args[0] ? record(b, "enc_attention", views, 4, args, 2, grid, block) : fail("invalid dispatch dimensions");
+        }
+        case DECODER_ATTENTION: {
+            uint32_t grid[] = {groups[0], 1 + (args[2] - 1) / 8, 1}, block[] = {256, 1, 1};
+            return args[2] ? record(b, "dec_attention", views, 4, args, 4, grid, block) : fail("invalid dispatch dimensions");
+        }
         case STEP: {
-            bool encoder = kernels[i].grid == ENCODER_ATTENTION;
-            uint32_t rows = encoder ? args[0] : kernels[i].grid == STEP ? groups[1] : args[2];
-            if (!rows) return fail("invalid dispatch dimensions");
-            uint32_t warps = rows < 8 ? rows : 8;
-            uint32_t grid[] = {groups[0], 1 + (rows - 1) / warps, 1}, block[] = {32 * warps, 1, 1};
-            if (encoder) return record(b, "enc_attention", views, 4, args, 2, grid, block);
-            uint32_t decoder[] = {args[0], args[1], rows, args[3]};
-            return record(b, "dec_attention", views, 4, decoder, 4, grid, block);
+            uint32_t grid[] = {groups[0], groups[1], 1}, block[] = {256, 1, 1};
+            uint32_t step[] = {args[0], args[1], groups[1], args[3]};
+            return record(b, "dec_step", views, 4, step, 4, grid, block);
         }
     }
     return fail("invalid grid for %s", key);

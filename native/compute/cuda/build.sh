@@ -8,7 +8,7 @@ nvcc=${NVCC:-$(command -v nvcc || echo /usr/local/cuda/bin/nvcc)}
 # the PTX once for other cards, including ones newer than this build.
 "$nvcc" --fatbin -std=c++17 -O3 -Werror all-warnings \
     --generate-code arch=compute_75,code=[sm_75,compute_75] \
-    --generate-code arch=compute_80,code=sm_80 \
+    --generate-code arch=compute_86,code=sm_86 \
     --generate-code arch=compute_120,code=sm_120 \
     kernels.cu -o kernels.fatbin.tmp
 mv kernels.fatbin.tmp kernels.fatbin
