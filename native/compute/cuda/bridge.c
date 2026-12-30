@@ -160,7 +160,7 @@ enum { MAX_VIEWS = 8, MAX_WORDS = 16 };
 typedef struct {
     CUfunction fn;
     CUdeviceptr views[MAX_VIEWS];
-    uint32_t args[MAX_WORDS];
+    uint32_t args[MAX_WORDS]; // Integers or the bits of floats.
     uint32_t count, words, groups[3], threads[3];
 } Launch;
 
@@ -476,6 +476,7 @@ static bool grow(void **items, size_t *capacity, size_t need, size_t size) {
 static int32_t record(Batch *b, const char *name, const View *views, uint32_t count, const uint32_t *args,
                       uint32_t words, const uint32_t groups[3], const uint32_t threads[3]) {
     if (b->committed) return fail("CUDA batch already submitted");
+    if (groups[1] > 65535 || groups[2] > 65535) return fail("too many rows for %s", name);
     CUfunction fn = function(b->gpu, name);
     if (!fn || !grow((void **)&b->launches, &b->capacity, b->count + 1, sizeof *b->launches) ||
         !grow((void **)&b->buffers, &b->held_capacity, b->held + count, sizeof *b->buffers)) return -1;
@@ -501,6 +502,11 @@ static bool overlap(View a, size_t bytes_a, View b, size_t bytes_b) {
     return a.raw == b.raw && a.off < b.off + bytes_b && b.off < a.off + bytes_a;
 }
 
+// Columns per block when each thread covers one segment of K.
+static uint32_t short_columns(uint32_t segments) {
+    return segments > 256 ? 1 : segments < 8 ? 32 : 256 / segments;
+}
+
 // Both kernels add the products of each output in the same order, so a row
 // has identical bits whether it is computed alone or in a batch.
 int32_t asr_matmul(uint64_t enc, const View *w, uint32_t kind, const View *x, const View *y,
@@ -522,22 +528,27 @@ int32_t asr_matmul(uint64_t enc, const View *w, uint32_t kind, const View *x, co
     bool tile = m > 8 || segments > 1024;
     uint32_t rows = tile ? 32 : m == 1 ? 1 : 8, cols = tile ? 64 : 1, lanes = 128;
     if (!tile) {
-        cols = segments < 256 ? 256 / segments : 1;
-        if (cols > 32) cols = 32;
+        cols = short_columns(segments);
         lanes = cols * segments;
     }
     snprintf(name, sizeof name, tile ? "mm_tile_%s" : rows == 1 ? "mm_one_%s" : "mm_short_%s", type);
     uint32_t groups[] = {1 + (n - 1) / cols, 1 + (m - 1) / rows, 1}, threads[] = {lanes, 1, 1};
-    if (groups[1] > 65535) return fail("too many matrix rows");
     View views[] = {*w, *x, *y};
     uint32_t args[] = {k, n, m, segments};
     return record(OBJ(Batch, enc), name, views, 3, args, 4, groups, threads);
 }
 
-// The models choose a Metal grid and a specialized product for some shapes.
-// asr_matmul makes that choice here.
-static const struct { const char *name; uint32_t kind; } products[] = {
-    {"mv_q8", 8}, {"mv_f16", 1}, {"mv_f32", 0}, {"dec_batch_q8", 8},
+// Most kernels keep the grid that the models chose for Metal.
+typedef enum { SAME_GRID, PRODUCT, PAIR, ENCODER_ATTENTION, DECODER_ATTENTION, STEP } Grid;
+static const struct { const char *name; uint32_t views, words; Grid grid; uint32_t kind; } kernels[] = {
+    {"mv_q8", 3, 3, PRODUCT, 8},      {"mv_f16", 3, 3, PRODUCT, 1},  {"mv_f32", 3, 3, PRODUCT, 0},
+    {"dec_batch_q8", 3, 3, PRODUCT, 8}, {"dec_gate_pair", 4, 2, PAIR, 8},
+    {"enc_short", 4, 2, ENCODER_ATTENTION, 0}, {"enc_attention", 4, 2, ENCODER_ATTENTION, 0},
+    {"dec_step", 4, 4, STEP, 0},      {"dec_step_one", 4, 4, STEP, 0}, {"dec_attention", 4, 4, DECODER_ATTENTION, 0},
+    {"enc_conv0", 4, 5, SAME_GRID, 0}, {"enc_im2col", 2, 3, SAME_GRID, 0}, {"enc_flatten", 3, 3, SAME_GRID, 0},
+    {"enc_bias", 2, 3, SAME_GRID, 0}, {"enc_residual", 3, 2, SAME_GRID, 0}, {"enc_norm", 4, 1, SAME_GRID, 0},
+    {"dec_embed", 3, 2, SAME_GRID, 0}, {"dec_copy", 2, 1, SAME_GRID, 0}, {"dec_rms", 4, 3, SAME_GRID, 0},
+    {"dec_heads", 7, 6, SAME_GRID, 0}, {"dec_swiglu", 2, 1, SAME_GRID, 0}, {"dec_argmax", 2, 1, SAME_GRID, 0},
 };
 
 int32_t asr_dispatch(uint64_t enc, const uint8_t *name, size_t len, const View *views, size_t count,
@@ -546,16 +557,44 @@ int32_t asr_dispatch(uint64_t enc, const uint8_t *name, size_t len, const View *
     if (!len || len >= sizeof key || memchr(name, 0, len)) return fail("invalid kernel name");
     memcpy(key, name, len);
     key[len] = 0;
-    if (OBJ(Batch, enc)->committed) return fail("CUDA batch already submitted");
+    Batch *b = OBJ(Batch, enc);
+    if (b->committed) return fail("CUDA batch already submitted");
     for (size_t i = 0; i < 3; ++i)
         if (!threads[i] || !groups[i] || groups[i] > UINT32_MAX / threads[i])
             return fail("invalid dispatch dimensions");
-    for (size_t i = 0; i < sizeof products / sizeof *products; ++i) {
-        if (strcmp(key, products[i].name)) continue;
-        if (count != 3 || words != 3) return fail("invalid arguments for %s", key);
-        return asr_matmul(enc, &views[0], products[i].kind, &views[1], &views[2], args[0], args[1], args[2]);
+    size_t i = 0;
+    while (i < sizeof kernels / sizeof *kernels && strcmp(key, kernels[i].name)) ++i;
+    if (i == sizeof kernels / sizeof *kernels) return fail("%s is not available on CUDA yet", key);
+    if (count != kernels[i].views || words != kernels[i].words) return fail("invalid arguments for %s", key);
+
+    switch (kernels[i].grid) {
+        case SAME_GRID:
+            return record(b, key, views, (uint32_t)count, args, (uint32_t)words, groups, threads);
+        case PRODUCT:
+            return asr_matmul(enc, &views[0], kernels[i].kind, &views[1], &views[2], args[0], args[1], args[2]);
+        case PAIR: {
+            uint32_t k = args[0], n = args[1], segments = 1 + (k - 1) / 256;
+            if (!k || k % 32 || !n || segments > 256) return fail("invalid matrix dimensions");
+            uint32_t cols = short_columns(segments);
+            uint32_t words3[] = {k, n, segments}, grid[] = {1 + (n - 1) / cols, 1, 1}, block[] = {cols * segments, 1, 1};
+            return record(b, key, views, (uint32_t)count, words3, 3, grid, block);
+        }
+        // Metal has separate kernels for few rows. Here a warp per query
+        // covers every row count, so a row always has the same bits.
+        case ENCODER_ATTENTION:
+        case DECODER_ATTENTION:
+        case STEP: {
+            bool encoder = kernels[i].grid == ENCODER_ATTENTION;
+            uint32_t rows = encoder ? args[0] : kernels[i].grid == STEP ? groups[1] : args[2];
+            if (!rows) return fail("invalid dispatch dimensions");
+            uint32_t warps = rows < 8 ? rows : 8;
+            uint32_t grid[] = {groups[0], 1 + (rows - 1) / warps, 1}, block[] = {32 * warps, 1, 1};
+            if (encoder) return record(b, "enc_attention", views, 4, args, 2, grid, block);
+            uint32_t decoder[] = {args[0], args[1], rows, args[3]};
+            return record(b, "dec_attention", views, 4, decoder, 4, grid, block);
+        }
     }
-    return fail("%s is not available on CUDA yet", key);
+    return fail("invalid grid for %s", key);
 }
 
 static uint64_t now_ns(void) {

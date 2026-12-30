@@ -1,4 +1,7 @@
-"""Run one recording through transcribe.cpp's CUDA build and transcribe.blood."""
+"""Time one recording in transcribe.cpp's CUDA build and transcribe.blood.
+
+Both run 20 times in one process after a warm-up, without model loading.
+"""
 
 import argparse
 import array
@@ -26,7 +29,7 @@ def samples(path):
     return array.array("f", (v / 32768 for v in data))
 
 
-def stock(model, pcm, repeats):
+def stock(model, pcm):
     import transcribe_cpp as tc
 
     start = time.perf_counter()
@@ -36,7 +39,7 @@ def stock(model, pcm, repeats):
             raise SystemExit(f"transcribe.cpp chose {weights.device.kind}, not CUDA")
         session.run(pcm)  # Warm up before timing.
         times = []
-        for _ in range(repeats):
+        for _ in range(20):
             start = time.perf_counter()
             text = session.run(pcm).text
             times.append((time.perf_counter() - start) * 1000)
@@ -44,18 +47,17 @@ def stock(model, pcm, repeats):
 
 
 def native(model, wav):
-    start = time.perf_counter()
-    r = subprocess.run([ROOT / "transcribe", "-m", model, wav], text=True, capture_output=True, cwd=ROOT)
-    # Includes process startup and loading the model onto the GPU.
-    wall = (time.perf_counter() - start) * 1000
-    return {"text": r.stdout.strip(), "wall_with_load_ms": wall, "error": r.stderr.strip() if r.returncode else None}
+    r = subprocess.run([ROOT / ".cuda/warm", model, wav], text=True, capture_output=True, cwd=ROOT)
+    if r.returncode:
+        raise SystemExit(f"transcribe.blood  {r.stderr.strip()}")
+    result = json.loads(r.stdout)
+    return {**result, "median_ms": statistics.median(result["ms"])}
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--model", default="qwen", help="catalog name of the model to download and run")
+    p.add_argument("--model", default="qwen", help="catalog name of the Qwen model to download and run")
     p.add_argument("--wav", type=Path, default=ROOT / ".cuda/english.wav")
-    p.add_argument("--repeats", type=int, default=20)
     p.add_argument("--output", type=Path, default=ROOT / ".cuda/result.json")
     a = p.parse_args()
     gpu = output("nvidia-smi", "--query-gpu=name,driver_version,memory.total", "--format=csv,noheader")
@@ -66,16 +68,14 @@ def main():
         "commit": output("git", "rev-parse", "HEAD"),
         "model": a.model,
         "seconds": len(pcm) / 16000,
-        "stock": stock(model, pcm, a.repeats),
+        "stock": stock(model, pcm),
         "native": native(model, a.wav.resolve()),
     }
     a.output.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n")
     s, n = result["stock"], result["native"]
     print(f"{gpu} · {result['seconds']:.1f} s of audio")
     print(f"transcribe.cpp    {s['median_ms']:.1f} ms  {s['text']}")
-    if n["error"]:
-        raise SystemExit(f"transcribe.blood  {n['error']}")
-    print(f"transcribe.blood  {n['text']}")
+    print(f"transcribe.blood  {n['median_ms']:.1f} ms  {n['text']}")
     if n["text"] != s["text"]:
         raise SystemExit("The transcripts differ")
     print("The transcripts match")

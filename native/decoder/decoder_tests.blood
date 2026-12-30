@@ -25,8 +25,10 @@ priv fn check_product(g: compute.Gpu, kind: u32, k: u32, draft: u32, prompt: u32
     defer w.free()
     let x = g.buffer(4 * src.len())?
     defer x.free()
-    let scratch = g.buffer(((rows.to_u64() + 7) / 8) * k.to_u64() * 16)?
-    defer scratch.free()
+    // Only Metal packs activations.
+    let scratch = g.pack_buffer(prompt.to_u64(), k.to_u64(), kind)?
+    defer { if scratch is .Some(b) { b.free() } }
+    assert scratch.is_some() == (std.os.target() is .MacOs && prompt > 16 && kind == 8)
     let y = g.buffer(8 * size)?
     defer y.free()
     w.write(0, packed)?
@@ -34,8 +36,8 @@ priv fn check_product(g: compute.Gpu, kind: u32, k: u32, draft: u32, prompt: u32
     let e = g.begin()?
     defer e.discard()
     let t = weights.Tensor { off: 0, byte_len: packed.len(), ggml_type: kind, rank: 2, dims: [k, n, 1, 1] }
-    let input = input_rows(e, .Some(scratch), x, k, rows, draft)?
-    assert input.packed.is_some() == (prompt > 16 && k % 32 == 0)
+    let input = input_rows(e, scratch, x, k, rows, draft)?
+    assert input.packed.is_some() == (scratch.is_some() && k % 32 == 0)
     project(e, w, t, input, y)?
     if prompt > 0 { e.matmul(w.view(), kind, x.view(), y.view(size * 4), k, n, prompt)? }
     for i in prompt.to_u64()..rows.to_u64() {
