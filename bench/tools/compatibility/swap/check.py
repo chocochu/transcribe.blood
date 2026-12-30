@@ -124,12 +124,13 @@ def check_library(lib):
                 raise ValueError(f"Unexpected candidate dependency: {entry}")
 
 
-def loader(lib):
-    """Settings that make an app load this library and log everything it loads."""
+def loader(lib, redirect=True):
+    """Settings that log everything an app loads and, with `redirect`, make it load this library."""
     if LINUX:
-        paths = [str(lib.parent), *filter(None, [os.environ.get("LD_LIBRARY_PATH")])]
+        # NVIDIA's runtime libraries can be on the inherited path.
+        paths = [*([str(lib.parent)] if redirect else []), *filter(None, [os.environ.get("LD_LIBRARY_PATH")])]
         return {"LD_DEBUG": "files", "LD_LIBRARY_PATH": ":".join(paths)}
-    return {"DYLD_PRINT_LIBRARIES": "1", "DYLD_LIBRARY_PATH": str(lib.parent)}
+    return {"DYLD_PRINT_LIBRARIES": "1", **({"DYLD_LIBRARY_PATH": str(lib.parent)} if redirect else {})}
 
 
 LOADED = r"^\s*\d+:\s+calling init: (/.+)$" if LINUX else r"^dyld\[\d+\]: (?:<[^>]+> )?(/.+)$"
@@ -163,16 +164,14 @@ def launch(client, lib, backend, case, model, pcm, cwd):
     env = {
         k: v for k, v in os.environ.items() if not k.startswith(("DYLD_", "TRANSCRIBE_", "GGML_", "PYTHON"))
     }
-    env.update(loader(lib))
-    if lib == STOCK:
-        env.pop("DYLD_LIBRARY_PATH", None)  # Its own path must be enough.
+    # Stock's own path and the Python setting must be enough.
+    env.update(loader(lib, redirect=lib != STOCK and client.suffix != ".py"))
     if backend == "cpu":
         env["GGML_METAL_DEVICES"] = "0"
     command = [client]
     if client.suffix == ".py":
         command = [sys.executable, "-B", "-P", "-S", client]
         env.update(PYTHONPATH=str(BINDING), TRANSCRIBE_LIBRARY=str(lib))
-        env.pop("DYLD_LIBRARY_PATH", None)
     args = [model, case.language, case.timestamps, case.mode, backend, str(len(pcm) // 4)]
     proc = subprocess.run(
         [*command, *args], input=pcm, capture_output=True, env=env, cwd=cwd, timeout=300, check=False
@@ -223,9 +222,9 @@ def validate(r, case, backend, frozen):
             raise ValueError("Expected partial text and a final flush that appends the last word")
 
 
-def compare(stock, result):
+def compare(stock, result, *ignored):
     for key, expected in stock.items():
-        if key in ("library", "binding", "commit", "timings"):
+        if key in ("library", "binding", "commit", "timings", *ignored):
             continue
         actual = result[key]
         if actual != expected:
@@ -303,6 +302,9 @@ def main():
             baseline = None
             before = failures
             for phase, lib in steps:
+                # transcribe.cpp v0.6.0 returns no text when it streams on CUDA. Its CPU backend does.
+                mixed = LINUX and case.mode == "stream"
+                chosen = "cpu" if mixed and lib == STOCK else backend
                 for client, app in clients.items():
                     record = {
                         "case": name,
@@ -315,9 +317,9 @@ def main():
                         "pcm_sha256": hashlib.sha256(pcm).hexdigest(),
                     }
                     try:
-                        result, images = launch(app, lib, backend, case, model, pcm, tmp)
+                        result, images = launch(app, lib, chosen, case, model, pcm, tmp)
                         record.update(result=result, images=images)
-                        validate(result, case, backend, frozen)
+                        validate(result, case, chosen, frozen)
                         commit = result["commit"]
                         if lib == STOCK and not is_pinned(commit, COMMIT):
                             raise ValueError(f"Unexpected stock commit: {commit}")
@@ -326,7 +328,7 @@ def main():
                         if phase == "stock" and baseline is None:
                             baseline = result
                         if baseline is not None:
-                            compare(baseline, result)
+                            compare(baseline, result, *(["backend"] if mixed else []))
                     except (OSError, ValueError, subprocess.TimeoutExpired) as error:
                         failures += 1
                         record["error"] = str(error)

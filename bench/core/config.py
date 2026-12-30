@@ -8,7 +8,7 @@ from typing import NamedTuple
 from core import metrics
 
 sys.path.append(str(Path(__file__).resolve().parents[2]))
-from bench.shared.paths import ROOT, STOCK, SUFFIX
+from bench.shared.paths import LINUX, ROOT, STOCK, SUFFIX
 
 FILE = ROOT / "bench/bench.toml"
 # What an engine must offer for each benchmark. Any one of these is enough.
@@ -72,6 +72,9 @@ def load(file=FILE):
 
 
 def path(text):
+    if LINUX:
+        # Where the command-line tool keeps its models there.
+        text = text.replace("~/Library/Application Support/", "~/.local/share/")
     p = Path(text).expanduser()
     if p.suffix == ".dylib":
         p = p.with_suffix(SUFFIX)

@@ -38,9 +38,13 @@ def digest(data):
 
 
 def is_expected(raw, row):
+    if digest(raw) == row["sha256"]:
+        return True
     # FFmpeg resamples to slightly different values on x86, so the hashes from a
-    # Mac can't match there. The archive's CRC still covers the source audio.
-    return digest(raw) == row["sha256"] or (LINUX and row["id"].startswith("cv_"))
+    # Mac can't match there. The archive's CRC covers the source audio, and this
+    # catches a file that is empty or was cut short.
+    whole = len(raw) >= int(row["end_ms"]) * 32 and len(raw) % 2 == 0
+    return LINUX and row["id"].startswith("cv_") and whole and any(raw)
 
 
 def byte_range(start, stop):

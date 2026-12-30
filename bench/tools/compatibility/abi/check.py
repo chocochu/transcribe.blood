@@ -148,11 +148,14 @@ def probe(directory, library, include, functions, args, expected=None):
         if case == "abi" and library == STOCK and not LINUX:
             cmd.append(REVISION)
         pcm = b""
+        # transcribe.cpp v0.6.0 returns no text when it streams on CUDA. Its CPU backend does.
+        mixed = LINUX and library == STOCK and case == "unified" and args.backend == GPU
+        backend = "cpu" if mixed else args.backend
         if case in MODELS:
-            cmd.extend([MODELS[case], args.backend])
+            cmd.extend([MODELS[case], backend])
             if not args.metadata_only and case != "vad":
                 pcm = audio(case)
-        cpu = case == "mask" or (case in MODELS and args.backend != GPU)
+        cpu = case == "mask" or (case in MODELS and backend != GPU)
         env = {**os.environ, "TRANSCRIBE_BACKENDS": "cpu" if cpu else "all"}
         run = subprocess.run(cmd, cwd=directory, env=env, input=pcm, stdout=subprocess.PIPE, check=False)
         if run.returncode:
@@ -162,6 +165,8 @@ def probe(directory, library, include, functions, args, expected=None):
                 break
             continue
         results[case] = run.stdout.decode().splitlines()
+        if mixed:
+            results[case][0] = f"backend {args.backend}"  # What the candidate is asked for.
         if expected is not None and results[case] != expected[case]:
             diff = difflib.unified_diff(
                 expected[case], results[case], f"stock/{case}", f"candidate/{case}", lineterm=""
