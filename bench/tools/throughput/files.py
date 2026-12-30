@@ -27,7 +27,7 @@ from check import (
     sha,
 )
 from replay import SMOKE, manifest, reference, samples
-from paths import MODELS, PROBE, STOCK, UPSTREAM, is_pinned
+from paths import LINUX, MODELS, PROBE, STOCK, UPSTREAM, is_pinned
 from score import gpu_ms, gpu_trials, p95, rtfx
 
 WORKLOADS = {"hk17": ("mix", "yue", 0), "unified": ("en", "en", 0), "unified-stream": ("en", "en", 320)}
@@ -263,6 +263,9 @@ def main():
             "commits": {},
         }
         for workload, (_, lang, window) in WORKLOADS.items():
+            if LINUX and window:
+                print(workload, "left out. transcribe.cpp v0.6.0 returns no text when it streams on CUDA")
+                continue
             family = workload.split("-")[0]
             model = MODELS / f"{family}.gguf"
             if family not in report["models"]:

@@ -28,16 +28,4 @@ fi
     -DCMAKE_PROJECT_transcribe_INCLUDE="$PWD/bench/shared/trace.cmake"
 "${cmake[@]}" --build .bench/cpp/probe --target transcribe --parallel 2
 
-while read -r sha file url; do
-    dest=".bench/$file"
-    if [[ ! -e "$dest" ]]; then
-        echo "Fetching $file"
-        curl -fsSL --retry 4 --connect-timeout 20 --speed-time 60 --speed-limit 1000 \
-            -C - -o "$dest.part" "$url"
-        echo "$sha  $dest.part" | shasum -a 256 -c -
-        mv "$dest.part" "$dest"
-    else
-        echo "$sha  $dest" | shasum -a 256 -c -
-    fi
-done < bench/shared/sources.txt
-uv run --no-project --python 3.13 python bench/shared/corpus.py
+bash bench/shared/download.sh

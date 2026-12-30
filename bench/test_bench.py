@@ -94,6 +94,16 @@ class ConfigTest(unittest.TestCase):
         )
         self.assertEqual(plan("accuracy", "--model", "tdt", "--data", "ami").pairs[0].hint, "")
 
+    def test_linux_leaves_out_live_speed_that_cpp_cannot_match(self):
+        with patch.object(config, "LINUX", True), redirect_stdout(StringIO()) as printed:
+            titles = [p.model for p in plan("throughput").pairs]
+            self.assertNotIn("unified-stream", titles)
+            self.assertIn("unified", titles)
+            self.assertIn("unified-stream", printed.getvalue())
+            self.assertIn("unified-stream", [p.model for p in plan("throughput", "--engine", "blood").pairs])
+            with self.assertRaisesRegex(SystemExit, "no text"):
+                plan("throughput", "--model", "unified-stream")
+
     def test_variants_share_their_base(self):
         stream = config.model(SETTINGS, "unified-stream")
         self.assertEqual((stream["base"], stream["stream"]), ("unified", True))

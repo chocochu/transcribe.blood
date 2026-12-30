@@ -245,7 +245,8 @@ def prepare():
     records = manifest()
     full = DATA / "full"
     full.mkdir(exist_ok=True)
-    missing = [k for k in records if not (full / k).exists()]
+    # Without a hash to check these against on Linux, convert them again every time.
+    missing = [k for k in records if not (full / k).exists() or (LINUX and k.startswith("cv_"))]
     common = [k for k in missing if k.startswith("cv_")]
     english = set(missing) - set(common)
     fetch_common_voice(common)

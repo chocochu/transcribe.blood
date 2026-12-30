@@ -10,7 +10,7 @@ from core import config
 from core.datasets import has_corpus
 from core.run import TOOLS, main
 
-from paths import CPP
+from paths import CPP, LINUX
 from paths import MODELS as FILES
 
 HERE = TOOLS / "compatibility"
@@ -57,12 +57,15 @@ def measure(run, pair, labels, audio):
         path, get = run.weights(config.Pair(m, m, weights=weights)), weights["get"]
         if m in ("unified", "hk17"):
             # These are checked on the test recordings, which come with them.
-            path, get = path if has_corpus() else None, "bash bench/shared/setup.sh"
+            path, get = path if has_corpus() else None, "bash bench/shared/download.sh"
         if path:
             models[m] = path
         else:
             run.skip(m, f"Get what it needs with: {get}")
     for check in run.plan.checks:
+        if check == "apps" and LINUX:
+            print("\napps\n  only on a Mac, because building them needs Xcode")
+            continue
         for name, library in config.candidates(run.engines).items():
             args = config.pick("check", commands(library, models), check)
             if isinstance(args, str):

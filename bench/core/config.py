@@ -200,6 +200,14 @@ def plan(kind, args, settings=None):
         for m, datasets in runs.items()
         for name in dict.fromkeys(datasets)
     ]
+    if LINUX and kind == "throughput" and any(e.get("library") == STOCK for e in engines.values()):
+        streams = [p.title for p in pairs if p.weights.get("stream")]
+        why = f"{' and '.join(streams)}: transcribe.cpp v0.6.0 returns no text when it streams on CUDA"
+        if streams and models:
+            raise SystemExit(why)
+        if streams:
+            print(f"Left out {why}")
+        pairs = [p for p in pairs if p.title not in streams]
     if asked and all(p.checked for p in pairs):
         raise SystemExit(ONLY_PASSED)
     saved = [p.title for p in pairs if p.checked]

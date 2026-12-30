@@ -129,6 +129,21 @@ def exported(library):
     return {n[1:] for n in names if n.startswith("_transcribe_")}, lines[1].strip()
 
 
+def reference_backend(case, backend):
+    """transcribe.cpp v0.6.0 returns no text when it streams on CUDA. Its CPU backend does."""
+    return "cpu" if LINUX and case == "unified" and backend == GPU else backend
+
+
+def check_context(directory, library, model):
+    """Run a model in an app that is linked against the library and has its own CUDA context."""
+    (directory / "libtranscribe.so.0.6").symlink_to(library)
+    binary = directory / "context"
+    source = HERE.parents[3] / "abi/tests/context.c"
+    subprocess.run(["clang", "-std=gnu17", "-I", INCLUDE, source, library, "-ldl", "-o", binary], check=True)
+    paths = [str(directory), *filter(None, [os.environ.get("LD_LIBRARY_PATH")])]
+    subprocess.run([binary, model], env={**os.environ, "LD_LIBRARY_PATH": ":".join(paths)}, check=True)
+
+
 def probe(directory, library, include, functions, args, expected=None):
     print(f"Checking {library}", flush=True)
     exports, install = exported(library)
@@ -148,9 +163,7 @@ def probe(directory, library, include, functions, args, expected=None):
         if case == "abi" and library == STOCK and not LINUX:
             cmd.append(REVISION)
         pcm = b""
-        # transcribe.cpp v0.6.0 returns no text when it streams on CUDA. Its CPU backend does.
-        mixed = LINUX and library == STOCK and case == "unified" and args.backend == GPU
-        backend = "cpu" if mixed else args.backend
+        backend = reference_backend(case, args.backend) if library == STOCK else args.backend
         if case in MODELS:
             cmd.extend([MODELS[case], backend])
             if not args.metadata_only and case != "vad":
@@ -165,9 +178,9 @@ def probe(directory, library, include, functions, args, expected=None):
                 break
             continue
         results[case] = run.stdout.decode().splitlines()
-        if mixed:
-            results[case][0] = f"backend {args.backend}"  # What the candidate is asked for.
-        if expected is not None and results[case] != expected[case]:
+        # A model's first line names the backend, which can differ from stock's.
+        first = int(case in MODELS)
+        if expected is not None and results[case][first:] != expected[case][first:]:
             diff = difflib.unified_diff(
                 expected[case], results[case], f"stock/{case}", f"candidate/{case}", lineterm=""
             )
@@ -220,7 +233,7 @@ def main():
             for case in ("abi", "mask", *args.models):
                 if case not in expected:
                     raise SystemExit(f"no stock observations for {case}")
-                if case in MODELS and expected[case][:1] != ["backend " + args.backend]:
+                if case in MODELS and expected[case][:1] != ["backend " + reference_backend(case, args.backend)]:
                     raise SystemExit(f"wrong backend in snapshot for {case}")
         else:
             expected = probe(directory, STOCK, INCLUDE, functions, args)
@@ -229,6 +242,8 @@ def main():
         if args.library:
             probe(directory, args.library.resolve(), args.include or INCLUDE, functions, args, expected)
             print("Candidate matches stock")
+            if LINUX and args.backend == GPU and args.models:
+                check_context(directory, args.library.resolve(), MODELS[args.models[0]])
 
 
 if __name__ == "__main__":
