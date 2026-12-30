@@ -13,6 +13,7 @@ test "model names are distinct from local paths and never match arbitrary URLs" 
     provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Signals.Test, std.sys.Process.Test } {
         assert model_path("local.gguf")? == "local.gguf"
         assert model_path("./qwen")? == "./qwen"
+        assert model_path("models\\qwen")? == "models\\qwen"
         std.sys.write_text("qwen", "local")?
         assert model_path("qwen")? == "qwen"
         let typo: Option<str> = try model_path("qwen-typo")
@@ -34,17 +35,20 @@ test "model names are distinct from local paths and never match arbitrary URLs" 
     }
 }
 
-// Exercise the real cache and staging code without a network or large weights.
+// SHA-256("abc") in lowercase hex.
+priv const ABC_SHA256: str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+
+// Exercise the real cache, staging, and in-process SHA-256 code without a network or large weights.
 priv layer FixtureProcess: std.sys.Process needs { std.sys.Process, std.sys.Fs } {
     fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
         let out = std.sys.Output { status: .Code(0), stdout: "", stderr: "" }
-        if cmd.program == "/usr/bin/curl" {
+        if cmd.program.ends_with("curl") || cmd.program.ends_with("curl.exe") {
             let file = cmd.args[cmd.args.len() - 2]
             let url = cmd.args[cmd.args.len() - 1]
             std.sys.write_text(file, "abc")?
             if url == "fail" { out.status = .Code(22) }
-        } else if cmd.program == "/usr/bin/openssl" {
-            out.stdout = "digest *file"
+        } else {
+            out.status = .Code(127)
         }
         out
     }
@@ -55,7 +59,7 @@ test "a verified pull is atomic, reused offline and removable by name" {
     provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Signals.Test, std.sys.Process.Test } {
         std.sys.Env.Test.set("HOME", "/my home")
         let dir = model_dir()?
-        let item = Checkpoint { name: "parakeet", title: "fixture", size: 3, url: "ok", sha256: "digest" }
+        let item = Checkpoint { name: "parakeet", title: "fixture", size: 3, url: "ok", sha256: ABC_SHA256 }
         let path = std.path.join(dir, "parakeet.gguf")
         provide { FixtureProcess } {
             assert pull(item, dir)? == path
@@ -77,13 +81,13 @@ test "a verified pull is atomic, reused offline and removable by name" {
 }
 
 test "failed and wrong-digest downloads leave no model or partial data" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Signals.Test, std.sys.Process.Test, FixtureProcess } {
-        let item = Checkpoint { name: "test", title: "fixture", size: 3, url: "fail", sha256: "digest" }
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Signals.Test, std.sys.Process.Test, FixtureProcess } {
+        let item = Checkpoint { name: "test", title: "fixture", size: 3, url: "fail", sha256: ABC_SHA256 }
         let dir = "/cache"
         let download: Option<str> = try pull(item, dir)
         assert download is .None
         item.url = "ok"
-        item.sha256 = "wrong"
+        item.sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
         let digest: Option<str> = try pull(item, dir)
         assert digest is .None
         item.size = 4
@@ -93,6 +97,53 @@ test "failed and wrong-digest downloads leave no model or partial data" {
         for entry in std.sys.Fs.list(dir)? {
             assert entry.name.ends_with(".lock")
         }
+    }
+}
+
+test "model cache directory and curl path follow each OS convention" {
+    provide { std.sys.Env.Test } {
+        std.sys.Env.Test.set("HOME", "/Users/alice")
+        assert model_dir_for(.MacOs)? == (
+            "/Users/alice/Library/Application Support/transcribe.blood",
+            "/Users/alice/Library/Application Support/transcribe.blood/models",
+        )
+        assert model_dir_for(.Linux)? == (
+            "/Users/alice/.local/share/transcribe.blood",
+            "/Users/alice/.local/share/transcribe.blood/models",
+        )
+        // Relative XDG_DATA_HOME is ignored per XDG Base Directory Specification.
+        std.sys.Env.Test.set("XDG_DATA_HOME", "relative/share")
+        assert model_dir_for(.Linux)?.1 == "/Users/alice/.local/share/transcribe.blood/models"
+        std.sys.Env.Test.set("XDG_DATA_HOME", "/var/data")
+        assert model_dir_for(.Linux)? == ("/var/data/transcribe.blood", "/var/data/transcribe.blood/models")
+
+        std.sys.Env.Test.set("USERPROFILE", "C:\\Users\\Alice")
+        assert model_dir_for(.Windows)? == (
+            "C:\\Users\\Alice\\AppData\\Local\\transcribe.blood",
+            "C:\\Users\\Alice\\AppData\\Local\\transcribe.blood\\models",
+        )
+        std.sys.Env.Test.set("LOCALAPPDATA", "D:\\Cache")
+        assert model_dir_for(.Windows)? == (
+            "D:\\Cache\\transcribe.blood",
+            "D:\\Cache\\transcribe.blood\\models",
+        )
+
+        assert curl_program_for(.MacOs) == "/usr/bin/curl"
+        assert curl_program_for(.Linux) == "curl"
+        assert curl_program_for(.Windows) == "curl.exe"
+        std.sys.Env.Test.set("SystemRoot", "C:\\Windows")
+        assert curl_program_for(.Windows) == "C:\\Windows\\System32\\curl.exe"
+    }
+}
+
+test "in-process SHA-256 streams across chunk boundaries" {
+    provide { std.sys.MemFs } {
+        let big = Vec.filled<u8>(300 * 1024, 0x61)
+        let h = std.crypto.Sha256.new()
+        h.update(big)
+        let expected = std.enc.hex_32(h.finish())
+        std.sys.Fs.write("/big.bin", big)?
+        assert sha256_file("/big.bin", 300 * 1024, "big")? == expected
     }
 }
 

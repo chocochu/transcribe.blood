@@ -113,19 +113,65 @@ priv fn Checkpoint.size_label(item: Checkpoint) -> str {
     "${std.text.fmt_f64_fixed(item.size.to_f64() / 1_000_000_000.0, 2)} GB"
 }
 
-priv fn model_dir() -> str needs { std.sys.Env, std.sys.Fs } fails { transcribe.Error, std.sys.IoError } {
-    let home = std.sys.home_dir() ?? ""
-    if !std.path.is_abs(home) {
-        fail transcribe.Error { message: "set HOME to an absolute directory or use -m with a model file" }
+priv fn model_dir_for(os: std.os.Os) -> (str, str) needs { std.sys.Env } fails { transcribe.Error } {
+    let (flavor, app): (std.path.PathFlavor, str) = match os {
+        .MacOs => {
+            let home = std.sys.home_dir_for(.Posix) ?? ""
+            if !std.path.is_abs_in(.Posix, home) {
+                fail transcribe.Error { message: "set HOME to an absolute directory or use -m with a model file" }
+            }
+            (.Posix, std.path.join_in(.Posix, home, "Library/Application Support/transcribe.blood"))
+        }
+        .Windows => {
+            let base = if std.sys.Env.var("LOCALAPPDATA") is .Some(local) && std.path.is_abs_in(.Windows, local) {
+                local
+            } else {
+                let home = std.sys.home_dir_for(.Windows) ?? ""
+                if !std.path.is_abs_in(.Windows, home) {
+                    fail transcribe.Error { message: "set LOCALAPPDATA or USERPROFILE to an absolute directory or use -m with a model file" }
+                }
+                std.path.join_in(.Windows, home, "AppData\\Local")
+            }
+            (.Windows, std.path.join_in(.Windows, base, "transcribe.blood"))
+        }
+        .Linux | .Wasm => {
+            let base = if std.sys.Env.var("XDG_DATA_HOME") is .Some(xdg) && std.path.is_abs_in(.Posix, xdg) {
+                xdg
+            } else {
+                let home = std.sys.home_dir_for(.Posix) ?? ""
+                if !std.path.is_abs_in(.Posix, home) {
+                    fail transcribe.Error { message: "set XDG_DATA_HOME or HOME to an absolute directory or use -m with a model file" }
+                }
+                std.path.join_in(.Posix, home, ".local/share")
+            }
+            (.Posix, std.path.join_in(.Posix, base, "transcribe.blood"))
+        }
     }
-    let app = std.path.join(home, "Library/Application Support/transcribe.blood")
-    let dir = std.path.join(app, "models")
+    let dir = std.path.join_in(flavor, app, "models")
+    (move app, move dir)
+}
+
+priv fn model_dir() -> str needs { std.sys.Env, std.sys.Fs } fails { transcribe.Error, std.sys.IoError } {
+    let (app, dir) = model_dir_for(std.os.target())?
     for path in [app, dir.clone()] {
         if std.sys.Fs.exists(path)? && !(std.sys.Fs.lstat(path)?.kind is .Dir) {
             fail transcribe.Error { message: "expected a model directory, found a link or file at $path" }
         }
     }
     dir
+}
+
+priv fn curl_program_for(os: std.os.Os) -> str needs { std.sys.Env } {
+    match os {
+        .MacOs => "/usr/bin/curl"
+        .Windows => {
+            if std.sys.Env.var("SystemRoot") is .Some(root) && std.path.is_abs_in(.Windows, root) {
+                return std.path.join_in(.Windows, root, "System32\\curl.exe")
+            }
+            "curl.exe"
+        }
+        .Linux | .Wasm => "curl"
+    }
 }
 
 priv fn Checkpoint.path(item: Checkpoint, dir: str) -> str {
@@ -149,20 +195,42 @@ priv fn Checkpoint.ready(item: Checkpoint, path: str) -> bool needs { std.sys.Fs
     receipt.view_of().eq(item.receipt(stat))
 }
 
-priv fn Checkpoint.verify(item: Checkpoint, path: str) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio }
+priv fn sha256_file(path: str, expected_len: u64, name: str) -> str
+    needs { std.sys.Fs } fails { transcribe.Error, std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let stat = std.sys.Fs.stat_fd(fd)?
+    if !(stat.kind is .File) || stat.len != expected_len {
+        fail transcribe.Error { message: "unexpected file or size for $name, expected $expected_len bytes" }
+    }
+    let hasher = std.crypto.Sha256.new()
+    let chunk = std.bytes.Bytes.with_capacity(256 * 1024)
+    let offset: u64 = 0
+    loop {
+        chunk.clear()
+        let n = std.sys.Fs.read_at(fd, offset, 256 * 1024, mut chunk)?
+        if n == 0 { break }
+        hasher.update(chunk.view_of())
+        offset += n
+        if offset > expected_len {
+            fail transcribe.Error { message: "unexpected file or size for $name, expected $expected_len bytes" }
+        }
+        continue
+    }
+    if offset != expected_len {
+        fail transcribe.Error { message: "unexpected file or size for $name, expected $expected_len bytes" }
+    }
+    std.enc.hex_32(hasher.finish())
+}
+
+priv fn Checkpoint.verify(item: Checkpoint, path: str) needs { std.sys.Fs, std.sys.Stdio }
     fails { transcribe.Error, std.sys.IoError } {
     let stat = std.sys.Fs.lstat(path)?
     if !(stat.kind is .File) || stat.len != item.size {
         fail transcribe.Error { message: "unexpected file or size for ${item.name}, expected ${item.size} bytes" }
     }
     std.sys.Stdio.eprintln("Verifying ${item.name} (SHA-256)...")
-    let cmd = std.sys.command("/usr/bin/openssl")
-    cmd.args = ["dgst", "-sha256", "-r", path.clone()]
-    let result = std.sys.Process.run(cmd) catch {
-        std.sys.Nonzero { .. } => fail transcribe.Error { message: "could not verify ${item.name}" }
-        _ => ?
-    }
-    if !result.stdout.starts_with("${item.sha256} ") {
+    if sha256_file(path, item.size, item.name)? != item.sha256 {
         fail transcribe.Error { message: "SHA-256 mismatch for ${item.name}" }
     }
 }
@@ -179,17 +247,17 @@ priv fn finish_download(move watch: std.sys.SignalWatcher) needs { std.sys.Signa
 }
 
 priv fn Checkpoint.stage(item: Checkpoint, path: str) -> std.sys.AtomicFile
-    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Signals }
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Signals }
     fails { transcribe.Error, std.sys.IoError } {
     let tmp = std.sys.AtomicFile.create(path, 0o600)?
     errdefer std.sys.AtomicFile.abort(move tmp)
     let stage = tmp.temp_path().to_str_lossy()
-    // Ctrl-C also reaches curl and openssl. Keep the parent alive to discard
+    // Ctrl-C also reaches curl. Keep the parent alive to discard
     // the staging file when the foreground process group is interrupted.
     let watch = std.sys.Signals.open([.Int])?
     try {
         std.sys.Stdio.eprintln("Downloading ${item.title} (${item.size_label()}) from Hugging Face...")
-        let cmd = std.sys.command("/usr/bin/curl")
+        let cmd = std.sys.command(curl_program_for(std.os.target()))
         cmd.args = [
             "-q", "--fail", "--location", "--proto", "=https", "--proto-redir", "=https",
             "--connect-timeout", "20", "--speed-limit", "1", "--speed-time", "60",
@@ -213,7 +281,7 @@ priv fn Checkpoint.stage(item: Checkpoint, path: str) -> std.sys.AtomicFile
     tmp
 }
 
-priv fn pull(item: Checkpoint, dir: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Signals }
+priv fn pull(item: Checkpoint, dir: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Signals }
     fails { transcribe.Error, std.sys.IoError } {
     std.sys.Fs.make_dir_all(dir)?
     let path = item.path(dir)
@@ -235,7 +303,7 @@ priv fn pull(item: Checkpoint, dir: str) -> str needs { std.sys.Fs, std.sys.Proc
     path
 }
 
-priv fn pull_all(item: Checkpoint, dir: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Signals }
+priv fn pull_all(item: Checkpoint, dir: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Signals }
     fails { transcribe.Error, std.sys.IoError } {
     if !item.needs.is_empty() { let _ = pull(checkpoint(item.needs)?, dir)? }
     pull(item, dir)?
@@ -287,7 +355,7 @@ priv fn manage(action: Models) needs { std.sys.Fs, std.sys.Env, std.sys.Process,
 
 priv fn model_path(model: str) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, std.sys.Signals }
     fails { transcribe.Error, std.sys.IoError } {
-    if model.contains("/") || model.contains(".") || std.sys.Fs.exists(model)? { return model.clone() }
+    if model.contains("/") || model.contains("\\") || model.contains(".") || std.sys.Fs.exists(model)? { return model.clone() }
     pull_all(checkpoint(model)?, model_dir()?)?
 }
 
