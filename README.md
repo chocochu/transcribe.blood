@@ -74,6 +74,7 @@ Add `--live` to replay the WAV at speaking speed with Parakeet Unified, Qwen or 
 
 <p align="center">
   <img src="assets/readme/live.webp" width="100%" alt="Live dictation on Apple M4 Pro: speech waveform turning into live text with a 57 ms final wait.">
+  <br><sub>Timed with 0.1.0.</sub>
 </p>
 
 ### Manage models

@@ -164,7 +164,10 @@ static Status recognize(Session *s, Result *r, const float *pcm, int n, uint64_t
     if (status == TRANSCRIBE_OK || partial || (status == TRANSCRIBE_ERR_ABORTED && finished)) {
         Status saved = finish_result(r, s->model, timestamps, n);
         if (saved == TRANSCRIBE_OK) {
-            if (partial) s->truncated = true;
+            if (partial) {
+                s->truncated = true;
+                emit(TRANSCRIBE_LOG_LEVEL_WARN, "The output was cut off. The transcript may be incomplete.");
+            }
             if (s->model->family == WHISPER) {
                 free(s->chunks.rows);
                 s->chunks = r->chunks;

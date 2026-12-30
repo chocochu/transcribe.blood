@@ -8,6 +8,25 @@ The workflow verifies the build on Apple Silicon and creates a draft titled `tra
 
 The draft includes the CLI archive in the Homebrew layout, the C SDK, the full package and its checksum, `INSTALL.md`, `CHANGELOG.md` and `SHA256SUMS`. The changelog combines the tagged release notes with commits since the previous reachable version tag. The first release includes the full history. The workflow leaves the Homebrew tap unchanged.
 
+### Sign the CLI and update Homebrew
+
+Do this before publishing the draft. Signing needs the Developer ID certificate in the Keychain, and notarizing needs the notarytool profile `transcribe-blood`. If the profile is missing, create it with `xcrun notarytool store-credentials transcribe-blood` and an App Store Connect API key.
+
+1. Take `bin/transcribe` out of the draft's CLI archive, sign it and send it to Apple.
+
+   ```sh
+   codesign --force --sign "Developer ID Application" --options runtime --timestamp \
+     --identifier blood.transcribe.cli bin/transcribe
+   ditto -c -k --norsrc --keepParent bin notary.zip
+   xcrun notarytool submit notary.zip --keychain-profile transcribe-blood --wait
+   codesign --verify --strict --check-notarization -R='notarized' bin/transcribe
+   ```
+
+   The last check can fail until Apple's ticket is available. Wait before the first try, because a failure is cached.
+2. Rebuild the CLI archive with `write_archive` from [package.py](package.py). Upload it to the draft with an updated `SHA256SUMS`, and say in `CHANGELOG.md` and the release text that the CLI is signed and notarized. Then publish.
+3. Release the same archive in [homebrew-tap](https://github.com/chocochu/homebrew-tap) as `transcribe-blood-X.Y.Z`. After that, push the formula's new URL and checksum.
+4. Update the download size and link in [benchmarks.blood](../site/pages/benchmarks.blood) and push `main`, which deploys the site.
+
 ## Assemble a local candidate
 
 Run on Apple Silicon from the repository root at the commit you want to test. Use the [pinned Blood toolchain](../README.md#transcribe-a-wav) under `~/.blood/toolchains/`, Apple Clang with `#embed`, Python 3.9+, `sandbox-exec` and the [Phase 0](../bench/phase0/README.md) v0.6.0 checkout and shared library. Fetch the locked Blood dependencies once before working offline.

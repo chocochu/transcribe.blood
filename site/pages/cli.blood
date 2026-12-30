@@ -60,7 +60,7 @@ priv fn cli_flags(mut v: web.View<()>) {
                 }
             }
             v.el("tbody") { v =>
-                kv_row(mut v, "`-m, --model <MODEL>`", "Required", "[Catalog name](#models) such as `parakeet`, or a local `.gguf` or TinyASR pack. Any value containing `/` or `.`, or matching an existing file, opens directly as a local path.")
+                kv_row(mut v, "`-m, --model <MODEL>`", "Required", "[Catalog name](#models) such as `parakeet`, or a local `.gguf` or TinyASR pack (with `silero-vad.gguf` in the same folder). Any value containing `/` or `.`, or matching an existing file, opens directly as a local path.")
                 kv_row(mut v, "`-l, --language <CODE>`", "Default: auto", "ISO language hint such as `en`, `yue`, `es`, `fr` or `auto` for automatic detection. Required for TinyASR packs with several languages.")
                 kv_row(mut v, "`--live`", "Optional", "Replay the WAV at speaking speed in 20 ms frames, printing replaceable partial transcripts to `stderr` and the final transcript to `stdout`.")
                 kv_row(mut v, "`--vad <PATH>`", "Requires --live", "Silero VAD v6.2 GGUF (up to 64 MiB). Runs on CPU; skips GPU recognition and prints an empty final if no speech is detected.")
@@ -85,7 +85,7 @@ priv fn cli_models(mut v: web.View<()>, links: Links) {
             v.el("tbody") { v =>
                 kv_row(mut v, "`models list`", "transcribe models", "Print catalog names, install status (`available`, `installed`, `unverified`), download sizes and the cache directory.")
                 kv_row(mut v, "`models pull <NAME>`", "transcribe models", "Download and SHA-256-verify a model ahead of time, then print its local path.")
-                kv_row(mut v, "`models remove <NAME>`", "transcribe models", "Delete the cached `.gguf` and `.verified` receipt. Safe if the model is not installed.")
+                kv_row(mut v, "`models remove <NAME>`", "transcribe models", "Delete the cached model and its `.verified` receipt. Safe if the model is not installed.")
             }
         }
         v.el("table", web.Attrs { class: "matrix kv", label: "Built-in model catalog" }) { v =>

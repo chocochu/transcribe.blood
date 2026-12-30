@@ -46,7 +46,7 @@ Choose one command for your recording. On first use, the CLI downloads the selec
 | 25 European languages | `transcribe -m parakeet-ultra recording.wav` | 740 MB |
 | 14 languages, fast | `transcribe -m cohere-nano recording.wav` | 528 MB |
 | Cantonese, smallest download | `transcribe -m tinyasr-yue recording.wav` | 41 MB |
-| English, smallest download | `transcribe -m tinyasr-en-ru-uk -l en recording.wav` | 35 MB |
+| English, smallest download | `transcribe -m tinyasr-en-es-it-pt -l en recording.wav` | 33 MB |
 
 Add `--live` to replay the file at speaking speed with Parakeet Unified, Qwen or TinyASR. Replaceable previews go to stderr and the final transcript goes to stdout. Silence can produce text.
 
