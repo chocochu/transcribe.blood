@@ -6,7 +6,7 @@ if [[ $# != 1 ]]; then
     exit 2
 fi
 output=$1
-include=${TRANSCRIBE_INCLUDE:-.phase0/upstream/include}
+include=${TRANSCRIBE_INCLUDE:-.bench/cpp/source/include}
 if [[ ! -f "$include/transcribe/extensions.h" ]]; then
     echo 'Set TRANSCRIBE_INCLUDE to the transcribe.cpp v0.6.0 include directory.' >&2
     exit 1

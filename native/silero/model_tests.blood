@@ -8,7 +8,7 @@ test "invalid Silero headers fail without reading tensors" {
 
 test "F32 Silero GGUF and its header agree on tensor extents" {
     provide { std.sys.SystemFs } {
-        let path = ".phase0/models/vad.gguf"
+        let path = ".bench/models/vad.gguf"
         if std.sys.Fs.exists(path)? {
             let bytes = std.sys.Fs.read(path)?
             let end = gguf.inspect_strict(bytes, bytes.len()).header_end

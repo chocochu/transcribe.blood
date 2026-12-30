@@ -51,7 +51,7 @@ test "Unified vector bindings need float4 alignment even for scalar-aligned file
 
 test "Unified English checkpoint maps all three storage types from the header alone" {
     provide { std.sys.SystemFs } {
-        let path = ".phase0/models/unified.gguf"
+        let path = ".bench/models/unified.gguf"
         if std.sys.Fs.exists(path)? {
             let (head, len) = checkpoint(path)?
             let info = inspect_header(head, len)?
@@ -89,7 +89,7 @@ priv fn reject_unified(mut head: Vec<u8>, len: u64, at: u64, byte: u8) -> str {
 
 test "Unified rejects incompatible metadata, token roles and damaged tensor descriptors" {
     provide { std.sys.SystemFs } {
-        let path = ".phase0/models/unified.gguf"
+        let path = ".bench/models/unified.gguf"
         if std.sys.Fs.exists(path)? {
             let (head, len) = checkpoint(path)?
             let info = inspect_header(head, len)?

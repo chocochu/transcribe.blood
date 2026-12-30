@@ -2,7 +2,7 @@ namespace silero
 
 test "Silero v6.2 frame scores, partial frames and cancellation" {
     provide { std.sys.SystemFs } {
-        let path = ".phase0/models/vad.gguf"
+        let path = ".bench/models/vad.gguf"
         if std.sys.Fs.exists(path)? {
             let model = Model.parse(std.sys.Fs.read(path)?)?
             let quiet: [f32; 2048] = [0.0; 2048]
@@ -43,7 +43,7 @@ test "minimum speech duration excludes the padded tail and uses strict greater t
 
 test "a live decision waits for enough real samples and resets after flush or cancel" {
     provide { std.sys.SystemFs } {
-        let path = ".phase0/models/vad.gguf"
+        let path = ".bench/models/vad.gguf"
         if std.sys.Fs.exists(path)? {
             let g = Gate.new(std.sys.Fs.read(path)?)?
             // Fix the output probability so this exercises the real frame

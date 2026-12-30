@@ -563,7 +563,7 @@ priv fn reproduce(mut v: web.View<()>, links: Links) {
                     fact_row(mut v, "TSV columns", "Filter Qwen rows by `blood_commit` and `dataset` (`short`, `calls` or `other`). Compare `blood_ms` and `stock_ms` for dictation, or `blood_file_ms` and `stock_file_ms` for files.")
                 }
             }
-            note(mut v, "Full methodology in `bench/m4/README.md`, `bench/results/README.md` and `bench/results/accuracy.md`.")
+            note(mut v, "Full methodology in `bench/tools/latency/dictation/README.md`, `bench/results/README.md` and `bench/results/accuracy.md`.")
         })
     }
 }

@@ -2,7 +2,7 @@ namespace weights
 
 test "TDT v3 validates duration metadata, joint shape and the bias-free encoder" {
     provide { std.sys.SystemFs } {
-        let path = ".m4/launch/models/tdt.gguf"
+        let path = ".bench/models/tdt.gguf"
         if std.sys.Fs.exists(path)? {
             let (head, len) = checkpoint(path)?
             let info = inspect_header(head, len)?

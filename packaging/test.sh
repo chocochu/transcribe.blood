@@ -26,10 +26,10 @@ touch "$scratch/inputs/unrelated.gguf"
 diff -r "$scratch/first" "$scratch/second"
 
 tar -xzf "$scratch/first/$archive" -C "$scratch"
-diff -r .phase0/upstream/include "$scratch/$name/include"
+diff -r .bench/cpp/source/include "$scratch/$name/include"
 cmp LICENSE "$scratch/$name/LICENSE"
 cmp THIRD_PARTY.md "$scratch/$name/licenses/THIRD_PARTY.md"
-cmp .phase0/upstream/src/third_party/miniz/LICENSE "$scratch/$name/licenses/miniz/LICENSE"
+cmp .bench/cpp/source/src/third_party/miniz/LICENSE "$scratch/$name/licenses/miniz/LICENSE"
 cmp "$products/transcribe" "$scratch/$name/bin/transcribe"
 cmp "$products/libtranscribe.dylib" "$scratch/$name/lib/libtranscribe.dylib"
 inputs="$scratch/$name/provenance/inputs.txt"
@@ -77,7 +77,7 @@ if (cd "$scratch/$name" && shasum -a 256 -cs SHA256SUMS); then
 fi
 
 # A real stock build has matching symbols but brings in ggml.
-cp .phase0/build/src/libtranscribe.dylib "$scratch/inputs/"
+cp .bench/cpp/build/src/libtranscribe.dylib "$scratch/inputs/"
 if python3 -B packaging/package.py "$scratch/inputs" "$scratch/rejected" >"$scratch/log" 2>&1; then
     echo "Accepted the stock library" >&2
     exit 1

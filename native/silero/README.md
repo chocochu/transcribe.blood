@@ -67,7 +67,7 @@ Loading a detector does not change any other model's sessions.
 
 ## Verify against transcribe.cpp
 
-After [Phase 0 setup](../../bench/phase0/README.md#reproduce-phase-0), run
+After [Phase 0 setup](../../bench/shared/README.md#reproduce-phase-0), run
 from the project root. The first Python process saves stock scores and
 boundaries. The second compares the Blood library on the same audio. Both
 also compare 20 ms packets with whole-clip inference.
@@ -76,13 +76,13 @@ also compare 20 ms packets with whole-clip inference.
 blood --frozen test native/silero src cmd --release
 bash abi/build.sh .native/bin/libtranscribe.dylib
 run=$(mktemp -d)
-python3.13 -B bench/swap/vad.py "$run/reference.jsonl"
-python3.13 -B bench/swap/vad.py "$run/reference.jsonl" --candidate .native/bin/libtranscribe.dylib
-python3.13 -B bench/abi/check.py .native/bin/libtranscribe.dylib --models vad --backend cpu
+python3.13 -B bench/tools/accuracy/vad.py "$run/reference.jsonl"
+python3.13 -B bench/tools/accuracy/vad.py "$run/reference.jsonl" --candidate .native/bin/libtranscribe.dylib
+python3.13 -B bench/tools/compatibility/abi/check.py .native/bin/libtranscribe.dylib --models vad --backend cpu
 ```
 
 Use the same `--suite` for both processes to check a different corpus.
-For [real-time replay](../../bench/m1/README.md#how-to-read-a-replay),
+For [real-time replay](../../bench/tools/latency/replay/README.md#how-to-read-a-replay),
 build `nativebench.main` as `.native/bin/replay` and run
-`python3.13 -B bench/m1/replay.py --native --vad live`. Compare with a
+`python3.13 -B bench/tools/latency/replay/replay.py --native --vad live`. Compare with a
 second run without `--vad`. Keep first-preview and final latency separate.

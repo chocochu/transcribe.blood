@@ -23,7 +23,7 @@ from summary import (
 
 class SavedTrials(unittest.TestCase):
     def test_base_qwen_preserves_both_orders_and_separates_builds(self):
-        path = Path(__file__).resolve().parents[1] / "m4/qwen-live.tsv"
+        path = Path(__file__).resolve().parents[1] / "tools/latency/dictation/qwen-live.tsv"
         index = manifest()
         groups = base_qwen_trials(path, index)
         rows = groups["c81a4de", "short"]
@@ -148,8 +148,7 @@ class SavedTrials(unittest.TestCase):
             self.assertIn("Blood · 20.0× real time · 3/100 CER (3.00%)", output.getvalue())
             self.assertIn("Blood faster in 3/34,800 pairs", output.getvalue())
             repeat = [
-                f"test-clean\t{i}\t2620\t2620\t16000\twer\t100\t2620\t100\t150\t3\t3\t0\n"
-                for i in (3, 4)
+                f"test-clean\t{i}\t2620\t2620\t16000\twer\t100\t2620\t100\t150\t3\t3\t0\n" for i in (3, 4)
             ]
             path.write_text(header + "".join(rows + repeat))
             report_full_files(path)
@@ -198,7 +197,9 @@ class SavedTrials(unittest.TestCase):
 
     def test_repeated_live_orders(self):
         clips = {"a": {"end_ms": "900"}}
-        header = "workload\tgroup\tmode\tclip\tpass_id\tsamples\tstock_ms\tblood_ms\tstock_gpu_ms\tblood_gpu_ms\n"
+        header = (
+            "workload\tgroup\tmode\tclip\tpass_id\tsamples\tstock_ms\tblood_ms\tstock_gpu_ms\tblood_gpu_ms\n"
+        )
         rows = [
             f"unified\ten\tlive\ta\t{i}\t16000\t70\t40\t" + ("10\t9\n" if i % 2 else "\t\n")
             for i in range(1, 5)

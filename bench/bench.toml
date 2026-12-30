@@ -1,0 +1,270 @@
+# Everything the benchmarks can run. Each run combines engines, models and datasets,
+# and reports metrics. README.md explains how to add one of each.
+# Relative paths start at the repository root.
+
+# ---- Engines ----
+# `library` has the transcribe.cpp C API. `replay` is the live program latency.py uses.
+# Any other runtime needs a `command` and its own name for each model it can run:
+#
+# [engines.other]
+# command = ["python3", "path/to/adapter.py"]
+# models = { whisper = "the name it loads that model by" }
+
+[engines.blood]
+library = ".native/bin/libtranscribe.dylib"
+replay = ".native/bin/replay"
+
+[engines.cpp]
+library = ".bench/cpp/build/src/libtranscribe.dylib"
+replay = ".bench/cpp/bin/replay"
+
+# ---- Models ----
+# `languages` lists what we test a model on, in codes it accepts. `hint = false` lets it pick the language itself.
+# `live = true` means the live replay in latency.py supports it.
+# `pinned` models must match the checksum used for the published results.
+
+[models.unified]
+files = [
+    ".bench/models/unified.gguf",
+    "~/Library/Application Support/transcribe.blood/models/parakeet.gguf",
+]
+get = "./transcribe models pull parakeet"
+languages = ["en"]
+live = true
+pinned = true
+
+# The same model, fed audio in small pieces.
+[models.unified-stream]
+base = "unified"
+stream = true
+live = false
+
+[models.hk17]
+files = [
+    ".bench/models/hk17.gguf",
+    "~/Library/Application Support/transcribe.blood/models/qwen-hk.gguf",
+]
+get = "./transcribe models pull qwen-hk"
+languages = ["yue", "zh", "en"]
+live = true
+pinned = true
+
+[models.tdt]
+files = [".bench/models/tdt.gguf"]
+get = "python3 -B bench/tools/parity/tdt/fixtures.py"
+languages = ["en", "de", "es", "fr", "ru", "uk"]
+hint = false
+pinned = true
+
+[models.whisper]
+files = [".bench/models/whisper.gguf"]
+get = "python3 -B bench/tools/parity/whisper/fixtures.py"
+languages = ["en", "zh", "de", "es", "fr", "id", "ja", "ko", "ru", "uk"]
+pinned = true
+
+# ---- Datasets ----
+# Your own recordings need a `path` to a folder with the audio and a transcripts.tsv.
+# `scoring` decides what counts as a mistake. METRICS.md lists the choices.
+#
+# [datasets.my-clips]
+# path = "~/my-recordings"
+# language = "yue"
+
+# Test recordings with human transcripts.
+
+[datasets.dictation-en]
+clips = "en"
+language = "en"
+scoring = "mixed"
+
+[datasets.dictation-hk]
+clips = "mix"
+language = "yue"
+scoring = "mixed"
+
+# Public collections. The first use downloads them.
+
+[datasets.test-clean]
+public = "test-clean"
+language = "en"
+scoring = "english"
+
+[datasets.test-other]
+public = "test-other"
+language = "en"
+scoring = "english"
+
+[datasets.voxpopuli]
+public = "voxpopuli"
+language = "en"
+scoring = "english"
+
+[datasets.ami]
+public = "ami"
+language = "en"
+scoring = "english"
+
+[datasets.earnings22]
+public = "earnings22"
+language = "en"
+scoring = "english"
+
+[datasets.cv-yue]
+public = "cv-yue"
+language = "yue"
+scoring = "chinese"
+
+[datasets.fleurs-yue]
+public = "fleurs-yue"
+language = "yue"
+scoring = "chinese"
+
+[datasets.mce]
+public = "mce"
+language = "yue"
+scoring = "chinese"
+
+[datasets.wsyue-short]
+public = "wsyue-short"
+language = "yue"
+scoring = "mixed-numbers"
+
+[datasets.wsyue-long]
+public = "wsyue-long"
+language = "yue"
+scoring = "mixed-numbers"
+
+# Recordings bundled with transcribe.cpp, without human transcripts. `jfk:4` is its first
+# four seconds. `auto` means mixed languages, so the model detects each one.
+
+[datasets.samples-en]
+samples = ["turn-complete-en", "fleurs-en", "jfk", "dots"]
+language = "en"
+
+[datasets.samples-en-short]
+samples = ["turn-complete-en", "fleurs-en:4", "jfk:4"]
+language = "en"
+
+[datasets.samples-zh-en]
+samples = ["turn-complete-en", "fleurs-en", "jfk", "fleurs-zh"]
+language = "auto"
+
+[datasets.samples-zh-en-short]
+samples = ["turn-complete-en", "fleurs-en:4", "fleurs-zh:4"]
+language = "auto"
+
+[datasets.samples-tdt]
+samples = ["turn-complete-en", "jfk", "fleurs-de", "ru-long"]
+language = "auto"
+
+[datasets.samples-tdt-all]
+samples = [
+    "turn-complete-en", "jfk", "fleurs-en", "fleurs-de", "fleurs-es", "fleurs-fr", "fleurs-ru",
+    "uk-short", "ru-short", "ru-long",
+]
+language = "auto"
+
+[datasets.samples-whisper]
+samples = ["turn-complete-en", "jfk", "fleurs-es", "dots"]
+language = "auto"
+
+[datasets.samples-whisper-all]
+samples = [
+    "turn-complete-en", "jfk", "fleurs-es", "fleurs-id", "ja-short", "ko-short", "zh-long", "dots",
+]
+language = "auto"
+
+# Saved C++ results with every timestamp, segment and error case. Only parity.py uses them.
+
+[datasets.saved-tdt]
+saved = "tdt"
+language = "auto"
+
+[datasets.saved-whisper]
+saved = "whisper"
+language = "auto"
+
+# ---- Metrics ----
+# The columns each benchmark shows. Latency and throughput accept any percentile, such as p90.
+# Compatibility and saved results only pass or fail, so they have none to choose.
+
+[metrics]
+parity = ["recordings", "cut-short"]
+latency = ["median", "p95", "p99", "slowest", "waits"]
+throughput = ["speed", "median", "p95", "last-call"]
+accuracy = ["errors", "likely-range", "count", "wrong", "missing", "extra"]
+
+# ---- Suites ----
+# Saved runs. `runs` pairs each model with its datasets. Every benchmark needs a `quick` suite.
+# The first engine is the one under test, and the others are compared with it.
+
+[suites.parity.quick]
+engines = ["blood", "cpp"]
+
+[suites.parity.quick.runs]
+unified = ["samples-en"]
+unified-stream = ["samples-en-short"]
+hk17 = ["samples-zh-en"]
+tdt = ["saved-tdt"]
+whisper = ["saved-whisper"]
+
+[suites.parity.full]
+engines = ["blood", "cpp"]
+
+[suites.parity.full.runs]
+unified = ["dictation-en"]
+unified-stream = ["dictation-en"]
+hk17 = ["dictation-hk"]
+tdt = ["saved-tdt"]
+whisper = ["saved-whisper"]
+
+[suites.compatibility.quick]
+engines = ["blood"]
+checks = ["interface", "clients"]
+
+[suites.compatibility.full]
+engines = ["blood"]
+checks = ["inference", "all-clients", "apps"]
+
+[suites.latency.quick]
+engines = ["blood", "cpp"]
+rounds = 2
+runs = { unified = ["samples-en-short"], hk17 = ["samples-zh-en-short"] }
+
+[suites.latency.full]
+engines = ["blood", "cpp"]
+rounds = 2
+runs = { unified = ["dictation-en"], hk17 = ["dictation-hk"] }
+
+[suites.throughput.quick]
+engines = ["blood", "cpp"]
+rounds = 6
+
+[suites.throughput.quick.runs]
+unified = ["samples-en"]
+unified-stream = ["samples-en-short"]
+hk17 = ["samples-zh-en"]
+tdt = ["samples-tdt"]
+whisper = ["samples-whisper"]
+
+[suites.throughput.full]
+engines = ["blood", "cpp"]
+rounds = 8
+
+[suites.throughput.full.runs]
+unified = ["dictation-en"]
+unified-stream = ["dictation-en"]
+hk17 = ["dictation-hk"]
+tdt = ["samples-tdt-all"]
+whisper = ["samples-whisper-all"]
+
+[suites.accuracy.quick]
+engines = ["blood"]
+runs = { unified = ["dictation-en"], hk17 = ["dictation-hk"] }
+
+[suites.accuracy.full]
+engines = ["blood", "cpp"]
+
+[suites.accuracy.full.runs]
+unified = ["test-clean", "test-other", "voxpopuli", "ami", "earnings22"]
+hk17 = ["cv-yue", "fleurs-yue", "mce"]

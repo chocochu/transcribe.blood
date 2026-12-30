@@ -26,7 +26,7 @@ The code is [MIT licensed](LICENSE). See the [third-party notices](THIRD_PARTY.m
 
 These results are from 0.1.0. We have not rerun these benchmarks for 0.2.0. Parakeet Unified, Parakeet TDT v3 and Whisper large-v3-turbo each gave the same text as transcribe.cpp on 12 recordings. Qwen3-ASR was not rerun on recordings.
 
-With multilingual Qwen3-ASR on an M4 Pro, the median wait from the last audio sample to final text was **93 ms** in transcribe.blood and **350 ms** in transcribe.cpp v0.6.0. Text and language matched in all 70 [short English trials](bench/m4/README.md#multilingual-qwen3-asr).
+With multilingual Qwen3-ASR on an M4 Pro, the median wait from the last audio sample to final text was **93 ms** in transcribe.blood and **350 ms** in transcribe.cpp v0.6.0. Text and language matched in all 70 [short English trials](bench/tools/latency/dictation/README.md#multilingual-qwen3-asr).
 
 With Parakeet Unified and Koelony HK, both engines returned identical text on [41,260 recordings](bench/results/README.md#public-accuracy). See the [benchmark guide](bench/results/README.md) for file speed, errors against human transcripts and test conditions.
 
@@ -34,7 +34,7 @@ With Parakeet Unified and Koelony HK, both engines returned identical text on [4
 
 These client tests used 0.1.0. The 0.2.0 library passes the C ABI tests and exports the same 171 functions.
 
-All 99 launches across 33 [C and Python](bench/swap/README.md) and [TypeScript, Rust and Swift](bench/bindings/README.md) cases loaded the intended library, including rollback. The upstream Python suite had 187 passes, 47 skips and 25 failures on unsupported backends or models. Five model-free binding tests required a CPU backend. Three separate Node startup tests expected a CPU device or a log message this build omits.
+All 99 launches across 33 [C and Python](bench/tools/compatibility/swap/README.md) and [TypeScript, Rust and Swift](bench/tools/compatibility/bindings/README.md) cases loaded the intended library, including rollback. The upstream Python suite had 187 passes, 47 skips and 25 failures on unsupported backends or models. Five model-free binding tests required a CPU backend. Three separate Node startup tests expected a CPU device or a log message this build omits.
 
 ## Verify this build
 

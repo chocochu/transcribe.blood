@@ -8,15 +8,17 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-UPSTREAM = ROOT / ".phase0/upstream"
+sys.path.append(str(ROOT / "bench/shared"))
+from paths import STOCK, UPSTREAM
+
 REVISION = "fcdf11ce393741db1bf7a84c9d3b6d74c6684866"
-STOCK = ROOT / ".phase0/build/src/libtranscribe.dylib"
 NAME = "transcribe.blood-macos-arm64"
 ARCHIVE = NAME + ".tar.gz"
 LIB = "libtranscribe.dylib"

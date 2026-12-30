@@ -128,7 +128,7 @@ We replayed audio at speaking speed and timed the wait from the last audio sampl
 | Qwen3-ASR · Koelony HK · 69 Cantonese–English clips | **79 / 137 ms** | 234 / 505 ms | **66% shorter (3.0×)** · p95 **73% (3.7×)** |
 | Parakeet Unified · 35 English clips | **57 / 100 ms** | 60 / 103 ms | **5% shorter (1.05×)** |
 
-Both engines returned the same text and language in all 172 paired trials with base Qwen3-ASR. [Method and raw trials](bench/m4/README.md#multilingual-qwen3-asr)
+Both engines returned the same text and language in all 172 paired trials with base Qwen3-ASR. [Method and raw trials](bench/tools/latency/dictation/README.md#multilingual-qwen3-asr)
 
 ### File transcription
 
@@ -158,9 +158,9 @@ Unmodified `transcribe.cpp` GGUF files (`Q8_0`, `F16`, or `F32`; Silero VAD uses
 
 | Family | Verified & benchmarked (`Q8_0`) | Additional supported variants *(unverified)* | Capabilities | Docs |
 | --- | --- | --- | --- | --- |
-| **Qwen3-ASR** | [`qwen3-asr-1.7b`][qwen] (base & [Koelony HK][qwen-hk]), `qwen3-asr-0.6b` | Compatible fine-tunes (`Q8_0`/`F16`/`F32`) | live dictation (400 ms), auto lang ID, offline | [bench/m2](bench/m2/README.md) · [bench/m4](bench/m4/README.md) |
-| **Parakeet** | [`unified-en-0.6b`][unified], [`tdt-0.6b-v3`][tdt], [`tdt-0.6b-ultra`][ultra] | `tdt-0.6b-v2`, `tdt-1.1b`, `rnnt-0.6b`, `rnnt-1.1b` (`Q8_0`/`F16`/`F32`) | buffered streaming (`unified`), token timestamps (C API), long files split at pauses (`ultra`), offline | [bench/m3](bench/m3/README.md) · [bench/tdt](bench/tdt/README.md) |
-| **Whisper** | [`whisper-base`][whisper] | `whisper-tiny`, `small`, `medium`, `large`, `large-v2`, `large-v3`, `large-v3-turbo`, `.en` (`Q8_0`/`F16`/`F32`) | segment timestamps (C API), auto lang ID, multi-window offline | [bench/whisper](bench/whisper/README.md) |
+| **Qwen3-ASR** | [`qwen3-asr-1.7b`][qwen] (base & [Koelony HK][qwen-hk]), `qwen3-asr-0.6b` | Compatible fine-tunes (`Q8_0`/`F16`/`F32`) | live dictation (400 ms), auto lang ID, offline | [parity/qwen](bench/tools/parity/qwen/README.md) · [latency/dictation](bench/tools/latency/dictation/README.md) |
+| **Parakeet** | [`unified-en-0.6b`][unified], [`tdt-0.6b-v3`][tdt], [`tdt-0.6b-ultra`][ultra] | `tdt-0.6b-v2`, `tdt-1.1b`, `rnnt-0.6b`, `rnnt-1.1b` (`Q8_0`/`F16`/`F32`) | buffered streaming (`unified`), token timestamps (C API), long files split at pauses (`ultra`), offline | [parity/unified](bench/tools/parity/unified/README.md) · [parity/tdt](bench/tools/parity/tdt/README.md) |
+| **Whisper** | [`whisper-base`][whisper] | `whisper-tiny`, `small`, `medium`, `large`, `large-v2`, `large-v3`, `large-v3-turbo`, `.en` (`Q8_0`/`F16`/`F32`) | segment timestamps (C API), auto lang ID, multi-window offline | [parity/whisper](bench/tools/parity/whisper/README.md) |
 | **Cohere Transcribe 2** | [`nano`][cohere-nano], [`cohere-transcribe-2.0`][cohere] | `F16`/`F32` | 14 languages, segment timestamps (C API), long files split at quiet moments, offline | [native/cohere](native/cohere/README.md) |
 | **TinyASR** | [`yue`][tiny], [`en-ru-uk`][tiny], [`en-es-it-pt`][tiny] *(CPU)* | The other packs of the same collection | word timestamps (C API), files split at pauses, language must be chosen when a pack has several | [native/tiny](native/tiny/README.md) |
 | **Silero VAD** | [`silero-vad-v6.2`][silero] *(`F32`, CPU)* | — | streaming & batch VAD, `--live --vad`, C API | [native/silero](native/silero/README.md) |
@@ -180,7 +180,7 @@ Parity and benchmark claims apply to the **Verified & benchmarked** checkpoints 
 
 ## Use an existing transcribe.cpp client
 
-Exports all 171 symbols of the [v0.6.0 C ABI](bench/abi/README.md). Build with `TRANSCRIBE_INCLUDE` pointing to the [transcribe.cpp v0.6.0 `include/` directory](https://github.com/handy-computer/transcribe.cpp/tree/v0.6.0/include):
+Exports all 171 symbols of the [v0.6.0 C ABI](bench/tools/compatibility/abi/README.md). Build with `TRANSCRIBE_INCLUDE` pointing to the [transcribe.cpp v0.6.0 `include/` directory](https://github.com/handy-computer/transcribe.cpp/tree/v0.6.0/include):
 
 ```sh
 TRANSCRIBE_INCLUDE=/path/to/transcribe.cpp/include bash abi/build.sh lib/libtranscribe.dylib
@@ -197,13 +197,13 @@ TRANSCRIBE_LIBRARY="$lib" python3 app.py
 | Area | Behavior / limit |
 | --- | --- |
 | **Compiled apps** | Create `ln -s libtranscribe.dylib lib/libtranscribe.0.6.dylib` and match `@rpath/libtranscribe.0.6.dylib` ([switch & rollback guide](packaging/INSTALL.md#switch-an-existing-v060-app-and-roll-back)); static clients need rebuilding |
-| **Bindings tested** | [C & Python](bench/swap/README.md), [Swift, TypeScript & Rust](bench/bindings/README.md) |
+| **Bindings tested** | [C & Python](bench/tools/compatibility/swap/README.md), [Swift, TypeScript & Rust](bench/tools/compatibility/bindings/README.md) |
 | **Backend & threading** | Metal required, though TinyASR and Parakeet's predictor run on up to 4 CPU threads; batches run serially; Qwen rejects `TRANSCRIBE_KV_TYPE_F32` |
 | **Streaming & timestamps** | Buffered C API streaming on Unified only; Parakeet token times, TinyASR word times, Whisper & Cohere segment times in C API (use `TRANSCRIBE_TIMESTAMPS_NONE` for CLI parity) |
 
 ## Embed in Blood
 
-Add [`src`](src) and [`native`](native) to your [workspace](workspace.blood), depend on `transcribe`, `compute`, and `engine` (`allow_ffi: true` on the latter two and `caps: [.Scheduler]` on `engine`; see [bench/native/package.blood](bench/native/package.blood)). Supply **16 kHz mono `f32`** samples:
+Add [`src`](src) and [`native`](native) to your [workspace](workspace.blood), depend on `transcribe`, `compute`, and `engine` (`allow_ffi: true` on the latter two and `caps: [.Scheduler]` on `engine`; see [bench/tools/latency/native/package.blood](bench/tools/latency/native/package.blood)). Supply **16 kHz mono `f32`** samples:
 
 ```blood
 provide { std.sys.Host, std.sys.Threads.Live, compute.Api, std.tasks.PoolTasks, engine.Live } {
@@ -247,11 +247,12 @@ Run `python3 -B bench/results/summary.py` to recompute published tables from sav
 
 | Doc | Covers |
 | --- | --- |
+| [bench](bench/README.md) | How to run each benchmark |
 | [bench/results/README.md](bench/results/README.md) · [accuracy.md](bench/results/accuracy.md) | Dictation latency, file speed, 41,260-file public parity, silence & VAD |
 | [docs/PLAN.md](docs/PLAN.md) · [docs/OPTIMIZATIONS.md](docs/OPTIMIZATIONS.md) | Architecture roadmap (following [llama.blood](https://github.com/Heman10x-NGU/llama.blood/tree/43d65dd4480de96d230c98014667d6a70b69ea11)) & 21-technique optimization catalog |
-| [bench/m4](bench/m4/README.md) · [bench/m2](bench/m2/README.md) · [bench/m3](bench/m3/README.md) | Qwen verified preview reuse, Qwen3-ASR & Parakeet Unified benchmarks |
-| [bench/tdt](bench/tdt/README.md) · [bench/whisper](bench/whisper/README.md) | Parakeet TDT v3 token timing & Whisper multi-window decoding |
-| [bench/phase0](bench/phase0/README.md) · [bench/m1](bench/m1/README.md) | Reference setup, corpora, scoring & live replay tests |
+| [latency/dictation](bench/tools/latency/dictation/README.md) · [parity/qwen](bench/tools/parity/qwen/README.md) · [parity/unified](bench/tools/parity/unified/README.md) | Qwen verified preview reuse, Qwen3-ASR & Parakeet Unified benchmarks |
+| [parity/tdt](bench/tools/parity/tdt/README.md) · [parity/whisper](bench/tools/parity/whisper/README.md) | Parakeet TDT v3 token timing & Whisper multi-window decoding |
+| [shared setup](bench/shared/README.md) · [latency/replay](bench/tools/latency/replay/README.md) | Reference setup, corpora, scoring & live replay tests |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | PR guidelines, hardware checks & performance PR rules |
 
 ## License
