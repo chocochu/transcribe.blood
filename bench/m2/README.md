@@ -57,7 +57,7 @@ Medians in ms after three warm-up rounds and ten measured rounds. Each cell with
 | 70 positions | 61.31 / 61.77 | 23.78 | 60.60 / 62.95 | 8.86 / 9.13 |
 | 131 positions | 90.54 / 91.05 | 40.82 | 94.59 / 97.24 | 8.86 / 9.15 |
 
-The [matrix kernel](../../native/metal/kernels/matmul.metal) stages contiguous 8×8 tiles and shares a Q8_0 scale across 16 weights per thread. In two alternating comparisons, the isolated 70-position pass fell from 65.1 / 65.0 ms to 52.5 / 54.0 ms. All four passes used the same shapes and weights. For [dictation](../results/README.md#dictation), we measure the full wait after speaking with audio arriving at microphone speed.
+The [matrix kernel](../../native/compute/metal/kernels/matmul.metal) stages contiguous 8×8 tiles and shares a Q8_0 scale across 16 weights per thread. In two alternating comparisons, the isolated 70-position pass fell from 65.1 / 65.0 ms to 52.5 / 54.0 ms. All four passes used the same shapes and weights. For [dictation](../results/README.md#dictation), we measure the full wait after speaking with audio arriving at microphone speed.
 
 The [decoder](../../native/decoder/decoder.blood) checks for cancellation between groups of four prompt blocks and after each token. In a stress test on `cv_02500`, release waited a median 4.8 ms and p95 12.5 ms for the active preview, down from 23.4 and 98.0 ms with one large prompt submission. The test fed all but 320 samples at once, waited one of 12 delays from 10 to 250 ms, then sent the remaining samples. All 48 trials per version matched the offline transcript. The timing distribution is specific to this test.
 

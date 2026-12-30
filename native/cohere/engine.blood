@@ -2,20 +2,20 @@ namespace cohere
 
 /// Cohere Transcribe 2. Every recording starts afresh, so cancelling one leaves nothing behind.
 pub linear struct Engine {
-    pub gpu: metal.Gpu
-    pub file: metal.Buf
+    pub gpu: compute.Gpu
+    pub file: compute.Buf
     pub model: weights.Cohere
     priv net: Network
-    priv norms: metal.Buf
+    priv norms: compute.Buf
 }
 
-pub fn Engine.init(gpu: metal.Gpu, file: metal.Buf, move model: weights.Cohere) -> Engine needs { metal.Api } fails { transcribe.Error } {
+pub fn Engine.init(gpu: compute.Gpu, file: compute.Buf, move model: weights.Cohere) -> Engine needs { compute.Api } fails { transcribe.Error } {
     let net = network(file, model)?
     let norms = batch_norms(gpu, file, model)?
     Engine { gpu, file, model: move model, net, norms }
 }
 
-pub fn Engine.close(move e: Engine) needs { metal.Api } {
+pub fn Engine.close(move e: Engine) needs { compute.Api } {
     let Engine { gpu, file, model: _model, net: _net, norms } = move e
     norms.free()
     file.free()
@@ -93,7 +93,7 @@ pub fn Engine.limit(e: Engine, context: u32) -> u32 fails { transcribe.Error } {
 
 /// `language` may be empty to let the model decide. It does not say which one it heard.
 pub fn Engine.run(e: Engine, pcm: [f32], language: str, stop: Atomic<u32>, mut trace: weights.Trace)
-    -> Output needs { metal.Api } fails { transcribe.Error } {
+    -> Output needs { compute.Api } fails { transcribe.Error } {
     let out = Output {}
     e.run_into(pcm, language, stop, mut trace, mut out)?
     out
@@ -101,7 +101,7 @@ pub fn Engine.run(e: Engine, pcm: [f32], language: str, stop: Atomic<u32>, mut t
 
 /// Keeps the text written so far in out if cancelled.
 pub fn Engine.run_into(e: Engine, pcm: [f32], language: str, stop: Atomic<u32>, mut trace: weights.Trace, mut out: Output, context: u32 = 0)
-    needs { metal.Api } fails { transcribe.Error } {
+    needs { compute.Api } fails { transcribe.Error } {
     let m = e.model
     let limit = e.limit(context)?
     let prompt = m.prompt.clone()
@@ -137,11 +137,11 @@ pub fn Engine.run_into(e: Engine, pcm: [f32], language: str, stop: Atomic<u32>, 
 }
 
 priv fn Engine.decode(e: Engine, pcm: [f32], prompt: [u32], limit: u32, stop: Atomic<u32>, mut trace: weights.Trace, mut ids: Vec<u32>)
-    -> bool needs { metal.Api } fails { transcribe.Error } {
+    -> bool needs { compute.Api } fails { transcribe.Error } {
     let begin = std.perf.now_ns()
     let hp = e.model.hp
     let data = conformer.log_mel(pcm, hp.mel, stop)?
-    let owned: Vec<metal.Buf> = []
+    let owned: Vec<compute.Buf> = []
     defer release(owned)
     let mel = allocate(e.gpu, mut owned, data.len() * 4)?
     mel.write_f32(0, data)?
@@ -150,7 +150,7 @@ priv fn Engine.decode(e: Engine, pcm: [f32], prompt: [u32], limit: u32, stop: At
     let rows = encoder_rows(pcm.len(), hp.mel.hop)
     let audio = allocate(e.gpu, mut owned, rows.to_u64() * hp.dec_d_model.to_u64() * 4)?
     {
-        let scratch: Vec<metal.Buf> = []
+        let scratch: Vec<compute.Buf> = []
         defer release(scratch)
         let s = encoder(e.gpu, e.file, e.model, e.norms, rows, mut scratch)?
         subsample(s, mel, (pcm.len() / hp.mel.hop.to_u64()).to_u32(), stop)?

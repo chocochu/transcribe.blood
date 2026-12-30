@@ -6,6 +6,6 @@ Package {
         Dep { name: "transcribe" }
         Dep { name: "weights" }
         Dep { name: "conformer", allow_ffi: true }
-        Dep { name: "metal", allow_ffi: true }
+        Dep { name: "compute", allow_ffi: true }
     ]
 }

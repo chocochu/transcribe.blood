@@ -1,15 +1,15 @@
 namespace conformer
 
-priv fn activate(mut x: [f32], bias: [f32]) needs { metal.Api } {
+priv fn activate(mut x: [f32], bias: [f32]) needs { compute.Api } {
     let width = bias.len()
     for i in 0..x.len() {
         let v = x[i] + bias[i % width]
-        x[i] = v / (1.0 + metal.Api.expf(-v))
+        x[i] = v / (1.0 + compute.Api.expf(-v))
     }
 }
 
-priv fn values(file: metal.Buf, model: weights.Parakeet, name: str) -> Vec<f32>
-    needs { metal.Api } fails { transcribe.Error } {
+priv fn values(file: compute.Buf, model: weights.Parakeet, name: str) -> Vec<f32>
+    needs { compute.Api } fails { transcribe.Error } {
     let t = model.tensor(name)?
     let data = Vec.filled<f32>(t.byte_len / 4, 0.0)
     file.read_f32(t.off, mut data)?
@@ -33,9 +33,9 @@ priv fn context(x: [f32], width: u64, kernel: u64) -> Vec<f32> {
 
 /// Speech probability for each 80 ms row. The head reads the subsampled
 /// audio, so a scan never runs the encoder blocks.
-pub fn speech(g: metal.Gpu, file: metal.Buf, model: weights.Parakeet, head: weights.Segmenter, pcm: [f32],
+pub fn speech(g: compute.Gpu, file: compute.Buf, model: weights.Parakeet, head: weights.Segmenter, pcm: [f32],
               stop: Atomic<u32>, mut trace: weights.Trace) -> Vec<f32>
-    needs { metal.Api } fails { transcribe.Error } {
+    needs { compute.Api } fails { transcribe.Error } {
     transcribe.check_cancelled(stop)?
     let begin = std.perf.now_ns()
     let t = layout(model.hp, pcm.len(), weights.Window {})?
@@ -71,7 +71,7 @@ pub fn speech(g: metal.Gpu, file: metal.Buf, model: weights.Parakeet, head: weig
     for row in 0..t.rows.to_u64() {
         let sum = bias
         for c in 0..weight.len() { sum += weight[c] * x[row * weight.len() + c] }
-        probs.push(1.0 / (1.0 + metal.Api.expf(-sum)))
+        probs.push(1.0 / (1.0 + compute.Api.expf(-sum)))
     }
     trace.encode_ns += std.perf.now_ns() - begin - mel_elapsed
     probs

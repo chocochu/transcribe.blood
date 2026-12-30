@@ -51,7 +51,7 @@ pub fn new_state(net: Network) -> State { State { buffers: allocate(net) } }
 /// Snapshot of the committed [layer, h then c, hidden] state.
 pub fn carry(s: State) -> Vec<f32> { s.buffers.committed.clone() }
 
-priv fn predict(net: Network, last: i32, mut s: Buffers) needs { metal.Api } {
+priv fn predict(net: Network, last: i32, mut s: Buffers) needs { compute.Api } {
     let h = net.hidden
     for l in 0..net.layers.len() {
         let off = 2 * l * h
@@ -90,11 +90,11 @@ priv fn argmax(logits: [f32]) -> u32 {
 
 // Stock confidence is one minus normalized entropy, including the blank
 // but excluding durations. Reuse the spent token logits as softmax scratch.
-priv fn confidence(mut logits: [f32], id: u32) -> f32 needs { metal.Api } {
+priv fn confidence(mut logits: [f32], id: u32) -> f32 needs { compute.Api } {
     let peak = logits[id]
     let sum: f64 = 0.0
     for i in 0..logits.len() {
-        let x = metal.Api.expf(logits[i] - peak)
+        let x = compute.Api.expf(logits[i] - peak)
         logits[i] = x
         sum += x.to_f64()
     }
@@ -131,7 +131,7 @@ priv fn trace_first(net: Network, s: Buffers, mut trace: weights.Trace) {
 pub fn decode(
     net: Network, mut s: State, frames: [f32], stop: Atomic<u32>, mut trace: weights.Trace,
     hints: Vocabulary = Vocabulary {},
-) needs { metal.Api } fails { transcribe.Error } {
+) needs { compute.Api } fails { transcribe.Error } {
     transcribe.check_cancelled(stop)?
     let begin = std.perf.now_ns()
     let count = frames.len() / net.width

@@ -14,8 +14,8 @@ priv fn hint(e: Engine, language: str) -> u32 fails { transcribe.Error } {
 
 // Language logits are unfiltered and restricted to the codes advertised by
 // this checkpoint. Detection runs once, before the first transcription prompt.
-priv fn detect(e: Engine, s: Graph, audio: metal.Buf, stop: Atomic<u32>) -> (u32, str)
-    needs { metal.Api } fails { transcribe.Error } {
+priv fn detect(e: Engine, s: Graph, audio: compute.Buf, stop: Atomic<u32>) -> (u32, str)
+    needs { compute.Api } fails { transcribe.Error } {
     let _ = forward(s, e.net, [e.model.hp.decoder_start_token_id], 0, 0, stop, false, .Some(audio))?
     let logits = Vec.filled<f32>(e.model.hp.dec_vocab_size.to_u64(), 0.0)
     s.logits.read_f32(0, mut logits)?
@@ -34,7 +34,7 @@ priv fn detect(e: Engine, s: Graph, audio: metal.Buf, stop: Atomic<u32>) -> (u32
 
 priv fn generate(e: Engine, s: Graph, initial: Vec<f32>, past: u32, o: Options, temperature: f32,
                  mut rng: Sampler, stop: Atomic<u32>, capture: bool, mut trace: weights.Trace)
-    -> (Vec<u32>, f32) needs { metal.Api } fails { transcribe.Error } {
+    -> (Vec<u32>, f32) needs { compute.Api } fails { transcribe.Error } {
     let hp = e.model.hp
     let logits = initial.clone()
     let ids: Vec<u32> = []
@@ -57,9 +57,9 @@ priv fn generate(e: Engine, s: Graph, initial: Vec<f32>, past: u32, o: Options, 
     (move ids, (total / samples.to_f64()).to_f32())
 }
 
-priv fn decode_window(e: Engine, s: Graph, audio: Option<metal.Buf>, ids: [u32], sot: u32,
+priv fn decode_window(e: Engine, s: Graph, audio: Option<compute.Buf>, ids: [u32], sot: u32,
                       seek: u64, frames: u64, o: Options, mut rng: Sampler, stop: Atomic<u32>, mut trace: weights.Trace)
-    -> (Vec<u32>, Chunk) needs { metal.Api } fails { transcribe.Error } {
+    -> (Vec<u32>, Chunk) needs { compute.Api } fails { transcribe.Error } {
     let hp = e.model.hp
     let capture = trace.enabled && seek == 0
     let (start, last) = forward(s, e.net, ids, 0, sot, stop, capture, audio)?
@@ -103,7 +103,7 @@ priv fn decode_window(e: Engine, s: Graph, audio: Option<metal.Buf>, ids: [u32],
 /// Transcribe complete mono PCM at 16 kHz. A hint conditions generation but
 /// only an automatic detection populates the detected-language result.
 pub fn Engine.run(e: Engine, pcm: [f32], language: str, stop: Atomic<u32>, mut trace: weights.Trace,
-                  options: Options = Options {}) -> Output needs { metal.Api } fails { transcribe.Error } {
+                  options: Options = Options {}) -> Output needs { compute.Api } fails { transcribe.Error } {
     let out = Output {}
     e.run_into(pcm, language, stop, mut trace, mut out, options)?
     out
@@ -120,13 +120,13 @@ priv fn finish(tokens: [str], eos: u32, start: u32, prefix: [u32], timed: bool, 
 /// Expose the same result as run(), with the partial result also available on
 /// failure. Never publish an unfinished window or a rejected fallback tier.
 pub fn Engine.run_into(e: Engine, pcm: [f32], language: str, stop: Atomic<u32>, mut trace: weights.Trace,
-                       mut out: Output, options: Options = Options {}) needs { metal.Api } fails { transcribe.Error } {
+                       mut out: Output, options: Options = Options {}) needs { compute.Api } fails { transcribe.Error } {
     transcribe.check_cancelled(stop)?
     let hp = e.model.hp
     let lang = hint(e, language)?
     let c = context(e.model, options)?
     out = Output {}
-    let rng = sampler(if options.seed == 0 { metal.Api.random_seed() } else { options.seed })
+    let rng = sampler(if options.seed == 0 { compute.Api.random_seed() } else { options.seed })
     let begin = std.perf.now_ns()
     let mel = whisperenc.mel(e.file, e.model, pcm, stop)?
     trace.mel_ns += std.perf.now_ns() - begin
@@ -150,10 +150,10 @@ pub fn Engine.run_into(e: Engine, pcm: [f32], language: str, stop: Atomic<u32>, 
         defer audio.free()
         let decoding = std.perf.now_ns()
         trace.encode_ns += decoding - encoding
-        let owned: Vec<metal.Buf> = []
+        let owned: Vec<compute.Buf> = []
         defer release(owned)
         let s = graph(e.gpu, e.net, ids.len(), first && trace.enabled, mut owned)?
-        let input: Option<metal.Buf> = .Some(audio)
+        let input: Option<compute.Buf> = .Some(audio)
         if hp.cap_lang_detect && first && language.is_empty() {
             let (id, code) = detect(e, s, audio, stop)?
             input = .None

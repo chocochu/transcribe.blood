@@ -111,7 +111,7 @@ priv fn normalize_mel(mut row: [f32]) {
 /// the trailing zero frame in [mel, time] for tracing and buffered inference,
 /// excluding it from the per-feature sample mean and variance in both modes.
 pub fn log_mel(pcm: [f32], fe: weights.Frontend, stop: Atomic<u32>) -> Vec<f32>
-    needs { metal.Api } fails { transcribe.Error } {
+    needs { compute.Api } fails { transcribe.Error } {
     transcribe.check_cancelled(stop)?
     let hop = fe.hop.to_u64()
     let valid = pcm.len() / hop
@@ -158,8 +158,8 @@ pub fn log_mel(pcm: [f32], fe: weights.Frontend, stop: Atomic<u32>) -> Vec<f32>
             // NeMo adds 2^-24 before the single-precision log.
             let energy = sum + std.simd.f32x2.splat(5.9604644775390625e-8)
             let at = m * stride + t
-            mel[at] = metal.Api.logf(energy.lane(0))
-            if t + 1 < valid { mel[at + 1] = metal.Api.logf(energy.lane(1)) }
+            mel[at] = compute.Api.logf(energy.lane(0))
+            if t + 1 < valid { mel[at + 1] = compute.Api.logf(energy.lane(1)) }
         }
         t += 2
     }

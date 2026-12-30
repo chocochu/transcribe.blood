@@ -2,8 +2,8 @@ namespace decoder
 
 // Fractional nonpowers of two distinguish different reductions even when
 // their argmaxes happen to agree. Include tail rows and an odd column.
-priv fn check_product(g: metal.Gpu, kind: u32, k: u32, draft: u32, prompt: u32 = 0)
-    needs { metal.Api } fails { transcribe.Error } {
+priv fn check_product(g: compute.Gpu, kind: u32, k: u32, draft: u32, prompt: u32 = 0)
+    needs { compute.Api } fails { transcribe.Error } {
     let rows = prompt + draft
     let n: u32 = if prompt == 0 { 9 } else { 48 }
     let packed: Vec<u8> = []
@@ -50,8 +50,8 @@ priv fn check_product(g: metal.Gpu, kind: u32, k: u32, draft: u32, prompt: u32 =
 }
 
 test "draft projections match the one-token reductions byte for byte" {
-    provide { metal.Api } {
-        let g = metal.Gpu.open()?
+    provide { compute.Api } {
+        let g = compute.Gpu.open()?
         defer g.close()
         check_product(g, 8, 96, 2)?
         check_product(g, 8, 1024, 8)?
@@ -64,8 +64,8 @@ test "draft projections match the one-token reductions byte for byte" {
 }
 
 test "packed prompts and full-precision drafts match separate projections byte for byte" {
-    provide { metal.Api } {
-        let g = metal.Gpu.open()?
+    provide { compute.Api } {
+        let g = compute.Gpu.open()?
         defer g.close()
         check_product(g, 8, 96, 0, 17)?
         check_product(g, 8, 2080, 3, 65)?
@@ -192,8 +192,8 @@ test "audio rows replace exactly one contiguous run of placeholders" {
 }
 
 test "causal GQA uses the correct KV head and prefix across tile boundaries and token steps" {
-    provide { metal.Api } {
-        let g = metal.Gpu.open()?
+    provide { compute.Api } {
+        let g = compute.Gpu.open()?
         defer g.close()
         // With zero scores, each attention result is the mean of positions
         // 0..t. Each pair of query heads shares a different series of values.
@@ -234,8 +234,8 @@ test "causal GQA uses the correct KV head and prefix across tile boundaries and 
 }
 
 test "greedy selection picks the first maximum across SIMD groups and vocabulary strides" {
-    provide { metal.Api } {
-        let g = metal.Gpu.open()?
+    provide { compute.Api } {
+        let g = compute.Gpu.open()?
         defer g.close()
         let scores = Vec.filled<f32>(2050, std.f32.from_bits(0xff7f_ffff))
         for i in [63u64, 96, 1024, 2049] { scores[i] = 2.0 }
@@ -272,8 +272,8 @@ test "only consecutive Q8_0 projections with the same input width can share a di
 }
 
 test "fused Q8_0 gate and up projections match separate matrices and SwiGLU" {
-    provide { metal.Api } {
-        let g = metal.Gpu.open()?
+    provide { compute.Api } {
+        let g = compute.Gpu.open()?
         defer g.close()
         // Exercise a partial third pass over the Q8_0 blocks. Leave a gap
         // between matrices, and exercise a nonzero byte offset into the input.
@@ -315,8 +315,8 @@ test "fused Q8_0 gate and up projections match separate matrices and SwiGLU" {
 }
 
 test "one-token attention matches the general reduction across block and stream boundaries" {
-    provide { metal.Api } {
-        let g = metal.Gpu.open()?
+    provide { compute.Api } {
+        let g = compute.Gpu.open()?
         defer g.close()
         let width: u64 = 4 * 128
         let q = g.buffer(width * 4)?

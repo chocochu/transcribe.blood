@@ -93,8 +93,8 @@ test "silence uses the absolute log floor and cancellation interrupts the fronte
 }
 
 test "the first convolution pads each chunk independently on both axes" {
-    provide { metal.Api } {
-        let g = metal.Gpu.open()?
+    provide { compute.Api } {
+        let g = compute.Gpu.open()?
         defer g.close()
         // Three mel bins, four frames in the first chunk, one in the last.
         let image: [f32; 15] = [0.0; 15]
@@ -118,8 +118,8 @@ test "the first convolution pads each chunk independently on both axes" {
 }
 
 test "all queries attend to the last valid row across the short and tiled paths" {
-    provide { metal.Api } {
-        let g = metal.Gpu.open()?
+    provide { compute.Api } {
+        let g = compute.Gpu.open()?
         defer g.close()
         for rows in [1u32, 19, 20, 64, 65] {
             let n = rows.to_u64() * 128

@@ -5,7 +5,7 @@ Package {
     caps: [.Env, .Stdio, .Fs, .Clock, .Scheduler, .Process]
     deps: [
         Dep { name: "dictate", caps: [.Env, .Stdio, .Fs, .Clock, .Scheduler, .Process] }
-        Dep { name: "metal", allow_ffi: true }
+        Dep { name: "compute", allow_ffi: true }
         Dep { name: "engine", allow_ffi: true, caps: [.Scheduler] }
     ]
 }

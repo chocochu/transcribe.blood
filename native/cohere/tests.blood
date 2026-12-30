@@ -40,14 +40,14 @@ test "one row covers 80 ms of audio" {
 
 // 70 rows need two blocks of keys and leave the last eight-row tile partly filled.
 test "encoder attention matches a direct evaluation with 96-wide heads" {
-    provide { metal.Api } {
+    provide { compute.Api } {
         let DIM: u64 = 96
         let HEADS: u64 = 2
         let ROWS: u64 = 70
         let WIDTH: u64 = DIM * HEADS
-        let gpu = metal.Gpu.open()?
+        let gpu = compute.Gpu.open()?
         defer gpu.close()
-        let owned: Vec<metal.Buf> = []
+        let owned: Vec<compute.Buf> = []
         defer release(owned)
         let input = [Vec.filled<f32>(ROWS * WIDTH, 0.0) for _ in 0..3]
         let seed: u32 = 7

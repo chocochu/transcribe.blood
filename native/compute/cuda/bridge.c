@@ -1,0 +1,610 @@
+// CUDA implementation of the asr_* interface in compute.blood.
+// The driver is loaded at run time, so building needs no NVIDIA headers and
+// a machine without a driver gets an error message instead of a link failure.
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <math.h>
+#include <pthread.h>
+#include <stdarg.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/random.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+// cuda/build.sh compiles kernels.cu ahead of time. A build without it still
+// links and reports the missing kernels when a model is opened.
+#if __has_include("kernels.fatbin")
+__asm__(".section .rodata\n.balign 64\n.type asr_kernels, @object\nasr_kernels:\n.incbin \"kernels.fatbin\"\n"
+        ".size asr_kernels, . - asr_kernels\n.previous\n");
+extern const char asr_kernels[] __attribute__((visibility("hidden")));
+#define KERNELS asr_kernels
+#else
+#define KERNELS NULL
+#endif
+
+// The subset of cuda.h used here. Names carry the ABI version suffix.
+typedef int CUresult, CUdevice;
+typedef uint64_t CUdeviceptr;
+typedef struct CUctx_st *CUcontext;
+typedef struct CUmod_st *CUmodule;
+typedef struct CUfunc_st *CUfunction;
+typedef struct CUstream_st *CUstream;
+typedef struct CUevent_st *CUevent;
+enum { CUDA_ERROR_OUT_OF_MEMORY = 2, CUDA_ERROR_NO_BINARY_FOR_GPU = 209 };
+
+#define DRIVER(X) \
+    X(cuInit, (unsigned)) \
+    X(cuDeviceGetCount, (int *)) \
+    X(cuDeviceGet, (CUdevice *, int)) \
+    X(cuDevicePrimaryCtxRetain, (CUcontext *, CUdevice)) \
+    X(cuDevicePrimaryCtxRelease_v2, (CUdevice)) \
+    X(cuCtxSetCurrent, (CUcontext)) \
+    X(cuModuleLoadData, (CUmodule *, const void *)) \
+    X(cuModuleUnload, (CUmodule)) \
+    X(cuModuleGetFunction, (CUfunction *, CUmodule, const char *)) \
+    X(cuMemGetInfo_v2, (size_t *, size_t *)) \
+    X(cuMemAlloc_v2, (CUdeviceptr *, size_t)) \
+    X(cuMemFree_v2, (CUdeviceptr)) \
+    X(cuMemHostAlloc, (void **, size_t, unsigned)) \
+    X(cuMemFreeHost, (void *)) \
+    X(cuMemcpyHtoD_v2, (CUdeviceptr, const void *, size_t)) \
+    X(cuMemcpyDtoH_v2, (void *, CUdeviceptr, size_t)) \
+    X(cuStreamCreate, (CUstream *, unsigned)) \
+    X(cuStreamDestroy_v2, (CUstream)) \
+    X(cuStreamSynchronize, (CUstream)) \
+    X(cuEventCreate, (CUevent *, unsigned)) \
+    X(cuEventDestroy_v2, (CUevent)) \
+    X(cuEventRecord, (CUevent, CUstream)) \
+    X(cuEventSynchronize, (CUevent)) \
+    X(cuEventElapsedTime, (float *, CUevent, CUevent)) \
+    X(cuLaunchKernel, (CUfunction, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, \
+                       unsigned, CUstream, void **, void **)) \
+    X(cuGetErrorName, (CUresult, const char **))
+
+#define X(name, args) static CUresult (*name) args;
+DRIVER(X)
+#undef X
+
+typedef enum { ASR_BACKEND, ASR_OOM, ASR_CANCELLED } ASRError;
+static _Thread_local char message[2048];
+static _Thread_local ASRError last_kind;
+
+__attribute__((format(printf, 2, 3)))
+static int32_t failed(ASRError kind, const char *format, ...) {
+    va_list args;
+    va_start(args, format);
+    last_kind = kind;
+    vsnprintf(message, sizeof message, format, args);
+    va_end(args);
+    return -1;
+}
+#define fail(...) failed(ASR_BACKEND, __VA_ARGS__)
+
+static int32_t check(CUresult r, const char *what) {
+    if (!r) return 0;
+    if (r == CUDA_ERROR_OUT_OF_MEMORY)
+        return failed(ASR_OOM, "%s: the NVIDIA GPU is out of memory", what);
+    const char *name = NULL;
+    cuGetErrorName(r, &name);
+    return fail("%s: %s", what, name ? name : "unknown CUDA error");
+}
+
+uint64_t asr_last_error(uint8_t *dst, size_t cap, uint32_t *kind) {
+    *kind = last_kind;
+    size_t n = strlen(message);
+    if (n > cap) n = cap;
+    if (n) memcpy(dst, message, n);
+    return n;
+}
+
+// The records in compute.blood.
+typedef struct { uint64_t raw, off; } View;
+typedef struct { uint64_t start_ns, end_ns; } Span;
+typedef struct { float sin, cos; } SinCos;
+
+SinCos asr_sincosf(float x) {
+    SinCos r;
+    sincosf(x, &r.sin, &r.cos);
+    return r;
+}
+
+uint32_t asr_random_seed(void) {
+    uint32_t seed;
+    if (getrandom(&seed, sizeof seed, 0) != sizeof seed) seed = (uint32_t)time(NULL) ^ (uint32_t)getpid();
+    return seed;
+}
+
+// Every handle starts with this header. Batches retain what they use, so a
+// buffer can be freed as soon as its last use has been recorded.
+typedef enum { GPU, BUFFER, BATCH } Kind;
+typedef struct { Kind kind; _Atomic uint32_t refs; } Object;
+
+typedef struct {
+    CUdeviceptr ptr;
+    size_t size;
+} Storage;
+
+typedef struct Function Function;
+struct Function { char name[32]; CUfunction fn; Function *next; };
+
+typedef struct {
+    Object object;
+    CUdevice device;
+    CUcontext context;
+    CUmodule module;
+    CUstream stream;
+    pthread_mutex_t lock;
+    Function *functions;
+    Storage scratch;
+    bool log_times;
+} Gpu;
+
+typedef struct {
+    Object object;
+    Gpu *gpu;
+    Storage storage;
+    size_t length; // The visible size. Reused scratch storage can be larger.
+    bool read_only, scratch;
+} Buffer;
+
+enum { MAX_VIEWS = 8, MAX_WORDS = 16 };
+
+typedef struct {
+    CUfunction fn;
+    CUdeviceptr views[MAX_VIEWS];
+    uint32_t args[MAX_WORDS];
+    uint32_t count, words, groups[3], threads[3];
+} Launch;
+
+// Launches wait here until commit. Abandoned batches never reach the GPU.
+typedef struct {
+    Object object;
+    Gpu *gpu;
+    Launch *launches;
+    Buffer **buffers;
+    size_t count, capacity, held, held_capacity;
+    CUevent start, end;
+    uint64_t submitted_ns;
+    bool committed;
+} Batch;
+
+static void *make(Kind kind, size_t size) {
+    Object *o = calloc(1, size);
+    if (!o) { failed(ASR_OOM, "out of memory"); return NULL; }
+    o->kind = kind;
+    o->refs = 1;
+    return o;
+}
+
+static void *retain(void *object) {
+    ((Object *)object)->refs++;
+    return object;
+}
+
+static void release(void *object);
+
+static void destroy_gpu(Gpu *g) {
+    if (g->context) {
+        cuCtxSetCurrent(g->context);
+        if (g->stream) cuStreamDestroy_v2(g->stream);
+        if (g->scratch.ptr) cuMemFree_v2(g->scratch.ptr);
+        if (g->module) cuModuleUnload(g->module);
+        cuCtxSetCurrent(NULL);
+        cuDevicePrimaryCtxRelease_v2(g->device);
+    }
+    for (Function *f = g->functions, *next; f; f = next) { next = f->next; free(f); }
+    pthread_mutex_destroy(&g->lock);
+    free(g);
+}
+
+static void destroy_buffer(Buffer *b) {
+    Gpu *g = b->gpu;
+    Storage spare = b->storage;
+    if (b->scratch) {
+        pthread_mutex_lock(&g->lock);
+        if (spare.size > g->scratch.size) {
+            Storage old = g->scratch;
+            g->scratch = spare;
+            spare = old;
+        }
+        pthread_mutex_unlock(&g->lock);
+    }
+    if (spare.ptr) {
+        cuCtxSetCurrent(g->context);
+        cuMemFree_v2(spare.ptr);
+    }
+    free(b);
+    release(g);
+}
+
+static void destroy_batch(Batch *b) {
+    Gpu *g = b->gpu;
+    cuCtxSetCurrent(g->context);
+    if (b->start) cuEventDestroy_v2(b->start);
+    if (b->end) cuEventDestroy_v2(b->end);
+    for (size_t i = 0; i < b->held; ++i) release(b->buffers[i]);
+    free(b->buffers);
+    free(b->launches);
+    free(b);
+    release(g);
+}
+
+static void release(void *object) {
+    Object *o = object;
+    if (!o || --o->refs) return;
+    switch (o->kind) {
+        case GPU: destroy_gpu(object); break;
+        case BUFFER: destroy_buffer(object); break;
+        case BATCH: destroy_batch(object); break;
+    }
+}
+
+#define OBJ(T, h) ((T *)(uintptr_t)(h))
+#define RAW(p) ((uint64_t)(uintptr_t)(p))
+
+void asr_release(uint64_t h) { release(OBJ(void, h)); }
+
+static pthread_once_t driver_once = PTHREAD_ONCE_INIT;
+static char driver_error[256];
+
+static void load_driver(void) {
+    void *lib = dlopen("libcuda.so.1", RTLD_NOW | RTLD_LOCAL);
+    if (!lib) {
+        snprintf(driver_error, sizeof driver_error, "no NVIDIA driver found (cannot load libcuda.so.1)");
+        return;
+    }
+#define X(name, args) \
+    if (!(*(void **)&name = dlsym(lib, #name))) { \
+        snprintf(driver_error, sizeof driver_error, "the NVIDIA driver is too old (missing %s)", #name); \
+        return; \
+    }
+    DRIVER(X)
+#undef X
+}
+
+uint64_t asr_open(void) {
+    pthread_once(&driver_once, load_driver);
+    if (driver_error[0]) { fail("%s", driver_error); return 0; }
+    const void *kernels = KERNELS;
+    if (!kernels) {
+        fail("this build has no CUDA kernels. Run native/compute/cuda/build.sh and build again");
+        return 0;
+    }
+    int count = 0;
+    if (check(cuInit(0), "cannot start the NVIDIA driver") ||
+        check(cuDeviceGetCount(&count), "cannot list NVIDIA GPUs")) return 0;
+    if (!count) { fail("no NVIDIA GPU found"); return 0; }
+    Gpu *g = make(GPU, sizeof *g);
+    if (!g) return 0;
+    pthread_mutex_init(&g->lock, NULL);
+    const char *log_times = getenv("TRANSCRIBE_BLOOD_GPU_TIMES");
+    g->log_times = log_times && !strcmp(log_times, "1");
+    // CUDA_VISIBLE_DEVICES already selects and orders devices.
+    if (check(cuDeviceGet(&g->device, 0), "cannot open the NVIDIA GPU") ||
+        check(cuDevicePrimaryCtxRetain(&g->context, g->device), "cannot open the NVIDIA GPU") ||
+        check(cuCtxSetCurrent(g->context), "cannot use the NVIDIA GPU") ||
+        check(cuStreamCreate(&g->stream, 0), "cannot create a CUDA stream")) goto error;
+    CUresult r = cuModuleLoadData(&g->module, kernels);
+    if (r == CUDA_ERROR_NO_BINARY_FOR_GPU) {
+        fail("this NVIDIA GPU is too old. GTX 16, RTX 20 or newer is required");
+        goto error;
+    }
+    if (check(r, "cannot load the CUDA kernels")) goto error;
+    return RAW(g);
+error:
+    release(g);
+    return 0;
+}
+
+static Buffer *allocate(Gpu *g, size_t bytes, bool scratch) {
+    if (!bytes || bytes > INT64_MAX) { fail("invalid CUDA buffer size"); return NULL; }
+    Buffer *b = make(BUFFER, sizeof *b);
+    if (!b) return NULL;
+    b->gpu = retain(g);
+    b->length = bytes;
+    if (check(cuCtxSetCurrent(g->context), "cannot use the NVIDIA GPU")) goto error;
+    if (scratch) {
+        // Check out one spare per model. Oversize requests are never retained.
+        b->scratch = bytes <= 80 * 1024 * 1024;
+        pthread_mutex_lock(&g->lock);
+        Storage spare = g->scratch;
+        g->scratch = (Storage){0};
+        pthread_mutex_unlock(&g->lock);
+        if (spare.size >= bytes) { b->storage = spare; return b; }
+        if (spare.ptr) cuMemFree_v2(spare.ptr);
+    }
+    CUresult r = cuMemAlloc_v2(&b->storage.ptr, bytes);
+    if (r == CUDA_ERROR_OUT_OF_MEMORY) {
+        size_t available = 0, total = 0;
+        cuMemGetInfo_v2(&available, &total);
+        failed(ASR_OOM, "not enough GPU memory: %zu MB needed, %zu of %zu MB free",
+               (bytes + 999999) / 1000000, available / 1000000, total / 1000000);
+        goto error;
+    }
+    if (check(r, "cannot allocate GPU memory")) goto error;
+    b->storage.size = bytes;
+    return b;
+error:
+    release(b);
+    return NULL;
+}
+
+uint64_t asr_buffer(uint64_t gpu, uint64_t bytes, int32_t scratch) {
+    return RAW(allocate(OBJ(Gpu, gpu), bytes, scratch));
+}
+
+// The GPU has its own memory, so weights are always copied and no_mmap has
+// nothing to change. Read through page-locked memory for faster transfers.
+uint64_t asr_map_file(uint64_t gpu, const uint8_t *path, size_t len, uint64_t *file_len, int32_t no_mmap) {
+    (void)no_mmap;
+    enum { CHUNK = 16 * 1024 * 1024 };
+    Gpu *g = OBJ(Gpu, gpu);
+    char p[PATH_MAX];
+    if (!len || len >= sizeof p || memchr(path, 0, len)) { fail("invalid model path"); return 0; }
+    memcpy(p, path, len);
+    p[len] = 0;
+    int fd = open(p, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+    if (fd < 0) { fail("%s", strerror(errno)); return 0; }
+    struct stat st;
+    Buffer *b = NULL;
+    void *staging = NULL;
+    if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_size <= 0) {
+        fail("expected a nonempty regular file");
+        goto error;
+    }
+    if (!(b = allocate(g, (size_t)st.st_size, false)) ||
+        check(cuMemHostAlloc(&staging, CHUNK, 0), "cannot allocate transfer memory")) goto error;
+    for (size_t at = 0; at < b->length;) {
+        size_t want = b->length - at < CHUNK ? b->length - at : CHUNK, have = 0;
+        while (have < want) {
+            ssize_t n = read(fd, (char *)staging + have, want - have);
+            if (n < 0 && errno == EINTR) continue;
+            if (n <= 0) { fail("%s", n < 0 ? strerror(errno) : "short read of model weights"); goto error; }
+            have += (size_t)n;
+        }
+        if (check(cuMemcpyHtoD_v2(b->storage.ptr + at, staging, want), "cannot copy the model to the GPU")) goto error;
+        at += want;
+    }
+    cuMemFreeHost(staging);
+    close(fd);
+    b->read_only = true;
+    *file_len = b->length;
+    return RAW(b);
+error:
+    if (staging) cuMemFreeHost(staging);
+    release(b);
+    close(fd);
+    return 0;
+}
+
+void asr_prepare(uint64_t raw) { (void)raw; }
+
+// Kernels here read the unpacked activations directly.
+int32_t asr_packs(uint64_t gpu) { (void)gpu; return 0; }
+
+static bool fits(const Buffer *b, uint64_t off, size_t bytes) {
+    return off <= b->length && bytes <= b->length - off;
+}
+
+// Both copies use the default stream, which waits for all submitted batches.
+int32_t asr_read(uint64_t raw, uint64_t off, uint8_t *dst, size_t len) {
+    Buffer *b = OBJ(Buffer, raw);
+    if (!fits(b, off, len)) return fail("GPU read out of bounds");
+    if (!len) return 0;
+    if (check(cuCtxSetCurrent(b->gpu->context), "cannot use the NVIDIA GPU")) return -1;
+    return check(cuMemcpyDtoH_v2(dst, b->storage.ptr + off, len), "cannot read GPU memory");
+}
+
+int32_t asr_write(uint64_t raw, uint64_t off, const uint8_t *src, size_t len) {
+    Buffer *b = OBJ(Buffer, raw);
+    if (b->read_only) return fail("cannot write to model weights");
+    if (!fits(b, off, len)) return fail("GPU write out of bounds");
+    if (!len) return 0;
+    if (check(cuCtxSetCurrent(b->gpu->context), "cannot use the NVIDIA GPU")) return -1;
+    return check(cuMemcpyHtoD_v2(b->storage.ptr + off, src, len), "cannot write GPU memory");
+}
+
+int32_t asr_read_f32(uint64_t raw, uint64_t off, float *dst, size_t n) {
+    return asr_read(raw, off, (uint8_t *)dst, n * sizeof(float));
+}
+
+int32_t asr_write_f32(uint64_t raw, uint64_t off, const float *src, size_t n) {
+    return asr_write(raw, off, (const uint8_t *)src, n * sizeof(float));
+}
+
+// Run-scoped callback for C clients, polled before recording more work.
+static _Thread_local bool (*abort_callback)(void *);
+static _Thread_local void *abort_data;
+
+void asr_set_abort_callback(bool (*cb)(void *), void *user_data) {
+    abort_callback = cb;
+    abort_data = user_data;
+}
+
+// Work on the CPU polls between steps instead.
+bool asr_aborted(void) { return abort_callback && abort_callback(abort_data); }
+
+uint64_t asr_begin(uint64_t gpu) {
+    if (asr_aborted()) { failed(ASR_CANCELLED, "cancelled"); return 0; }
+    Batch *b = make(BATCH, sizeof *b);
+    if (b) b->gpu = retain(OBJ(Gpu, gpu));
+    return RAW(b);
+}
+
+// One stream runs launches in order. Overlap is only a hint.
+uint64_t asr_overlap(uint64_t gpu) { return asr_begin(gpu); }
+void asr_independent(uint64_t enc) { (void)enc; }
+
+static CUfunction function(Gpu *g, const char *name) {
+    pthread_mutex_lock(&g->lock);
+    Function *f = g->functions;
+    while (f && strcmp(f->name, name)) f = f->next;
+    if (!f && (f = calloc(1, sizeof *f))) {
+        snprintf(f->name, sizeof f->name, "%s", name);
+        if (cuCtxSetCurrent(g->context) || cuModuleGetFunction(&f->fn, g->module, name)) {
+            free(f);
+            f = NULL;
+        } else {
+            f->next = g->functions;
+            g->functions = f;
+        }
+    }
+    pthread_mutex_unlock(&g->lock);
+    if (!f) fail("missing CUDA kernel %s", name);
+    return f ? f->fn : NULL;
+}
+
+static bool grow(void **items, size_t *capacity, size_t need, size_t size) {
+    if (need <= *capacity) return true;
+    size_t n = *capacity ? *capacity * 2 : 64;
+    while (n < need) n *= 2;
+    void *p = realloc(*items, n * size);
+    if (!p) { failed(ASR_OOM, "out of memory"); return false; }
+    *items = p;
+    *capacity = n;
+    return true;
+}
+
+static int32_t record(Batch *b, const char *name, const View *views, uint32_t count, const uint32_t *args,
+                      uint32_t words, const uint32_t groups[3], const uint32_t threads[3]) {
+    if (b->committed) return fail("CUDA batch already submitted");
+    CUfunction fn = function(b->gpu, name);
+    if (!fn || !grow((void **)&b->launches, &b->capacity, b->count + 1, sizeof *b->launches) ||
+        !grow((void **)&b->buffers, &b->held_capacity, b->held + count, sizeof *b->buffers)) return -1;
+    Launch *l = &b->launches[b->count++];
+    *l = (Launch){.fn = fn, .count = count, .words = words};
+    memcpy(l->args, args, words * sizeof *args);
+    memcpy(l->groups, groups, sizeof l->groups);
+    memcpy(l->threads, threads, sizeof l->threads);
+    for (uint32_t i = 0; i < count; ++i) {
+        Buffer *buf = OBJ(Buffer, views[i].raw);
+        l->views[i] = buf->storage.ptr + views[i].off;
+        b->buffers[b->held++] = retain(buf);
+    }
+    return 0;
+}
+
+static bool matrix_fits(View v, size_t rows, size_t stride) {
+    Buffer *b = OBJ(Buffer, v.raw);
+    return v.off <= b->length && rows <= (b->length - v.off) / stride;
+}
+
+static bool overlap(View a, size_t bytes_a, View b, size_t bytes_b) {
+    return a.raw == b.raw && a.off < b.off + bytes_b && b.off < a.off + bytes_a;
+}
+
+// Both kernels add the products of each output in the same order, so a row
+// has identical bits whether it is computed alone or in a batch.
+int32_t asr_matmul(uint64_t enc, const View *w, uint32_t kind, const View *x, const View *y,
+                   uint32_t k, uint32_t n, uint32_t m) {
+    if (!k || !n || !m || (kind == 8 && k % 32)) return fail("invalid matrix dimensions");
+    if (kind != 0 && kind != 1 && kind != 8) return fail("unsupported matrix type");
+    size_t stride = kind == 8 ? (size_t)(k / 32) * 34 : (size_t)k * (kind == 1 ? 2 : 4);
+    size_t x_stride = (size_t)k * 4, y_stride = (size_t)n * 4;
+    if (!matrix_fits(*w, n, stride) || !matrix_fits(*x, m, x_stride) || !matrix_fits(*y, m, y_stride) ||
+        w->off % (kind == 0 ? 4 : 2) || x->off % 4 || y->off % 4)
+        return fail("invalid matrix buffer range or alignment");
+    if (OBJ(Buffer, y->raw)->read_only) return fail("cannot write to model weights");
+    if (overlap(*y, m * y_stride, *w, n * stride) || overlap(*y, m * y_stride, *x, m * x_stride))
+        return fail("matrix output overlaps input");
+    const char *type = kind == 8 ? "q8" : kind == 1 ? "f16" : "f32";
+    char name[32];
+    uint32_t segments = 1 + (k - 1) / 256;
+    // The short kernel holds one segment of K per thread, up to 1024 threads.
+    bool tile = m > 8 || segments > 1024;
+    uint32_t rows = tile ? 32 : m == 1 ? 1 : 8, cols = tile ? 64 : 1, lanes = 128;
+    if (!tile) {
+        cols = segments < 256 ? 256 / segments : 1;
+        if (cols > 32) cols = 32;
+        lanes = cols * segments;
+    }
+    snprintf(name, sizeof name, tile ? "mm_tile_%s" : rows == 1 ? "mm_one_%s" : "mm_short_%s", type);
+    uint32_t groups[] = {1 + (n - 1) / cols, 1 + (m - 1) / rows, 1}, threads[] = {lanes, 1, 1};
+    if (groups[1] > 65535) return fail("too many matrix rows");
+    View views[] = {*w, *x, *y};
+    uint32_t args[] = {k, n, m, segments};
+    return record(OBJ(Batch, enc), name, views, 3, args, 4, groups, threads);
+}
+
+// The models choose a Metal grid and a specialized product for some shapes.
+// asr_matmul makes that choice here.
+static const struct { const char *name; uint32_t kind; } products[] = {
+    {"mv_q8", 8}, {"mv_f16", 1}, {"mv_f32", 0}, {"dec_batch_q8", 8},
+};
+
+int32_t asr_dispatch(uint64_t enc, const uint8_t *name, size_t len, const View *views, size_t count,
+                     const uint32_t *args, size_t words, const uint32_t *groups, const uint32_t *threads) {
+    char key[32];
+    if (!len || len >= sizeof key || memchr(name, 0, len)) return fail("invalid kernel name");
+    memcpy(key, name, len);
+    key[len] = 0;
+    if (OBJ(Batch, enc)->committed) return fail("CUDA batch already submitted");
+    for (size_t i = 0; i < 3; ++i)
+        if (!threads[i] || !groups[i] || groups[i] > UINT32_MAX / threads[i])
+            return fail("invalid dispatch dimensions");
+    for (size_t i = 0; i < sizeof products / sizeof *products; ++i) {
+        if (strcmp(key, products[i].name)) continue;
+        if (count != 3 || words != 3) return fail("invalid arguments for %s", key);
+        return asr_matmul(enc, &views[0], products[i].kind, &views[1], &views[2], args[0], args[1], args[2]);
+    }
+    return fail("%s is not available on CUDA yet", key);
+}
+
+static uint64_t now_ns(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint64_t)t.tv_sec * 1000000000 + (uint64_t)t.tv_nsec;
+}
+
+uint64_t asr_commit(uint64_t enc) {
+    Batch *b = OBJ(Batch, enc);
+    if (b->committed) { fail("CUDA batch already submitted"); return 0; }
+    b->committed = true;
+    Gpu *g = b->gpu;
+    if (check(cuCtxSetCurrent(g->context), "cannot use the NVIDIA GPU") ||
+        check(cuEventCreate(&b->start, 0), "cannot create a CUDA event") ||
+        check(cuEventCreate(&b->end, 0), "cannot create a CUDA event") ||
+        check(cuEventRecord(b->start, g->stream), "cannot time the CUDA batch")) return 0;
+    b->submitted_ns = now_ns();
+    int32_t status = 0;
+    for (size_t i = 0; i < b->count && !status; ++i) {
+        Launch *l = &b->launches[i];
+        void *params[MAX_VIEWS + MAX_WORDS];
+        for (uint32_t j = 0; j < l->count; ++j) params[j] = &l->views[j];
+        for (uint32_t j = 0; j < l->words; ++j) params[l->count + j] = &l->args[j];
+        status = check(cuLaunchKernel(l->fn, l->groups[0], l->groups[1], l->groups[2], l->threads[0], l->threads[1],
+                                      l->threads[2], 0, g->stream, params, NULL), "CUDA kernel failed to start");
+    }
+    if (!status) status = check(cuEventRecord(b->end, g->stream), "cannot time the CUDA batch");
+    if (status) {
+        // Finish what did start before its buffers can be released.
+        cuStreamSynchronize(g->stream);
+        return 0;
+    }
+    return RAW(retain(b));
+}
+
+int32_t asr_wait(uint64_t pending, Span *span) {
+    Batch *b = OBJ(Batch, pending);
+    float ms = 0;
+    int32_t status = check(cuCtxSetCurrent(b->gpu->context), "cannot use the NVIDIA GPU");
+    if (!status) status = check(cuEventSynchronize(b->end), "CUDA batch failed");
+    if (!status) status = check(cuEventElapsedTime(&ms, b->start, b->end), "cannot time the CUDA batch");
+    if (!status) {
+        // CUDA reports durations only. The start is when the CPU submitted.
+        span->start_ns = b->submitted_ns;
+        span->end_ns = b->submitted_ns + (uint64_t)((double)ms * 1e6);
+        if (b->gpu->log_times)
+            fprintf(stderr, "gpu_interval %.9f %.9f\n", (double)span->start_ns / 1e9, (double)span->end_ns / 1e9);
+    }
+    release(b);
+    return status;
+}

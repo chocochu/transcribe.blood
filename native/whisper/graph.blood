@@ -5,7 +5,7 @@ namespace whisper
 @derive(Copy)
 priv struct Affine {
     weight: weights.Tensor
-    bias: metal.View
+    bias: compute.View
 }
 
 priv struct Attention {
@@ -25,7 +25,7 @@ priv struct Block {
 }
 
 priv struct Network {
-    file: metal.Buf
+    file: compute.Buf
     embedding: weights.Tensor
     position: u64
     norm: Affine
@@ -35,11 +35,11 @@ priv struct Network {
     frames: u32
 }
 
-priv fn affine(file: metal.Buf, model: whisperenc.Model, name: str) -> Affine fails { transcribe.Error } {
+priv fn affine(file: compute.Buf, model: whisperenc.Model, name: str) -> Affine fails { transcribe.Error } {
     Affine { weight: model.tensor("$name.weight")?, bias: file.view(model.tensor("$name.bias")?.off) }
 }
 
-priv fn attention(file: metal.Buf, model: whisperenc.Model, block: str, kind: str)
+priv fn attention(file: compute.Buf, model: whisperenc.Model, block: str, kind: str)
     -> Attention fails { transcribe.Error } {
     let name = "$block.${kind}_attn"
     Attention {
@@ -51,7 +51,7 @@ priv fn attention(file: metal.Buf, model: whisperenc.Model, block: str, kind: st
     }
 }
 
-priv fn network(file: metal.Buf, model: whisperenc.Model) -> Network fails { transcribe.Error } {
+priv fn network(file: compute.Buf, model: whisperenc.Model) -> Network fails { transcribe.Error } {
     let hp = model.hp
     let blocks: Vec<Block> = []
     for i in 0..hp.dec_n_layers {
@@ -73,32 +73,32 @@ priv fn network(file: metal.Buf, model: whisperenc.Model) -> Network fails { tra
 }
 
 priv struct Graph {
-    gpu: metal.Gpu
-    cache: metal.Buf
-    ids: metal.Buf
-    x: metal.Buf
-    norm: metal.Buf
-    q: metal.Buf
-    k: metal.Buf
-    v: metal.Buf
-    delta: metal.Buf
-    hidden: metal.Buf
-    logits: metal.Buf
+    gpu: compute.Gpu
+    cache: compute.Buf
+    ids: compute.Buf
+    x: compute.Buf
+    norm: compute.Buf
+    q: compute.Buf
+    k: compute.Buf
+    v: compute.Buf
+    delta: compute.Buf
+    hidden: compute.Buf
+    logits: compute.Buf
 }
 
-priv fn allocate(gpu: metal.Gpu, mut owned: Vec<metal.Buf>, bytes: u64)
-    -> metal.Buf needs { metal.Api } fails { transcribe.Error } {
+priv fn allocate(gpu: compute.Gpu, mut owned: Vec<compute.Buf>, bytes: u64)
+    -> compute.Buf needs { compute.Api } fails { transcribe.Error } {
     let b = gpu.buffer(bytes)?
     owned.push(b)
     b
 }
 
-priv fn release(owned: [metal.Buf]) needs { metal.Api } {
+priv fn release(owned: [compute.Buf]) needs { compute.Api } {
     for b in owned { b.free() }
 }
 
-priv fn graph(gpu: metal.Gpu, net: Network, rows: u64, capture: bool, mut owned: Vec<metal.Buf>)
-    -> Graph needs { metal.Api } fails { transcribe.Error } {
+priv fn graph(gpu: compute.Gpu, net: Network, rows: u64, capture: bool, mut owned: Vec<compute.Buf>)
+    -> Graph needs { compute.Api } fails { transcribe.Error } {
     if rows == 0 || rows >= net.window { fail transcribe.Error { kind: .InvalidInput, message: "invalid Whisper prompt length" } }
     let stride = net.width.to_u64() * 4
     let size = rows * stride
@@ -121,19 +121,19 @@ priv fn graph(gpu: metal.Gpu, net: Network, rows: u64, capture: bool, mut owned:
     }
 }
 
-priv fn Network.project(n: Network, e: metal.Enc, w: weights.Tensor, x: metal.View, y: metal.View, rows: u32)
-    needs { metal.Api } fails { transcribe.Error } {
+priv fn Network.project(n: Network, e: compute.Enc, w: weights.Tensor, x: compute.View, y: compute.View, rows: u32)
+    needs { compute.Api } fails { transcribe.Error } {
     e.matmul(n.file.view(w.off), w.ggml_type, x, y, w.dims[0], w.dims[1], rows)?
 }
 
-priv fn Graph.normalize(s: Graph, e: metal.Enc, n: Network, a: Affine, rows: u32)
-    needs { metal.Api } fails { transcribe.Error } {
+priv fn Graph.normalize(s: Graph, e: compute.Enc, n: Network, a: Affine, rows: u32)
+    needs { compute.Api } fails { transcribe.Error } {
     e.dispatch("enc_norm", [s.x.view(), n.file.view(a.weight.off), a.bias, s.norm.view()],
                [n.width], [rows, 1, 1], [256, 1, 1])?
 }
 
-priv fn Graph.residual(s: Graph, e: metal.Enc, n: Network, a: Affine, rows: u32, src: metal.View)
-    needs { metal.Api } fails { transcribe.Error } {
+priv fn Graph.residual(s: Graph, e: compute.Enc, n: Network, a: Affine, rows: u32, src: compute.View)
+    needs { compute.Api } fails { transcribe.Error } {
     n.project(e, a.weight, src, s.delta.view(), rows)?
     let count = rows * n.width
     e.dispatch("enc_residual", [s.x.view(), s.delta.view(), a.bias],
@@ -145,9 +145,9 @@ priv fn cache_offset(n: Network, layer: u64, cross: bool) -> u64 {
     (if cross { base + n.window.to_u64() } else { base }) * n.width.to_u64() * 4
 }
 
-priv fn Graph.project_cache(s: Graph, e: metal.Enc, n: Network, a: Attention, input: metal.View,
+priv fn Graph.project_cache(s: Graph, e: compute.Enc, n: Network, a: Attention, input: compute.View,
                             layer: u64, cross: bool, rows: u32, past: u32)
-    needs { metal.Api } fails { transcribe.Error } {
+    needs { compute.Api } fails { transcribe.Error } {
     n.project(e, a.k, input, s.k.view(), rows)?
     n.project(e, a.v.weight, input, s.v.view(), rows)?
     let stride = n.width.to_u64() * 2
@@ -159,8 +159,8 @@ priv fn Graph.project_cache(s: Graph, e: metal.Enc, n: Network, a: Attention, in
                [count, n.width / 4], [(count + 255) / 256, 1, 1], [256, 1, 1])?
 }
 
-priv fn Graph.attend(s: Graph, e: metal.Enc, n: Network, a: Attention, layer: u64,
-                     cross: bool, rows: u32, past: u32) needs { metal.Api } fails { transcribe.Error } {
+priv fn Graph.attend(s: Graph, e: compute.Enc, n: Network, a: Attention, layer: u64,
+                     cross: bool, rows: u32, past: u32) needs { compute.Api } fails { transcribe.Error } {
     s.normalize(e, n, a.norm, rows)?
     n.project(e, a.q.weight, s.norm.view(), s.q.view(), rows)?
     if !cross { s.project_cache(e, n, a, s.norm.view(), layer, false, rows, past)? }
@@ -181,22 +181,22 @@ priv fn Graph.attend(s: Graph, e: metal.Enc, n: Network, a: Attention, layer: u6
     s.residual(e, n, a.out, rows, s.norm.view())?
 }
 
-priv fn keep(e: metal.Enc, b: metal.Buf, slot: u64, elements: u32)
-    needs { metal.Api } fails { transcribe.Error } {
+priv fn keep(e: compute.Enc, b: compute.Buf, slot: u64, elements: u32)
+    needs { compute.Api } fails { transcribe.Error } {
     let n = elements / 4
     e.dispatch("dec_copy", [b.view(), b.view(slot * elements.to_u64() * 4)],
                [n], [(n + 255) / 256, 1, 1], [256, 1, 1])?
 }
 
-priv fn snapshot(mut trace: weights.Trace, name: str, b: metal.Buf, off: u64, count: u64)
-    needs { metal.Api } fails { transcribe.Error } {
+priv fn snapshot(mut trace: weights.Trace, name: str, b: compute.Buf, off: u64, count: u64)
+    needs { compute.Api } fails { transcribe.Error } {
     let data = Vec.filled<f32>(count, 0.0)
     b.read_f32(off, mut data)?
     trace.add(name, move data)
 }
 
 priv fn capture_prompt(s: Graph, n: Network, rows: u32, mut trace: weights.Trace)
-    needs { metal.Api } fails { transcribe.Error } {
+    needs { compute.Api } fails { transcribe.Error } {
     let size = (rows * n.width).to_u64()
     snapshot(mut trace, "dec.token_emb", s.x, size * 4, size)?
     snapshot(mut trace, "dec.pos_emb", n.file, n.position, size)?
@@ -212,8 +212,8 @@ priv fn capture_prompt(s: Graph, n: Network, rows: u32, mut trace: weights.Trace
 // rows of a long prompt so the Metal projection uses the same tiled Q8_0
 // reduction with or without a diagnostic trace.
 priv fn forward(s: Graph, n: Network, ids: [u32], past: u32, sot: u32, stop: Atomic<u32>,
-                capture: bool = false, audio: Option<metal.Buf> = .None)
-    -> (u32, u32) needs { metal.Api } fails { transcribe.Error } {
+                capture: bool = false, audio: Option<compute.Buf> = .None)
+    -> (u32, u32) needs { compute.Api } fails { transcribe.Error } {
     transcribe.check_cancelled(stop)?
     if ids.is_empty() || ids.len() + past.to_u64() > n.window || sot >= ids.len() {
         fail transcribe.Error { message: "invalid Whisper decoder position" }

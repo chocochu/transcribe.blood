@@ -157,7 +157,7 @@ pub fn inspect_model(out: u64, head: [u8], size: u64, metadata_only: bool, mut t
 
 @export("tb_load")
 pub fn load(out: u64, path: [u8], no_mmap: bool, mut handle: u64) -> i32 {
-    provide { metal.Api, std.tasks.PoolTasks, Sink } {
+    provide { compute.Api, std.tasks.PoolTasks, Sink } {
         let name = std.text.from_utf8_slice(path) ?? return BAD_ARG
         let checkpoint = try { engine.Checkpoint.open(name, no_mmap)? } catch { err => return report(err, BAD_GGUF) }
         if (try checkpoint.as_qwen()) is .Ok(e) { describe_qwen(out, e.model) }
@@ -180,7 +180,7 @@ pub fn load(out: u64, path: [u8], no_mmap: bool, mut handle: u64) -> i32 {
 
 @export("tb_unload")
 pub fn unload(handle: u64) {
-    provide { metal.Api } { engine.Checkpoint.close(std.hot.box_into_inner<engine.Checkpoint>(handle)) }
+    provide { compute.Api } { engine.Checkpoint.close(std.hot.box_into_inner<engine.Checkpoint>(handle)) }
 }
 
 @export("tb_free_tokenizer")
@@ -298,7 +298,7 @@ priv fn cohere_result(out: u64, result: cohere.Output, segments: bool) needs { S
 }
 
 priv fn decode(model: engine.Checkpoint, out: u64, pcm: [f32], r: Request)
-    -> i32 needs { metal.Api, std.tasks.Tasks, Sink } fails { transcribe.Error } {
+    -> i32 needs { compute.Api, std.tasks.Tasks, Sink } fails { transcribe.Error } {
     let stop = std.sync.Atomic.new<u32>(0)
     let trace = weights.Trace {}
     defer Sink.timings(out, trace.mel_ns, trace.encode_ns, trace.decode_ns)
@@ -321,7 +321,7 @@ priv fn decode(model: engine.Checkpoint, out: u64, pcm: [f32], r: Request)
         let start = std.perf.now_ns()
         let result = tiny.Output {}
         defer tiny_result(out, result)
-        e.run_into(pcm, r.language, mut result) { metal.Api.aborted() }?
+        e.run_into(pcm, r.language, mut result) { compute.Api.aborted() }?
         trace.decode_ns = std.perf.now_ns() - start
     } else {
         let e = model.as_parakeet()?
@@ -334,7 +334,7 @@ priv fn decode(model: engine.Checkpoint, out: u64, pcm: [f32], r: Request)
 
 @export("tb_decode")
 pub fn run(handle: u64, request: u64, out: u64, pcm: [f32]) -> i32 {
-    provide { metal.Api, std.tasks.PoolTasks, Sink } {
+    provide { compute.Api, std.tasks.PoolTasks, Sink } {
         std.hot.with_box<engine.Checkpoint, i32>(handle) { model =>
             std.hot.with_box<Request, i32>(request) { r =>
                 try { decode(model, out, pcm, r)? } catch { err => report(err, BACKEND) }
@@ -359,7 +359,7 @@ pub fn end(handle: u64) {
 
 @export("tb_feed")
 pub fn feed(handle: u64, stream: u64, out: u64, pcm: [f32], keep_tags: bool) -> i32 {
-    provide { metal.Api, Sink } {
+    provide { compute.Api, Sink } {
         std.hot.with_box<engine.Checkpoint, i32>(handle) { model =>
             std.hot.with_box_mut<parakeet.Stream, i32>(stream) { mut state =>
                 if (try model.as_unified()) is .Ok(e) {

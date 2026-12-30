@@ -9,13 +9,13 @@ priv linear struct Resident {
     gate: Option<silero.Gate> = .None
 }
 
-priv fn release(move value: Resident) needs { metal.Api } {
+priv fn release(move value: Resident) needs { compute.Api } {
     let Resident { model, stream: _stream, preview: _preview, gate: _gate } = move value
     Checkpoint.close(move model)
 }
 
 priv fn run(mut r: Resident, d: transcribe.Decoder, pcm: [f32], language: str, first: bool, is_final: bool)
-    -> transcribe.Transcript needs { metal.Api, std.tasks.Tasks } fails { transcribe.Error } {
+    -> transcribe.Transcript needs { compute.Api, std.tasks.Tasks } fails { transcribe.Error } {
     r.stream = .None
     let trace = weights.Trace {}
     match r.model {
@@ -37,7 +37,7 @@ priv fn run(mut r: Resident, d: transcribe.Decoder, pcm: [f32], language: str, f
 }
 
 priv fn feed(mut r: Resident, d: transcribe.Decoder, pcm: [f32], first: bool, flush: bool)
-    -> transcribe.Transcript needs { metal.Api } fails { transcribe.Error } {
+    -> transcribe.Transcript needs { compute.Api } fails { transcribe.Error } {
     // Take the state out before feeding. A cancelled or failed chunk can
     // never leave a half-applied update for the next recording.
     let previous = r.stream.take()
@@ -55,7 +55,7 @@ priv fn feed(mut r: Resident, d: transcribe.Decoder, pcm: [f32], first: bool, fl
     fail transcribe.Error { message: "this model has no native stream" }
 }
 
-pub layer Live: transcribe.Backend needs { metal.Api, std.tasks.Tasks } {
+pub layer Live: transcribe.Backend needs { compute.Api, std.tasks.Tasks } {
     fn load(path: str) -> transcribe.Loaded fails { transcribe.Error } {
         let model = Checkpoint.open(path)?
         let caps = model.capabilities()

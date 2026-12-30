@@ -118,7 +118,8 @@ priv fn model_dir() -> str needs { std.sys.Env, std.sys.Fs } fails { transcribe.
     if !std.path.is_abs(home) {
         fail transcribe.Error { message: "set HOME to an absolute directory or use -m with a model file" }
     }
-    let app = std.path.join(home, "Library/Application Support/transcribe.blood")
+    let data = if std.os.target() is .MacOs { "Library/Application Support" } else { ".local/share" }
+    let app = std.path.join(home, "$data/transcribe.blood")
     let dir = std.path.join(app, "models")
     for path in [app, dir.clone()] {
         if std.sys.Fs.exists(path)? && !(std.sys.Fs.lstat(path)?.kind is .Dir) {

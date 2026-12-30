@@ -22,7 +22,7 @@ priv struct Record {
 }
 
 priv fn offline(e: parakeet.Engine, id: str, mode: str, input: [f32], mut trace: weights.Trace)
-    -> Record needs { metal.Api } fails { transcribe.Error } {
+    -> Record needs { compute.Api } fails { transcribe.Error } {
     let stop = std.sync.Atomic.new(0u32)
     let out = if mode == "decoder" {
         let state = rnnt.new_state(e.net)
@@ -39,7 +39,7 @@ priv fn offline(e: parakeet.Engine, id: str, mode: str, input: [f32], mut trace:
 // The stock observer feeds 20 ms frames, then flushes separately. Sending
 // everything at once must give the same final even when previews coalesce.
 priv fn stream(e: parakeet.Engine, id: str, mode: str, pcm: [f32], mut trace: weights.Trace)
-    -> Record needs { metal.Api } fails { transcribe.Error } {
+    -> Record needs { compute.Api } fails { transcribe.Error } {
     let stop = std.sync.Atomic.new(0u32)
     let s = e.start()
     let boundaries: Vec<Boundary> = []
@@ -66,7 +66,7 @@ priv fn stream(e: parakeet.Engine, id: str, mode: str, pcm: [f32], mut trace: we
 }
 
 pub fn main() fails { transcribe.Error, std.sys.IoError, std.json.Bad } {
-    provide { std.sys.Host, metal.Api, std.tasks.PoolTasks } {
+    provide { std.sys.Host, compute.Api, std.tasks.PoolTasks } {
         let args = std.os.args()
         if args.len() != 4 { fail transcribe.Error { message: "expected MODEL INPUT_TRACE OUTPUT MODE" } }
         let checkpoint = engine.Checkpoint.open(args[0])?

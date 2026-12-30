@@ -5,7 +5,7 @@ Package {
     deps: [
         Dep { name: "transcribe" }
         Dep { name: "weights" }
-        Dep { name: "metal", allow_ffi: true }
+        Dep { name: "compute", allow_ffi: true }
         Dep { name: "encoder", allow_ffi: true }
         Dep { name: "decoder", allow_ffi: true }
     ]

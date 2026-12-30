@@ -1,9 +1,9 @@
 namespace cohere
 
 priv struct Attention {
-    norm: metal.View
-    q_norm: metal.View
-    k_norm: metal.View
+    norm: compute.View
+    q_norm: compute.View
+    k_norm: compute.View
     q: weights.Tensor
     k: weights.Tensor
     v: weights.Tensor
@@ -13,7 +13,7 @@ priv struct Attention {
 priv struct Block {
     causal: Attention
     cross: Attention
-    norm: metal.View
+    norm: compute.View
     gate: weights.Tensor
     up: weights.Tensor
     down: weights.Tensor
@@ -21,14 +21,14 @@ priv struct Block {
 
 /// Tensors looked up once per model, not once per token.
 priv struct Network {
-    file: metal.Buf
+    file: compute.Buf
     hp: weights.CohereConfig
     embedding: weights.Tensor
-    norm: metal.View
+    norm: compute.View
     blocks: Vec<Block>
 }
 
-priv fn network(file: metal.Buf, model: weights.Cohere) -> Network fails { transcribe.Error } {
+priv fn network(file: compute.Buf, model: weights.Cohere) -> Network fails { transcribe.Error } {
     let blocks: Vec<Block> = []
     for i in 0..model.hp.dec_n_layers {
         let p = "dec.blocks.$i"
@@ -48,7 +48,7 @@ priv fn network(file: metal.Buf, model: weights.Cohere) -> Network fails { trans
     }
 }
 
-priv fn attention(file: metal.Buf, model: weights.Cohere, block: str, kind: str) -> Attention fails { transcribe.Error } {
+priv fn attention(file: compute.Buf, model: weights.Cohere, block: str, kind: str) -> Attention fails { transcribe.Error } {
     let p = "$block.${kind}_attn"
     Attention {
         norm: file.view(model.tensor("$block.norm_$kind.weight")?.off)
@@ -62,30 +62,30 @@ priv fn attention(file: metal.Buf, model: weights.Cohere, block: str, kind: str)
 }
 
 priv struct Decoder {
-    gpu: metal.Gpu
+    gpu: compute.Gpu
     net: view Network
     // Encoder rows, and the keys and values computed from them.
-    audio: metal.Buf
+    audio: compute.Buf
     frames: u32
     // Longest sequence, prompt included.
     limit: u32
-    ids: metal.Buf
-    x: metal.Buf
-    norm: metal.Buf
-    residual: metal.Buf
-    qkv: metal.Buf
-    attended: metal.Buf
-    gate: metal.Buf
-    up: metal.Buf
-    logits: metal.Buf
-    cache: metal.Buf
+    ids: compute.Buf
+    x: compute.Buf
+    norm: compute.Buf
+    residual: compute.Buf
+    qkv: compute.Buf
+    attended: compute.Buf
+    gate: compute.Buf
+    up: compute.Buf
+    logits: compute.Buf
+    cache: compute.Buf
     // Bytes of one causal and one cross plane. Each layer has two of both.
     causal_plane: u64
     cross_plane: u64
 }
 
-priv fn decoder(g: metal.Gpu, net: Network, audio: metal.Buf, frames: u32, prompt: u64, limit: u32, mut owned: Vec<metal.Buf>)
-    -> Decoder needs { metal.Api } fails { transcribe.Error } {
+priv fn decoder(g: compute.Gpu, net: Network, audio: compute.Buf, frames: u32, prompt: u64, limit: u32, mut owned: Vec<compute.Buf>)
+    -> Decoder needs { compute.Api } fails { transcribe.Error } {
     let hp = net.hp
     let h = hp.dec_d_model.to_u64()
     let hidden = prompt * h * 4
@@ -108,22 +108,22 @@ priv fn decoder(g: metal.Gpu, net: Network, audio: metal.Buf, frames: u32, promp
     }
 }
 
-priv fn Decoder.project(s: Decoder, e: metal.Enc, w: weights.Tensor, x: metal.View, y: metal.View, rows: u32)
-    needs { metal.Api } fails { transcribe.Error } {
+priv fn Decoder.project(s: Decoder, e: compute.Enc, w: weights.Tensor, x: compute.View, y: compute.View, rows: u32)
+    needs { compute.Api } fails { transcribe.Error } {
     e.matmul(s.net.file.view(w.off), w.ggml_type, x, y, w.dims[0], w.dims[1], rows)?
 }
 
-priv fn Decoder.normalize(s: Decoder, e: metal.Enc, weight: metal.View, rows: u32, add: bool)
-    needs { metal.Api } fails { transcribe.Error } {
+priv fn Decoder.normalize(s: Decoder, e: compute.Enc, weight: compute.View, rows: u32, add: bool)
+    needs { compute.Api } fails { transcribe.Error } {
     rms(e, s.x.view(), s.residual.view(), weight, s.norm.view(), s.net.hp.dec_d_model, s.net.hp.dec_rms_eps, rows, add)?
 }
 
-priv fn Decoder.cross_view(s: Decoder, layer: u64, plane: u64) -> metal.View {
+priv fn Decoder.cross_view(s: Decoder, layer: u64, plane: u64) -> compute.View {
     s.cache.view(s.net.blocks.len() * 2 * s.causal_plane + (2 * layer + plane) * s.cross_plane)
 }
 
 // The audio's keys and values stay the same for every token.
-priv fn Decoder.listen(s: Decoder, e: metal.Enc) needs { metal.Api } fails { transcribe.Error } {
+priv fn Decoder.listen(s: Decoder, e: compute.Enc) needs { compute.Api } fails { transcribe.Error } {
     let hp = s.net.hp
     let values = s.cross_plane * 2
     let quarter = s.frames * hp.dec_d_model / 4
@@ -144,12 +144,12 @@ priv fn adjacent(a: weights.Tensor, b: weights.Tensor) -> bool {
     a.ggml_type == 8 && b.ggml_type == 8 && a.off + a.byte_len == b.off
 }
 
-priv fn attend(e: metal.Enc, views: [metal.View], heads: u32, kv_heads: u32, rows: u32, past: u32) needs { metal.Api } fails { transcribe.Error } {
+priv fn attend(e: compute.Enc, views: [compute.View], heads: u32, kv_heads: u32, rows: u32, past: u32) needs { compute.Api } fails { transcribe.Error } {
     let parts = std.num.min(32, (past + rows + 31) / 32)
     e.dispatch(if rows == 1 { "dec_step_one" } else { "dec_step" }, views, [heads, kv_heads, 1, past], [heads, rows, 1], [32 * parts, 1, 1])?
 }
 
-priv fn Decoder.causal(s: Decoder, e: metal.Enc, a: Attention, layer: u64, rows: u32, past: u32) needs { metal.Api } fails { transcribe.Error } {
+priv fn Decoder.causal(s: Decoder, e: compute.Enc, a: Attention, layer: u64, rows: u32, past: u32) needs { compute.Api } fails { transcribe.Error } {
     let hp = s.net.hp
     let row = rows.to_u64() * 4
     let h = hp.dec_d_model.to_u64()
@@ -176,7 +176,7 @@ priv fn Decoder.causal(s: Decoder, e: metal.Enc, a: Attention, layer: u64, rows:
 }
 
 // Every token sees all of the audio, as if it followed the last frame.
-priv fn Decoder.cross(s: Decoder, e: metal.Enc, a: Attention, layer: u64, rows: u32) needs { metal.Api } fails { transcribe.Error } {
+priv fn Decoder.cross(s: Decoder, e: compute.Enc, a: Attention, layer: u64, rows: u32) needs { compute.Api } fails { transcribe.Error } {
     let hp = s.net.hp
     let row = hp.dec_d_model.to_u64() * 4
     let queries = row * rows.to_u64()
@@ -193,7 +193,7 @@ priv fn Decoder.cross(s: Decoder, e: metal.Enc, a: Attention, layer: u64, rows: 
 }
 
 // Read the tokens at past and write the next one after them.
-priv fn Decoder.forward(s: Decoder, e: metal.Enc, rows: u32, past: u32) needs { metal.Api } fails { transcribe.Error } {
+priv fn Decoder.forward(s: Decoder, e: compute.Enc, rows: u32, past: u32) needs { compute.Api } fails { transcribe.Error } {
     let hp = s.net.hp
     let h = hp.dec_d_model
     let n = hp.dec_d_ff
@@ -224,14 +224,14 @@ priv fn Decoder.forward(s: Decoder, e: metal.Enc, rows: u32, past: u32) needs { 
 
 /// Append the most likely token at each step, up to the end of text. True if
 /// the sequence reached its longest length first.
-priv fn generate(s: Decoder, prompt: [u32], stop: Atomic<u32>, mut tokens: Vec<u32>) -> bool needs { metal.Api } fails { transcribe.Error } {
+priv fn generate(s: Decoder, prompt: [u32], stop: Atomic<u32>, mut tokens: Vec<u32>) -> bool needs { compute.Api } fails { transcribe.Error } {
     let input = std.bytes.Bytes.with_capacity(prompt.len() * 4)
     for id in prompt { input.push_u32_le(id) }
     s.ids.write(0, input)?
     let start = prompt.len().to_u32()
     let limit = s.limit - start
-    let pipeline = metal.Pipeline.new()
-    defer metal.Pipeline.close(move pipeline)
+    let pipeline = compute.Pipeline.new()
+    defer compute.Pipeline.close(move pipeline)
     let raw: [u8; 4] = [0; 4]
     // Each step reads its token straight from the previous one's output, so
     // the GPU starts on the next while the CPU looks at the last.

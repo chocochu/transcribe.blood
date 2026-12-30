@@ -8,7 +8,7 @@ Package {
         Dep { name: "weights" }
         Dep { name: "silero" }
         Dep { name: "tiny", caps: [.Scheduler] }
-        Dep { name: "metal", allow_ffi: true }
+        Dep { name: "compute", allow_ffi: true }
         Dep { name: "qwen", allow_ffi: true }
         Dep { name: "parakeet", allow_ffi: true }
         Dep { name: "whisperenc", allow_ffi: true }

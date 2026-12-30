@@ -9,7 +9,7 @@ pub linear enum Checkpoint {
     Tiny(tiny.Engine)
 }
 
-priv fn header(file: metal.Buf, len: u64) -> (Vec<u8>, str) needs { metal.Api } fails { transcribe.Error } {
+priv fn header(file: compute.Buf, len: u64) -> (Vec<u8>, str) needs { compute.Api } fails { transcribe.Error } {
     // Unified's directory fits in the first read. Qwen has a larger vocabulary.
     let n = std.num.min(len, 128 * 1024)
     loop {
@@ -31,7 +31,7 @@ priv fn header(file: metal.Buf, len: u64) -> (Vec<u8>, str) needs { metal.Api } 
     }
 }
 
-priv fn contents(gpu: metal.Gpu, path: str) -> Vec<u8> needs { metal.Api } fails { transcribe.Error } {
+priv fn contents(gpu: compute.Gpu, path: str) -> Vec<u8> needs { compute.Api } fails { transcribe.Error } {
     let len: u64 = 0
     let file = gpu.map_file(path, mut len)?
     defer file.free()
@@ -43,15 +43,15 @@ priv fn contents(gpu: metal.Gpu, path: str) -> Vec<u8> needs { metal.Api } fails
 /// A TinyASR pack listens for pauses with Silero, whose file must be in the same directory.
 priv const DETECTORS: [str; 2] = ["silero-vad.gguf", "silero-vad-v6.2-F32.gguf"]
 
-priv fn detector(gpu: metal.Gpu, pack: str) -> Vec<u8> needs { metal.Api } fails { transcribe.Error } {
+priv fn detector(gpu: compute.Gpu, pack: str) -> Vec<u8> needs { compute.Api } fails { transcribe.Error } {
     for name in DETECTORS {
         if (try contents(gpu, std.path.join(std.path.parent(pack) ?? ".", name))) is .Ok(bytes) { return bytes }
     }
     fail transcribe.Error { message: "TinyASR needs ${DETECTORS[0]} (Silero VAD) in the same folder as $pack" }
 }
 
-pub fn Checkpoint.open(path: str, no_mmap: bool = false) -> Checkpoint needs { metal.Api, std.tasks.Tasks } fails { transcribe.Error } {
-    let gpu = metal.Gpu.open()?
+pub fn Checkpoint.open(path: str, no_mmap: bool = false) -> Checkpoint needs { compute.Api, std.tasks.Tasks } fails { transcribe.Error } {
+    let gpu = compute.Gpu.open()?
     errdefer gpu.close()
     let len: u64 = 0
     let file = gpu.map_file(path, mut len, no_mmap)?
@@ -77,7 +77,7 @@ pub fn Checkpoint.open(path: str, no_mmap: bool = false) -> Checkpoint needs { m
     }
 }
 
-pub fn Checkpoint.close(move c: Checkpoint) needs { metal.Api } {
+pub fn Checkpoint.close(move c: Checkpoint) needs { compute.Api } {
     match move c {
         .Qwen(e) => qwen.Engine.close(move e)
         .Parakeet(e) => parakeet.Engine.close(move e)

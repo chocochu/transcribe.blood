@@ -2,10 +2,10 @@ namespace decoder
 
 /// Resolve names once per utterance, outside the autoregressive loop.
 priv struct Block {
-    priv attn_norm: metal.View
-    priv ffn_norm: metal.View
-    priv q_norm: metal.View
-    priv k_norm: metal.View
+    priv attn_norm: compute.View
+    priv ffn_norm: compute.View
+    priv q_norm: compute.View
+    priv k_norm: compute.View
     priv q: weights.Tensor
     priv k: weights.Tensor
     priv v: weights.Tensor
@@ -15,7 +15,7 @@ priv struct Block {
     priv down: weights.Tensor
 }
 
-priv fn block(model: weights.Model, file: metal.Buf, index: u32) -> Block fails { transcribe.Error } {
+priv fn block(model: weights.Model, file: compute.Buf, index: u32) -> Block fails { transcribe.Error } {
     let p = "dec.blocks.$index"
     Block {
         attn_norm: file.view(model.tensor("$p.norm_attn.weight")?.off),
@@ -33,38 +33,38 @@ priv fn block(model: weights.Model, file: metal.Buf, index: u32) -> Block fails 
 }
 
 priv struct Graph {
-    priv file: metal.Buf
+    priv file: compute.Buf
     priv hp: weights.Config
     priv embedding: weights.Tensor
     priv blocks: Vec<Block>
-    priv output_norm: metal.View
-    priv ids: metal.Buf
-    priv x: metal.Buf
-    priv norm: metal.Buf
-    priv residual: metal.Buf
-    priv qkv: metal.Buf
-    priv attention: metal.Buf
-    priv gate: metal.Buf
-    priv up: metal.Buf
-    priv packed: Option<metal.Buf>
-    priv logits: metal.Buf
-    priv cache: metal.Buf
+    priv output_norm: compute.View
+    priv ids: compute.Buf
+    priv x: compute.Buf
+    priv norm: compute.Buf
+    priv residual: compute.Buf
+    priv qkv: compute.Buf
+    priv attention: compute.Buf
+    priv gate: compute.Buf
+    priv up: compute.Buf
+    priv packed: Option<compute.Buf>
+    priv logits: compute.Buf
+    priv cache: compute.Buf
     priv cache_stride: u64
     priv window: u64
 }
 
-priv fn allocate(g: metal.Gpu, mut owned: Vec<metal.Buf>, bytes: u64) -> metal.Buf needs { metal.Api } fails { transcribe.Error } {
+priv fn allocate(g: compute.Gpu, mut owned: Vec<compute.Buf>, bytes: u64) -> compute.Buf needs { compute.Api } fails { transcribe.Error } {
     let b = g.buffer(bytes)?
     owned.push(b)
     b
 }
 
-priv fn release(owned: [metal.Buf]) needs { metal.Api } {
+priv fn release(owned: [compute.Buf]) needs { compute.Api } {
     for b in owned { b.free() }
 }
 
-priv fn prepare(g: metal.Gpu, file: metal.Buf, model: weights.Model, prompt: u64, draft: u64, limit: u32, capture: bool,
-                mut owned: Vec<metal.Buf>) -> Graph needs { metal.Api } fails { transcribe.Error } {
+priv fn prepare(g: compute.Gpu, file: compute.Buf, model: weights.Model, prompt: u64, draft: u64, limit: u32, capture: bool,
+                mut owned: Vec<compute.Buf>) -> Graph needs { compute.Api } fails { transcribe.Error } {
     let hp = model.hp
     let blocks = Vec.with_capacity<Block>(hp.dec_n_layers.to_u64())
     for i in 0..hp.dec_n_layers { blocks.push(block(model, file, i)?) }
@@ -110,22 +110,22 @@ priv fn prepare(g: metal.Gpu, file: metal.Buf, model: weights.Model, prompt: u64
 // reduction. The last FFN and head also use it for the prompt's last row.
 @derive(Copy)
 priv struct Input {
-    raw: metal.Buf
+    raw: compute.Buf
     offset: u64
-    packed: Option<metal.View>
+    packed: Option<compute.View>
     prompt: u32
     steps: u32
 }
 
-priv fn input_rows(e: metal.Enc, scratch: Option<metal.Buf>, x: metal.Buf, k: u32, rows: u32, draft: u32,
-                   offset: u64 = 0) -> Input needs { metal.Api } fails { transcribe.Error } {
+priv fn input_rows(e: compute.Enc, scratch: Option<compute.Buf>, x: compute.Buf, k: u32, rows: u32, draft: u32,
+                   offset: u64 = 0) -> Input needs { compute.Api } fails { transcribe.Error } {
     let prompt = if draft > 0 && rows == draft + 1 { 0 } else { rows - draft }
     let packed = e.pack(scratch, x.view(offset), k, prompt)?
     Input { raw: x, offset, packed, prompt, steps: rows - prompt }
 }
 
-priv fn project(e: metal.Enc, file: metal.Buf, w: weights.Tensor, x: Input, y: metal.Buf, output: u64 = 0)
-    needs { metal.Api } fails { transcribe.Error } {
+priv fn project(e: compute.Enc, file: compute.Buf, w: weights.Tensor, x: Input, y: compute.Buf, output: u64 = 0)
+    needs { compute.Api } fails { transcribe.Error } {
     let k = w.dims[0]
     let n = w.dims[1]
     let weight = file.view(w.off)
@@ -139,8 +139,8 @@ priv fn project(e: metal.Enc, file: metal.Buf, w: weights.Tensor, x: Input, y: m
     step_project(e, weight, w.ggml_type, src, dst, k, n, x.steps)?
 }
 
-priv fn step_project(e: metal.Enc, weight: metal.View, kind: u32, x: metal.View, y: metal.View, k: u32, n: u32, rows: u32)
-    needs { metal.Api } fails { transcribe.Error } {
+priv fn step_project(e: compute.Enc, weight: compute.View, kind: u32, x: compute.View, y: compute.View, k: u32, n: u32, rows: u32)
+    needs { compute.Api } fails { transcribe.Error } {
     let batch = kind == 8 && rows > 1
     let kernel = if batch { "dec_batch_q8" } else if kind == 8 { "mv_q8" } else if kind == 1 { "mv_f16" } else { "mv_f32" }
     let groups = if batch { (rows + 7) / 8 } else { rows }
@@ -148,16 +148,16 @@ priv fn step_project(e: metal.Enc, weight: metal.View, kind: u32, x: metal.View,
     e.dispatch(kernel, [weight, x, y], [k, n, rows], [columns, groups, 1], [128, 1, 1])?
 }
 
-priv fn Graph.rms(s: Graph, e: metal.Enc, weight: metal.View, rows: u32, offset: u64, add: bool)
-    needs { metal.Api } fails { transcribe.Error } {
+priv fn Graph.rms(s: Graph, e: compute.Enc, weight: compute.View, rows: u32, offset: u64, add: bool)
+    needs { compute.Api } fails { transcribe.Error } {
     let h = s.hp.dec_hidden
     let flags: u32 = if add { 1 } else { 0 }
     e.dispatch("dec_rms", [s.x.view(offset), s.residual.view(offset), weight, s.norm.view(offset)],
                [h, s.hp.dec_rms_norm_eps.to_bits(), flags], [rows, 1, 1], [h / 4, 1, 1])?
 }
 
-priv fn attention(e: metal.Enc, buffers: [metal.View], heads: u32, kv_heads: u32, rows: u32, past: u32, window: u64, steps: bool = false)
-    needs { metal.Api } fails { transcribe.Error } {
+priv fn attention(e: compute.Enc, buffers: [compute.View], heads: u32, kv_heads: u32, rows: u32, past: u32, window: u64, steps: bool = false)
+    needs { compute.Api } fails { transcribe.Error } {
     // The stock Metal reduction order depends on the query count and the
     // step graph's full KV window, even when most positions are still masked.
     if steps || rows < 20 {
@@ -177,8 +177,8 @@ priv fn adjacent_q8(a: weights.Tensor, b: weights.Tensor) -> bool {
     a.ggml_type == 8 && b.ggml_type == 8 && a.dims[0] == b.dims[0] && a.off + a.byte_len == b.off
 }
 
-priv fn Graph.attend(s: Graph, e: metal.Enc, b: Block, i: u32, rows: u32, draft: u32, past: u32)
-    needs { metal.Api } fails { transcribe.Error } {
+priv fn Graph.attend(s: Graph, e: compute.Enc, b: Block, i: u32, rows: u32, draft: u32, past: u32)
+    needs { compute.Api } fails { transcribe.Error } {
     let hp = s.hp
     let q_width = b.q.dims[1].to_u64()
     let kv_width = b.k.dims[1].to_u64()
@@ -220,8 +220,8 @@ priv fn Graph.attend(s: Graph, e: metal.Enc, b: Block, i: u32, rows: u32, draft:
     project(e, s.file, b.o, combined, s.residual)?
 }
 
-priv fn Graph.ffn(s: Graph, e: metal.Enc, b: Block, next_norm: metal.View, rows: u32, draft: u32, offset: u64)
-    needs { metal.Api } fails { transcribe.Error } {
+priv fn Graph.ffn(s: Graph, e: compute.Enc, b: Block, next_norm: compute.View, rows: u32, draft: u32, offset: u64)
+    needs { compute.Api } fails { transcribe.Error } {
     s.rms(e, b.ffn_norm, rows, offset, true)?
     let n = s.hp.dec_intermediate
     if rows == 1 && b.gate.ggml_type == 8 && b.up.ggml_type == 8 {
@@ -240,16 +240,16 @@ priv fn Graph.ffn(s: Graph, e: metal.Enc, b: Block, next_norm: metal.View, rows:
     s.rms(e, next_norm, rows, offset, true)?
 }
 
-priv fn copy_rows(e: metal.Enc, src: metal.View, dst: metal.View, elements: u32)
-    needs { metal.Api } fails { transcribe.Error } {
+priv fn copy_rows(e: compute.Enc, src: compute.View, dst: compute.View, elements: u32)
+    needs { compute.Api } fails { transcribe.Error } {
     let n = elements / 4
     e.dispatch("dec_copy", [src, dst], [n], [(n + 255) / 256, 1, 1], [256, 1, 1])?
 }
 
 /// The last prompt row predicts the first token. Each appended draft row
 /// predicts the next token, including a bonus prediction after a full match.
-priv fn Graph.forward(s: Graph, g: metal.Gpu, rows: u32, draft: u32, past: u32, prefix: u32, audio_len: u32, capture: bool,
-                       stop: std.sync.Atomic<u32>) -> u64 needs { metal.Api } fails { transcribe.Error } {
+priv fn Graph.forward(s: Graph, g: compute.Gpu, rows: u32, draft: u32, past: u32, prefix: u32, audio_len: u32, capture: bool,
+                       stop: std.sync.Atomic<u32>) -> u64 needs { compute.Api } fails { transcribe.Error } {
     let h = s.hp.dec_hidden
     let elements = rows * h
     let bytes = elements.to_u64() * 4
@@ -258,8 +258,8 @@ priv fn Graph.forward(s: Graph, g: metal.Gpu, rows: u32, draft: u32, past: u32, 
     let layers = s.hp.dec_n_layers
     let first: u32 = 0
     let gpu_ns: u64 = 0
-    let pipeline = metal.Pipeline.new()
-    defer metal.Pipeline.close(move pipeline)
+    let pipeline = compute.Pipeline.new()
+    defer compute.Pipeline.close(move pipeline)
     while first < layers {
         // At most four prompt blocks or a single token can outlive a stop.
         let end = if rows == 1 { layers } else { std.num.min(first + 2, layers) }
@@ -301,14 +301,14 @@ priv fn Graph.forward(s: Graph, g: metal.Gpu, rows: u32, draft: u32, past: u32, 
     gpu_ns
 }
 
-priv fn snapshot(mut trace: weights.Trace, name: str, b: metal.Buf, off: u64, n: u64)
-    needs { metal.Api } fails { transcribe.Error } {
+priv fn snapshot(mut trace: weights.Trace, name: str, b: compute.Buf, off: u64, n: u64)
+    needs { compute.Api } fails { transcribe.Error } {
     let data = Vec.filled<f32>(n, 0.0)
     b.read_f32(off, mut data)?
     trace.add(name, move data)
 }
 
-priv fn Graph.capture(s: Graph, mut trace: weights.Trace, prompt: u64, rows: u64) needs { metal.Api } fails { transcribe.Error } {
+priv fn Graph.capture(s: Graph, mut trace: weights.Trace, prompt: u64, rows: u64) needs { compute.Api } fails { transcribe.Error } {
     let n = s.hp.dec_hidden.to_u64() * prompt
     let bytes = s.hp.dec_hidden.to_u64() * rows * 4
     snapshot(mut trace, "dec.token_emb", s.x, bytes, n)?
@@ -399,9 +399,9 @@ priv fn header_matches(p: Header, model: u64, prompt: [u32]) -> bool {
 /// The limit includes the first token from prefill and any terminal EOS.
 /// A draft may include preview EOS. Profiling counts forward passes, so a
 /// verified prefix and the following target token share one timing entry.
-pub fn decode(g: metal.Gpu, file: metal.Buf, model: weights.Model, prompt: [u32], audio: [f32], limit: u32,
+pub fn decode(g: compute.Gpu, file: compute.Buf, model: weights.Model, prompt: [u32], audio: [f32], limit: u32,
               stop: std.sync.Atomic<u32>, mut trace: weights.Trace, mut header: Option<Header>, draft: [u32], is_final: bool)
-    -> (Vec<u32>, Option<transcribe.ErrorKind>) needs { metal.Api } fails { transcribe.Error } {
+    -> (Vec<u32>, Option<transcribe.ErrorKind>) needs { compute.Api } fails { transcribe.Error } {
     transcribe.check_cancelled(stop)?
     if limit == 0 { return ([], .Some(.OutputTruncated)) }
     let hp = model.hp
@@ -419,7 +419,7 @@ pub fn decode(g: metal.Gpu, file: metal.Buf, model: weights.Model, prompt: [u32]
         fail transcribe.Error { message: "invalid projected audio length" }
     }
     let prefix = audio_prefix(prompt, hp.audio_token_id, hp.dec_vocab_size, audio.len() / h)?
-    let owned: Vec<metal.Buf> = []
+    let owned: Vec<compute.Buf> = []
     defer release(owned)
     // Keep the whole valid preview on the CPU. Only the first batch
     // enters prefill or sizes the GPU buffers used by later batches.

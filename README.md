@@ -203,10 +203,10 @@ TRANSCRIBE_LIBRARY="$lib" python3 app.py
 
 ## Embed in Blood
 
-Add [`src`](src) and [`native`](native) to your [workspace](workspace.blood), depend on `transcribe`, `metal`, and `engine` (`allow_ffi: true` on the latter two and `caps: [.Scheduler]` on `engine`; see [bench/native/package.blood](bench/native/package.blood)). Supply **16 kHz mono `f32`** samples:
+Add [`src`](src) and [`native`](native) to your [workspace](workspace.blood), depend on `transcribe`, `compute`, and `engine` (`allow_ffi: true` on the latter two and `caps: [.Scheduler]` on `engine`; see [bench/native/package.blood](bench/native/package.blood)). Supply **16 kHz mono `f32`** samples:
 
 ```blood
-provide { std.sys.Host, std.sys.Threads.Live, metal.Api, std.tasks.PoolTasks, engine.Live } {
+provide { std.sys.Host, std.sys.Threads.Live, compute.Api, std.tasks.PoolTasks, engine.Live } {
     let model = transcribe.Model.open(path)?
     defer transcribe.Model.close(move model)
     let session = model.session()?

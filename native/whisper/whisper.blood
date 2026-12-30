@@ -3,14 +3,14 @@ namespace whisper
 /// Immutable, validated base multilingual checkpoint. Every run owns its
 /// prompt, RNG and caches, so a cancelled utterance leaves no decoder state.
 pub linear struct Engine {
-    pub gpu: metal.Gpu
-    pub file: metal.Buf
+    pub gpu: compute.Gpu
+    pub file: compute.Buf
     pub model: whisperenc.Model
     priv net: Network
     priv language_ids: Vec<u32>
 }
 
-pub fn Engine.init(gpu: metal.Gpu, file: metal.Buf, move model: whisperenc.Model)
+pub fn Engine.init(gpu: compute.Gpu, file: compute.Buf, move model: whisperenc.Model)
     -> Engine fails { transcribe.Error } {
     let net = network(file, model)?
     let language_ids: Vec<u32> = []
@@ -20,7 +20,7 @@ pub fn Engine.init(gpu: metal.Gpu, file: metal.Buf, move model: whisperenc.Model
     Engine { gpu, file, model: move model, net, language_ids }
 }
 
-pub fn Engine.close(move e: Engine) needs { metal.Api } {
+pub fn Engine.close(move e: Engine) needs { compute.Api } {
     let Engine { gpu, file, model: _model, net: _net, language_ids: _ids } = move e
     file.free()
     gpu.close()

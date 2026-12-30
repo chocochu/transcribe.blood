@@ -79,13 +79,13 @@ test "interleaved encoder projections match independent batch dots bit for bit" 
 }
 
 test "LSTM gates span the hidden width and write h then c" {
-    provide { metal.Api } {
+    provide { compute.Api } {
         // Unit 0 keeps half the previous cell and adds a new candidate.
         // Unit 1 keeps its cell intact and suppresses its hidden output.
         let next = [0.0f32; 4]
         step([100.0, -100.0, 0.0, 100.0, 0.25, 1.0, 0.0, -100.0], [2.0, -3.0], mut next)
-        let c = 1.0f32 + metal.Api.tanhf(0.25)
-        assert next[0] == 0.5 * metal.Api.tanhf(c) && next[1] == 0.0
+        let c = 1.0f32 + compute.Api.tanhf(0.25)
+        assert next[0] == 0.5 * compute.Api.tanhf(c) && next[1] == 0.0
         assert next[2] == c && next[3] == -3.0
     }
 }
@@ -107,7 +107,7 @@ priv fn toy() -> Network {
 }
 
 test "the first blank exposes the candidate in the trace and only a token commits it" {
-    provide { metal.Api } {
+    provide { compute.Api } {
         let net = toy()
         let s = new_state(net)
         let stop = Atomic.new(0u32)
@@ -142,7 +142,7 @@ test "the first blank exposes the candidate in the trace and only a token commit
 }
 
 test "every chunk split including empty edges preserves token history and both LSTM layers" {
-    provide { metal.Api } {
+    provide { compute.Api } {
         let net = toy()
         let stop = Atomic.new(0u32)
         let trace = weights.Trace {}
@@ -167,13 +167,13 @@ test "every chunk split including empty edges preserves token history and both L
 
 @budget(max_heap_allocs: 0)
 priv fn decode_reserved(net: Network, mut s: State, stop: Atomic<u32>, mut trace: weights.Trace)
-    needs { metal.Api } fails { transcribe.Error } {
+    needs { compute.Api } fails { transcribe.Error } {
     decode(net, mut s, [0.0, 0.0, 6.0, 0.0], stop, mut trace)?
     decode(net, mut s, [0.0, 0.0, 0.0, 5.0], stop, mut trace)?
 }
 
 test "the predictor and joint reuse their buffers between chunks" {
-    provide { metal.Api } {
+    provide { compute.Api } {
         let net = toy()
         let s = new_state(net)
         s.ids.reserve(2)
@@ -185,7 +185,7 @@ test "the predictor and joint reuse their buffers between chunks" {
 }
 
 test "ties choose the first class, ten emissions force a frame advance and blank uses the model ID" {
-    provide { metal.Api } {
+    provide { compute.Api } {
         let net = toy()
         net.out.weight = Vec.filled(6, 0.0)
         net.out.bias = [1.0, 1.0, 1.0]
@@ -203,7 +203,7 @@ test "ties choose the first class, ten emissions force a frame advance and blank
 }
 
 test "cancelled calls, partial rows and overflowing frame counts leave the stream untouched" {
-    provide { metal.Api } {
+    provide { compute.Api } {
         let net = toy()
         let s = new_state(net)
         let trace = weights.Trace {}
@@ -238,7 +238,7 @@ test "SentencePiece raw boundaries, display spaces, specials and UTF-8 byte fall
 }
 
 test "TDT splits duration and token classes, skips blank frames and preserves the final overhang" {
-    provide { metal.Api } {
+    provide { compute.Api } {
         let net = toy()
         let stop = Atomic.new(0u32)
         let trace = weights.Trace { enabled: true }
@@ -268,7 +268,7 @@ test "TDT splits duration and token classes, skips blank frames and preserves th
 }
 
 test "TDT zero duration keeps point timestamps, advances stuck blanks and caps repeated symbols" {
-    provide { metal.Api } {
+    provide { compute.Api } {
         let net = toy()
         net.durations = [0, 2]
         net.out.weight = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
@@ -293,7 +293,7 @@ test "TDT zero duration keeps point timestamps, advances stuck blanks and caps r
 }
 
 test "a global symbol budget lets one frame repeat and ends the whole call" {
-    provide { metal.Api } {
+    provide { compute.Api } {
         let net = toy()
         net.durations = [0, 2]
         net.global_budget = true

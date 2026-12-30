@@ -1,7 +1,7 @@
 namespace parakeet
 
-priv fn open_fixture(path: str) -> Engine needs { metal.Api } fails { transcribe.Error } {
-    let gpu = metal.Gpu.open()?
+priv fn open_fixture(path: str) -> Engine needs { compute.Api } fails { transcribe.Error } {
+    let gpu = compute.Gpu.open()?
     errdefer gpu.close()
     let len: u64 = 0
     let file = gpu.map_file(path, mut len)?
@@ -14,7 +14,7 @@ priv fn open_fixture(path: str) -> Engine needs { metal.Api } fails { transcribe
 
 // Optional real-model test. bench/tdt/fixtures.py --pcm-dir prepares the PCM.
 test "TDT v3 offline alignment survives an interrupted request" {
-    provide { std.sys.SystemFs, metal.Api } {
+    provide { std.sys.SystemFs, compute.Api } {
         let path = ".m4/launch/models/tdt.gguf"
         let input = ".m4/launch/tdtref/pcm/turn-complete-en.f32"
         if std.sys.Fs.exists(path)? && std.sys.Fs.exists(input)? {

@@ -5,31 +5,31 @@ namespace cohere
 priv const TILE: u32 = 128
 
 priv struct Encoder {
-    gpu: metal.Gpu
-    file: metal.Buf
+    gpu: compute.Gpu
+    file: compute.Buf
     model: view weights.Cohere
-    norms: metal.Buf
+    norms: compute.Buf
     rows: u32
-    state: metal.Buf
-    tmp: metal.Buf
-    gate: metal.Buf
-    up: metal.Buf
-    qkv: metal.Buf
-    packed: Option<metal.Buf>
+    state: compute.Buf
+    tmp: compute.Buf
+    gate: compute.Buf
+    up: compute.Buf
+    qkv: compute.Buf
+    packed: Option<compute.Buf>
 }
 
-priv fn allocate(g: metal.Gpu, mut owned: Vec<metal.Buf>, bytes: u64) -> metal.Buf needs { metal.Api } fails { transcribe.Error } {
+priv fn allocate(g: compute.Gpu, mut owned: Vec<compute.Buf>, bytes: u64) -> compute.Buf needs { compute.Api } fails { transcribe.Error } {
     let b = g.buffer(bytes)?
     owned.push(b)
     b
 }
 
-priv fn release(owned: [metal.Buf]) needs { metal.Api } {
+priv fn release(owned: [compute.Buf]) needs { compute.Api } {
     for b in owned { b.free() }
 }
 
 /// Fold each batch norm into one scale and one shift per channel, scales first.
-priv fn batch_norms(g: metal.Gpu, file: metal.Buf, model: weights.Cohere) -> metal.Buf needs { metal.Api } fails { transcribe.Error } {
+priv fn batch_norms(g: compute.Gpu, file: compute.Buf, model: weights.Cohere) -> compute.Buf needs { compute.Api } fails { transcribe.Error } {
     let d = model.hp.enc_d_model.to_u64()
     let out = g.buffer(model.hp.enc_n_layers.to_u64() * d * 8)?
     errdefer out.free()
@@ -56,8 +56,8 @@ priv fn batch_norms(g: metal.Gpu, file: metal.Buf, model: weights.Cohere) -> met
 /// Output rows for this much audio, one per 80 ms.
 priv fn encoder_rows(samples: u64, hop: u32) -> u32 { ((samples / hop.to_u64() + 7) / 8).to_u32() }
 
-priv fn encoder(g: metal.Gpu, file: metal.Buf, model: weights.Cohere, norms: metal.Buf, rows: u32, mut owned: Vec<metal.Buf>)
-    -> Encoder needs { metal.Api } fails { transcribe.Error } {
+priv fn encoder(g: compute.Gpu, file: compute.Buf, model: weights.Cohere, norms: compute.Buf, rows: u32, mut owned: Vec<compute.Buf>)
+    -> Encoder needs { compute.Api } fails { transcribe.Error } {
     let hp = model.hp
     let n = rows.to_u64()
     let d = hp.enc_d_model.to_u64()
@@ -74,40 +74,40 @@ priv fn encoder(g: metal.Gpu, file: metal.Buf, model: weights.Cohere, norms: met
     }
 }
 
-priv fn Encoder.at(s: Encoder, name: str) -> metal.View fails { transcribe.Error } { s.file.view(s.model.tensor(name)?.off) }
+priv fn Encoder.at(s: Encoder, name: str) -> compute.View fails { transcribe.Error } { s.file.view(s.model.tensor(name)?.off) }
 
-priv fn Encoder.pack(s: Encoder, e: metal.Enc, x: metal.View, width: u32) -> Option<metal.View>
-    needs { metal.Api } fails { transcribe.Error } { e.pack(s.packed, x, width, s.rows)? }
+priv fn Encoder.pack(s: Encoder, e: compute.Enc, x: compute.View, width: u32) -> Option<compute.View>
+    needs { compute.Api } fails { transcribe.Error } { e.pack(s.packed, x, width, s.rows)? }
 
-priv fn Encoder.product(s: Encoder, e: metal.Enc, name: str, x: metal.View, y: metal.View, packed: Option<metal.View> = .None)
-    needs { metal.Api } fails { transcribe.Error } {
+priv fn Encoder.product(s: Encoder, e: compute.Enc, name: str, x: compute.View, y: compute.View, packed: Option<compute.View> = .None)
+    needs { compute.Api } fails { transcribe.Error } {
     let w = s.model.tensor("$name.weight")?
     e.matmul(s.file.view(w.off), w.ggml_type, x, y, w.dims[0], w.dims[1], s.rows, packed)?
 }
 
 // Groups of 256 threads for one thread per value.
-priv fn each(e: metal.Enc, kernel: str, views: [metal.View], args: [u32], count: u32) needs { metal.Api } fails { transcribe.Error } {
+priv fn each(e: compute.Enc, kernel: str, views: [compute.View], args: [u32], count: u32) needs { compute.Api } fails { transcribe.Error } {
     e.dispatch(kernel, views, args, [(count + 255) / 256, 1, 1], [256, 1, 1])?
 }
 
-priv fn rms(e: metal.Enc, x: metal.View, residual: metal.View, weight: metal.View, out: metal.View, width: u32, eps: f32, rows: u32, add: bool)
-    needs { metal.Api } fails { transcribe.Error } {
+priv fn rms(e: compute.Enc, x: compute.View, residual: compute.View, weight: compute.View, out: compute.View, width: u32, eps: f32, rows: u32, add: bool)
+    needs { compute.Api } fails { transcribe.Error } {
     e.dispatch("dec_rms", [x, residual, weight, out], [width, eps.to_bits(), if add { 1u32 } else { 0u32 }],
                [rows, 1, 1], [width / 4, 1, 1])?
 }
 
-priv fn Encoder.normalize(s: Encoder, e: metal.Enc, name: str) needs { metal.Api } fails { transcribe.Error } {
+priv fn Encoder.normalize(s: Encoder, e: compute.Enc, name: str) needs { compute.Api } fails { transcribe.Error } {
     let hp = s.model.hp
     rms(e, s.state.view(), s.state.view(), s.at("$name.weight")?, s.tmp.view(), hp.enc_d_model, hp.enc_rms_eps, s.rows, false)?
 }
 
-priv fn Encoder.residual(s: Encoder, e: metal.Enc, name: str, x: metal.View, scale: f32) needs { metal.Api } fails { transcribe.Error } {
+priv fn Encoder.residual(s: Encoder, e: compute.Enc, name: str, x: compute.View, scale: f32) needs { compute.Api } fails { transcribe.Error } {
     let d = s.model.hp.enc_d_model
     s.product(e, name, x, s.tmp.view())?
     each(e, "pk_residual", [s.state.view(), s.tmp.view(), s.at("$name.bias")?], [s.rows * d, d, scale.to_bits()], s.rows * d)?
 }
 
-priv fn Encoder.feed_forward(s: Encoder, e: metal.Enc, block: str, unit: str) needs { metal.Api } fails { transcribe.Error } {
+priv fn Encoder.feed_forward(s: Encoder, e: compute.Enc, block: str, unit: str) needs { compute.Api } fails { transcribe.Error } {
     s.normalize(e, "$block.norm_$unit")?
     let f = s.model.hp.enc_d_ff
     let p = "$block.$unit"
@@ -119,7 +119,7 @@ priv fn Encoder.feed_forward(s: Encoder, e: metal.Enc, block: str, unit: str) ne
     s.residual(e, "$p.down_proj", s.gate.view(), 0.5)?
 }
 
-priv fn Encoder.attention(s: Encoder, e: metal.Enc, block: str) needs { metal.Api } fails { transcribe.Error } {
+priv fn Encoder.attention(s: Encoder, e: compute.Enc, block: str) needs { compute.Api } fails { transcribe.Error } {
     s.normalize(e, "$block.norm_attn")?
     let hp = s.model.hp
     let p = "$block.attn"
@@ -146,7 +146,7 @@ priv fn Encoder.attention(s: Encoder, e: metal.Enc, block: str) needs { metal.Ap
     s.residual(e, "$p.linear_out", s.gate.view(), 1.0)?
 }
 
-priv fn Encoder.convolution(s: Encoder, e: metal.Enc, block: str, layer: u32) needs { metal.Api } fails { transcribe.Error } {
+priv fn Encoder.convolution(s: Encoder, e: compute.Enc, block: str, layer: u32) needs { compute.Api } fails { transcribe.Error } {
     s.normalize(e, "$block.norm_conv")?
     let d = s.model.hp.enc_d_model
     let p = "$block.conv"
@@ -161,18 +161,18 @@ priv fn Encoder.convolution(s: Encoder, e: metal.Enc, block: str, layer: u32) ne
 }
 
 // The two pointwise projections and the first convolution are matrix products.
-priv fn spatial_product(e: metal.Enc, w: metal.View, x: metal.View, y: metal.View, k: u32, channels: u32, pixels: u32)
-    needs { metal.Api } fails { transcribe.Error } {
+priv fn spatial_product(e: compute.Enc, w: compute.View, x: compute.View, y: compute.View, k: u32, channels: u32, pixels: u32)
+    needs { compute.Api } fails { transcribe.Error } {
     e.dispatch("mm_f32", [w, x, y], [k, channels, pixels], [(channels + 63) / 64, (pixels + 31) / 32, 1], [128, 1, 1])?
 }
 
-priv fn subsample(s: Encoder, mel: metal.Buf, frames: u32, stop: Atomic<u32>) needs { metal.Api } fails { transcribe.Error } {
+priv fn subsample(s: Encoder, mel: compute.Buf, frames: u32, stop: Atomic<u32>) needs { compute.Api } fails { transcribe.Error } {
     let c = s.model.hp.enc_channels
     let bins = s.model.hp.mel.bins
     let capacity = std.num.min(s.rows, TILE + 1).to_u64()
     let pixels = capacity * 4 * (bins / 2).to_u64()
     let width = c * (bins / 8)
-    let owned: Vec<metal.Buf> = []
+    let owned: Vec<compute.Buf> = []
     defer release(owned)
     let image = allocate(s.gpu, mut owned, 4 * pixels * c.to_u64())?
     let scratch = allocate(s.gpu, mut owned, 4 * pixels * std.num.max(9, (c.to_u64() + 3) / 4))?
@@ -213,10 +213,10 @@ priv fn subsample(s: Encoder, mel: metal.Buf, frames: u32, stop: Atomic<u32>) ne
 }
 
 /// Write the audio's rows, projected to the decoder's width, to out.
-priv fn encode(s: Encoder, out: metal.Buf, stop: Atomic<u32>) needs { metal.Api } fails { transcribe.Error } {
+priv fn encode(s: Encoder, out: compute.Buf, stop: Atomic<u32>) needs { compute.Api } fails { transcribe.Error } {
     let layers = s.model.hp.enc_n_layers
-    let pipeline = metal.Pipeline.new()
-    defer metal.Pipeline.close(move pipeline)
+    let pipeline = compute.Pipeline.new()
+    defer compute.Pipeline.close(move pipeline)
     let first: u32 = 0
     while first < layers {
         transcribe.check_cancelled(stop)?
