@@ -10,7 +10,7 @@ Engine agreement checks the rewrite. To check recognition quality, we compare ea
 
 These are **evaluation recordings**. We used pretrained weights. The [short dictation tests](README.md#earlier-package) helped us tune the engine. Larger public splits test how those decisions transfer. We cannot establish which recordings were seen by every model during training.
 
-[Reproduce the comparisons](../swap/README.md#measure-accuracy-on-public-data) on an M4 Pro. We submitted one complete recording at a time at its original duration, without partial results or silence filtering. Lower error rates are better. Each rate is total substitutions, deletions and insertions divided by the number of reference units across the split. Model-card results are context. Checkpoints, precision, audio preparation and scoring can differ.
+[Reproduce the comparisons](../tools/accuracy/README.md#measure-accuracy-on-public-data) on an M4 Pro. We submitted one complete recording at a time at its original duration, without partial results or silence filtering. Lower error rates are better. Each rate is total substitutions, deletions and insertions divided by the number of reference units across the split. Model-card results are context. Checkpoints, precision, audio preparation and scoring can differ.
 
 ## English
 
@@ -67,9 +67,9 @@ Base Qwen identified Cantonese on all 819 recordings. The hint changed none of i
 
 ## Cantonese and English together
 
-We took [256 more files](../m4/mce-fresh.tsv) from [MCE](https://huggingface.co/datasets/AlienKevin/mixed_cantonese_and_english_speech), outside the sampling windows for our [first 48](../m4/README.md#check-mixed-speech-from-another-source). People read scripted sentences. 244 of 256 references switch languages. [Koelony’s overlap audit](https://github.com/koelony/munia/blob/ade0aa65f2169bed61937b80bd7fb7f58ed72a08/evals/README.md#L191-L204) lists MCE among its training and development sources. The audit cleared their selected Common Voice and FLEURS cases. We don’t know whether the model saw any of our 256 clips.
+We took [256 more files](../tools/latency/dictation/mce-fresh.tsv) from [MCE](https://huggingface.co/datasets/AlienKevin/mixed_cantonese_and_english_speech), outside the sampling windows for our [first 48](../tools/latency/dictation/README.md#check-mixed-speech-from-another-source). People read scripted sentences. 244 of 256 references switch languages. [Koelony’s overlap audit](https://github.com/koelony/munia/blob/ade0aa65f2169bed61937b80bd7fb7f58ed72a08/evals/README.md#L191-L204) lists MCE among its training and development sources. The audit cleared their selected Common Voice and FLEURS cases. We don’t know whether the model saw any of our 256 clips.
 
-Both engines produced identical Koelony results on all 256 files. Each made **540 edits in 6,840 mixed units (7.89%)**, retaining 992/1,076 English words and 1,001/1,196 language switches. [Mixed scoring](../phase0/README.md#cantonese-and-english-in-one-utterance) counts each English word once and keeps Traditional and Simplified characters distinct. Using the public character scorer instead counts English letters individually and gives **582/12,384 (4.70%)**. Koelony reports **5.52% character error** on MCE. We have not verified that their test membership or number handling matches ours.
+Both engines produced identical Koelony results on all 256 files. Each made **540 edits in 6,840 mixed units (7.89%)**, retaining 992/1,076 English words and 1,001/1,196 language switches. [Mixed scoring](../shared/README.md#cantonese-and-english-in-one-utterance) counts each English word once and keeps Traditional and Simplified characters distinct. Using the public character scorer instead counts English letters individually and gives **582/12,384 (4.70%)**. Koelony reports **5.52% character error** on MCE. We have not verified that their test membership or number handling matches ours.
 
 Base Qwen often writes Simplified characters. To compare what was said, we also convert both sides to Simplified with OpenCC before counting mixed units. This preserves differences in wording. It is a narrower transformation than Koelony’s Hong Kong variant normalization.
 
@@ -112,7 +112,7 @@ For each checkpoint the 95 replies were identical under both language settings. 
 
 Koelony [reports](https://huggingface.co/koelony/Qwen3-ASR-1.7B-Cantonese-HK#deployment-best-practices-voice-activity--non-speech-guard) that unwanted text on its synthetic non-speech suite fell from 53.5% to 1.0% with filtering. That test used BF16. The [Munia Mac app](https://github.com/koelony/munia/blob/ade0aa65f2169bed61937b80bd7fb7f58ed72a08/apps/desktop/src-tauri/src/stt/llama_asr.rs#L194-L208) has since narrowed its text rules.
 
-We [compiled the app’s Rust checks](../swap/README.md#check-silence-and-short-replies), replayed our own audio and scored rejected recordings as blank answers. Both engines used the same Q8_0 weights. The raw benchmark above always includes the original answer.
+We [compiled the app’s Rust checks](../tools/accuracy/README.md#check-silence-and-short-replies), replayed our own audio and scored rejected recordings as blank answers. Both engines used the same Q8_0 weights. The raw benchmark above always includes the original answer.
 
 1. [Volume](https://github.com/koelony/munia/blob/ade0aa65f2169bed61937b80bd7fb7f58ed72a08/apps/desktop/src-tauri/src/stt/silence.rs#L89-L164) ignores 80 ms at each end. At least 200 ms of 20 ms windows must reach both −45 dBFS and 12 dB above the estimated background.
 2. [FireRedAed mVAD](https://github.com/koelony/munia/blob/ade0aa65f2169bed61937b80bd7fb7f58ed72a08/apps/desktop/src-tauri/src/stt/silence.rs#L203-L236) runs a speech classifier on the CPU to distinguish speech from sounds such as typing. If the classifier cannot run, the volume check stands.
@@ -143,7 +143,7 @@ Both engines returned the same text and status on **981 inputs** with Koelony HK
 | Other short speech · rejected | 700 | 0 | 3 | 3 | 0 |
 | Noisy copies of replies · rejected | 80 | 0 | 1 | 0 | 0 |
 
-The [Common Voice selection](../swap/speech.py) uses speakers outside the original test. The volume check missed `夠鐘` and its noisy copy. The classifier missed `漁歌街`, `第二街` and `古董街`. **All five were correctly transcribed before filtering.** Adding [ESC-50](https://github.com/karolpiczak/ESC-50) desk sounds at a 10 dB signal-to-noise ratio raised the errors on the same 80 replies from 15 to 25 in 159 units.
+The [Common Voice selection](../tools/accuracy/speech.py) uses speakers outside the original test. The volume check missed `夠鐘` and its noisy copy. The classifier missed `漁歌街`, `第二街` and `古董街`. **All five were correctly transcribed before filtering.** Adding [ESC-50](https://github.com/karolpiczak/ESC-50) desk sounds at a 10 dB signal-to-noise ratio raised the errors on the same 80 replies from 15 to 25 in 159 units.
 
 The six remaining recordings are room sound after speech. The raw engine produced text on five. Munia’s two checks blocked all six. The classifier alone and Silero each passed the one with audible background speech. A speech detector can hear someone other than the intended speaker.
 

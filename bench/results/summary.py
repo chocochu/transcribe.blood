@@ -11,7 +11,7 @@ from pathlib import Path
 from statistics import median
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent / "m1"))
+sys.path.insert(0, str(HERE.parent / "tools/latency/replay"))
 from replay import manifest, reference
 from score import TAIL_MS, errors, p95, rtfx
 
@@ -164,9 +164,7 @@ def base_qwen_trials(path, index, *, published=True):
         if group == "fleurs" and ids != {"de", "en", "es", "fr", "id", "ja", "ru", "zh"}:
             raise ValueError("Wrong FLEURS sample")
         for a, b in zip(first, reversed(rows[n:])):
-            if (a["pass_id"], b["pass_id"]) != ("1", "2") or any(
-                a[k] != b[k] for k in fields
-            ):
+            if (a["pass_id"], b["pass_id"]) != ("1", "2") or any(a[k] != b[k] for k in fields):
                 raise ValueError(f"{group}: mismatched return pass")
             if not a["detected"] or int(a["samples"]) <= 0:
                 raise ValueError(f"{group}: missing language or audio")
@@ -303,7 +301,7 @@ def main():
     label = "c81a4de" if root == HERE else root
     index = manifest()
     if root == HERE:
-        report_base_qwen(HERE.parent / "m4/qwen-live.tsv", index)
+        report_base_qwen(HERE.parent / "tools/latency/dictation/qwen-live.tsv", index)
     print(f"\n{label} · median / nearest-rank p95")
     previews = Counter()
     for model, name, group, hint, unit in (
@@ -354,14 +352,12 @@ def main():
         f"\nDisplayed partial results including {len(controls)} Cantonese controls · "
         f"{previews['blood']} Blood / {previews['stock']} C++"
     )
-    print(
-        "\nSingle recordings · TDT includes Python result construction · Whisper times the native call"
-    )
+    print("\nSingle recordings · TDT includes Python result construction · Whisper times the native call")
     for model, keys in (
         ("tdt", ("turn-complete-en", "fleurs-de", "ru-long")),
         ("whisper", ("jfk-en", "es-auto", "dots-en")),
     ):
-        path = HERE.parent / model / "metal.jsonl"
+        path = HERE.parent / "tools/parity" / model / "metal.jsonl"
         clips = {r["id"]: r for r in map(json.loads, path.read_text().splitlines())}
         rows = trials(
             root / "rc-checkpoints.tsv",

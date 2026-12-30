@@ -4,13 +4,9 @@
 *.wav
 /transcribe
 /lib/
-/.phase0/
-/.m1/
-/.m2/
-/.m3/
-/.m4/
+/.bench/
 /.native/
-/bench/reference/vendor/
+/bench/tools/latency/reference/vendor/
 
 .DS_Store
 /.ruff_cache/

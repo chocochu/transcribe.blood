@@ -20,9 +20,9 @@ Keep pull requests small and focused on one change.
    blood --frozen test src cmd native/weights native/silero native/tiny
    ```
 
-2. Verify correctness before optimizing. Any model, kernel, or decoding change must preserve output parity against `transcribe.cpp` v0.6.0 (or document and justify any intentional difference). See [docs/PLAN.md](docs/PLAN.md) and [bench/results/README.md](bench/results/README.md).
+2. Verify correctness before optimizing. Any model, kernel, or decoding change must preserve output parity against `transcribe.cpp` v0.6.0 (or document and justify any intentional difference). Run `python3 -B bench/parity.py` and see [bench/README.md](bench/README.md).
 3. Include your hardware (chip, RAM, macOS version), Blood version, exact commands run, and any checks you could not run.
 
 ## Performance PRs
 
-For speedups, report before-and-after measurements on the same machine, the exact command and checkpoint used, and any memory, latency-percentile, or accuracy tradeoff. See [docs/OPTIMIZATIONS.md](docs/OPTIMIZATIONS.md) for the measurement methodology and existing optimizations.
+For speedups, compare against your starting build with [bench/throughput.py](bench/README.md) and `bench/latency.py`. Report before-and-after measurements on the same machine, the exact command and checkpoint used, and any memory, latency-percentile, or accuracy tradeoff. See [docs/OPTIMIZATIONS.md](docs/OPTIMIZATIONS.md) for the measurement methodology and existing optimizations.

@@ -29,7 +29,7 @@ Do this before publishing the draft. Signing needs the Developer ID certificate 
 
 ## Assemble a local candidate
 
-Run on Apple Silicon from the repository root at the commit you want to test. Use the [pinned Blood toolchain](../README.md#transcribe-a-wav) under `~/.blood/toolchains/`, Apple Clang with `#embed`, Python 3.9+, `sandbox-exec` and the [Phase 0](../bench/phase0/README.md) v0.6.0 checkout and shared library. Fetch the locked Blood dependencies once before working offline.
+Run on Apple Silicon from the repository root at the commit you want to test. Use the [pinned Blood toolchain](../README.md#transcribe-a-wav) under `~/.blood/toolchains/`, Apple Clang with `#embed`, Python 3.9+, `sandbox-exec` and the [Phase 0](../bench/shared/README.md) v0.6.0 checkout and shared library. Fetch the locked Blood dependencies once before working offline.
 
 ```sh
 export PATH="$HOME/.blood/bin:$PATH"
@@ -51,4 +51,4 @@ With `--verify-source`, the packager exports Git `HEAD` into a fresh directory a
 
 The rehearsal validates checksums, arm64, deployment targets, loader paths, signatures, direct dependencies and all 171 public names against stock. It links one C client against stock and runs it with stock, the unpacked library and stock again. The middle run and CLI help use an empty home and working directory, no loader overrides and a macOS sandbox blocking reads from the checkout. The client checks the loaded file, version and one parameter layout.
 
-The test compares archive bytes across paths, timestamps and permissions. It checks both checksum layers against damage, rejects the stock library and exercises a mismatched rebuild in verified mode. Test [inference and client rollback](../bench/swap/README.md) separately. A local rehearsal leaves installation on a second Mac, Developer ID signing and notarization untested.
+The test compares archive bytes across paths, timestamps and permissions. It checks both checksum layers against damage, rejects the stock library and exercises a mismatched rebuild in verified mode. Test [inference and client rollback](../bench/tools/compatibility/swap/README.md) separately. A local rehearsal leaves installation on a second Mac, Developer ID signing and notarization untested.

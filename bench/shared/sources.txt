@@ -1,0 +1,6 @@
+d5f32755d39a97df4300cd469b9b301c097dd018f550f83ab552d4715a38735c models/hk17.gguf https://huggingface.co/koelony/Qwen3-ASR-1.7B-Cantonese-HK-GGUF/resolve/13ada9659b14a04e85dd1ac5ec9759f151464019/transcribe-cpp/Qwen3-ASR-1.7B-Cantonese-HK-transcribe-cpp-Q8_0.gguf
+aa23bea29661a58ec83f9e5abaef7b31b9a4f533506192d2224efb5ab5287868 models/hk06.gguf https://huggingface.co/koelony/Qwen3-ASR-0.6B-Cantonese-HK-GGUF/resolve/d682790b3c62852d7131597a311c7aa4409366b5/transcribe-cpp/Qwen3-ASR-0.6B-Cantonese-HK-transcribe-cpp-Q8_0.gguf
+4b50b6dd862bf6e346929aaf4f5eaacec003bfa3f56462d6c874b41ef2f38795 models/unified.gguf https://huggingface.co/handy-computer/parakeet-unified-en-0.6b-gguf/resolve/843b1b175ace04f5a89d379c79e2518c0d065b25/parakeet-unified-en-0.6b-Q8_0.gguf
+91e582fb5d5d6acd6b561160719aa3743731ee5a26fd9f402515cfa8be7393a9 datasets/cc.list https://huggingface.co/datasets/hon9kon9ize/commonvoice_16_1_bert_vits2/resolve/00d2d93efedca183fc034bdbf3e24ce2c211ccfd/cc.list
+39fde525e59672dc6d1551919b1478f724438a95aa55f874b576be21967e6c23 datasets/test-clean.tar.gz https://www.openslr.org/resources/12/test-clean.tar.gz
+0d871a800c420fdd5d1b17a3aea4296d1c39608f0ff4a9295eb76457eb1c88e6 models/vad.gguf https://huggingface.co/handy-computer/silero-vad-v6.2-gguf/resolve/a9b2d61c20ae4ddf3644edb34969e8185a485448/silero-vad-v6.2-F32.gguf

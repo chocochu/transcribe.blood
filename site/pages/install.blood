@@ -207,7 +207,7 @@ priv fn swap(mut v: web.View<()>) {
 
 priv fn embed(mut v: web.View<()>, links: Links) {
     fold(mut v, "embed", "Embed in Blood", { v =>
-        para(mut v, "Add `src` and `native` to your workspace; depend on `transcribe`, `metal`, and `engine` (`allow_ffi: true` on the last two; see `bench/native/package.blood`). Pass 16 kHz mono `f32` samples.")
+        para(mut v, "Add `src` and `native` to your workspace; depend on `transcribe`, `metal`, and `engine` (`allow_ffi: true` on the last two; see `bench/tools/latency/native/package.blood`). Pass 16 kHz mono `f32` samples.")
         code(mut v, "Blood", EMBED_FILE, "")
         note(mut v, "Reuse one session per model and keep the mapped GGUF unchanged until both close.")
     })

@@ -45,7 +45,7 @@ jobs:
       - name: Fetch locked dependencies and build the reference library for ABI tests
         run: |
           blood pkg fetch
-          bash bench/phase0/setup.sh --library-only
+          bash bench/shared/setup.sh --library-only
 
       - name: Test, build and verify the macOS packages
         id: package

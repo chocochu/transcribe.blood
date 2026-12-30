@@ -1,5 +1,5 @@
 /// Two native runs on the same English MP3 decoded by afconvert (16 kHz mono).
-/// Timed by bench/m1/main.blood on a 48 GB M4 Pro, language auto, VAD off.
+/// Timed by bench/tools/latency/replay/main.blood on a 48 GB M4 Pro, language auto, VAD off.
 /// Each model transcribed the file once offline before the paced live replay.
 namespace replay
 

@@ -12,11 +12,11 @@ priv fn open_fixture(path: str) -> Engine needs { metal.Api } fails { transcribe
     Engine.init(gpu, file, weights.parse_parakeet(head, len)?)?
 }
 
-// Optional real-model test. bench/tdt/fixtures.py --pcm-dir prepares the PCM.
+// Optional real-model test. bench/tools/parity/tdt/fixtures.py --pcm-dir prepares the PCM.
 test "TDT v3 offline alignment survives an interrupted request" {
     provide { std.sys.SystemFs, metal.Api } {
-        let path = ".m4/launch/models/tdt.gguf"
-        let input = ".m4/launch/tdtref/pcm/turn-complete-en.f32"
+        let path = ".bench/models/tdt.gguf"
+        let input = ".bench/references/tdt/pcm/turn-complete-en.f32"
         if std.sys.Fs.exists(path)? && std.sys.Fs.exists(input)? {
             let e = open_fixture(path)?
             defer Engine.close(move e)

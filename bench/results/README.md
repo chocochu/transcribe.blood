@@ -2,11 +2,11 @@
 
 We compared [transcribe.blood 0.1.0 alpha](#tested-package) with [transcribe.cpp v0.6.0](https://github.com/handy-computer/transcribe.cpp/tree/fcdf11ce393741db1bf7a84c9d3b6d74c6684866) on a 48 GB M4 Pro running macOS 27.3 on AC power. Both engines used Metal, the same Q8_0 weights in memory and identical 16 kHz audio. We ran one request at a time with voice activity detection off.
 
-[Multilingual Qwen3-ASR](../m4/README.md#multilingual-qwen3-asr) · [Recompute results](#reproduce) · [Earlier package](#earlier-package)
+[Multilingual Qwen3-ASR](../tools/latency/dictation/README.md#multilingual-qwen3-asr) · [Recompute results](#reproduce) · [Earlier package](#earlier-package)
 
 ## Dictation
 
-The [client](../m1/main.blood) replays audio in 20 ms frames at speaking speed. We time the wait **from the last audio sample to final text**, including late submissions and queueing. We exclude microphone hardware, endpoint detection and text insertion.
+The [client](../tools/latency/replay/main.blood) replays audio in 20 ms frames at speaking speed. We time the wait **from the last audio sample to final text**, including late submissions and queueing. We exclude microphone hardware, endpoint detection and text insertion.
 
 - **Live** processes audio as it arrives. At the end, Blood verifies Qwen’s draft tokens against the full recording. Unified makes a fresh pass.
 - **Offline** waits for the whole recording before starting recognition.
@@ -26,7 +26,7 @@ Both engines returned identical transcripts within each mode. Unified’s stream
 
 We used these clips during tuning. All were under nine seconds. The [public accuracy tests](#public-accuracy) include them at their original lengths.
 
-- **Qwen3-ASR 1.7B, Koelony HK v2.1** (`yue`) used 69 Cantonese–English Common Voice clips from 43 speakers, once per engine order. Both engines made 43 errors in 886 [mixed units](../phase0/README.md#cantonese-and-english-in-one-utterance) (4.85%). Resampling speakers gave a 95% range of 71–86 ms for Blood’s live median (1,999 draws, seed 1441).
+- **Qwen3-ASR 1.7B, Koelony HK v2.1** (`yue`) used 69 Cantonese–English Common Voice clips from 43 speakers, once per engine order. Both engines made 43 errors in 886 [mixed units](../shared/README.md#cantonese-and-english-in-one-utterance) (4.85%). Resampling speakers gave a 95% range of 71–86 ms for Blood’s live median (1,999 draws, seed 1441).
 - **Parakeet Unified EN 0.6B** (`en`) used 35 English LibriSpeech clips from 35 speakers, twice per order. Both engines scored 1.58% word error in live and offline mode. Blood’s median saving per live pair fell from 7.6 ms in the first round to 1.3 ms in the repeat.
 
 GPU time comes from separate runs. It includes partial results, cancelled work and final recognition, some of which overlap with speech.
@@ -35,7 +35,7 @@ All 1,464 final transcripts and language IDs matched their mode-specific referen
 
 ## Transcription
 
-The [C client](../swap/latency.c) starts the clock when it submits a complete recording from memory and stops it when it retrieves the transcript. Timings exclude model loading, file I/O, audio conversion, scoring and printing. Speed is total audio duration divided by total recognition time.
+The [C client](../tools/throughput/files.c) starts the clock when it submits a complete recording from memory and stops it when it retrieves the transcript. Timings exclude model loading, file I/O, audio conversion, scoring and printing. Speed is total audio duration divided by total recognition time.
 
 ### Full recordings
 
@@ -71,7 +71,7 @@ In a separate check alternating two resident clients on each recording, Blood fi
 
 ## Public accuracy
 
-**Blood and C++ returned identical text on all 41,260 recordings** across eight public collections (53.84 hours). Every call completed successfully. The [accuracy runner](../swap/accuracy.py) used the same models and language hints as the short tests, with no silence filter. We count each recording once across all timing passes.
+**Blood and C++ returned identical text on all 41,260 recordings** across eight public collections (53.84 hours). Every call completed successfully. The [accuracy runner](../tools/accuracy/public.py) used the same models and language hints as the short tests, with no silence filter. We count each recording once across all timing passes.
 
 We could score **39,048 recordings** against nonempty reference text. Error rates divide the total edits by the total reference units in each row.
 
@@ -86,21 +86,21 @@ We could score **39,048 recordings** against nonempty reference text. Error rate
 | Unified · AMI | 12,643 | 8,958 / 89,648 words | 9.99% |
 | Unified · Earnings22 | 2,741 | 5,530 / 48,899 words | 11.31% |
 
-**Coverage beyond tuning.** The [curated Common Voice subset](https://huggingface.co/datasets/hon9kon9ize/commonvoice_16_1_bert_vits2) has 16,182 transcripts from 648 speakers. The remaining 1,218 WAVs count toward speed and agreement only. Excluding all 62 speakers in our [original selection](../phase0/clips.tsv) left 13,688 labeled recordings from 586 speakers. Both engines made 5,193 errors in 141,367 characters (3.67%).
+**Coverage beyond tuning.** The [curated Common Voice subset](https://huggingface.co/datasets/hon9kon9ize/commonvoice_16_1_bert_vits2) has 16,182 transcripts from 648 speakers. The remaining 1,218 WAVs count toward speed and agreement only. Excluding all 62 speakers in our [original selection](../shared/clips.tsv) left 13,688 labeled recordings from 586 speakers. Both engines made 5,193 errors in 141,367 characters (3.67%).
 
 Our original selection included one file from each of the 40 LibriSpeech test-clean speakers, including five development clips. On the other 2,580 files both engines made 851 errors in 52,498 words (1.62%). These checks measure overlap with our own testing. Model training overlap is unknown.
 
-**Scoring.** Common Voice and FLEURS count characters after conversion to Simplified Chinese. The optional FLEURS number conversion warned on some strings and does not enter this score. For [MCE](../m4/mce-fresh.tsv), each Han character, English word or digit sequence counts once and script differences count as errors. The English sets use normalized word error. Normalization emptied 990 AMI and four Earnings22 labels. Each engine emitted 111 and eight words on those recordings, respectively. We excluded those files from word error.
+**Scoring.** Common Voice and FLEURS count characters after conversion to Simplified Chinese. The optional FLEURS number conversion warned on some strings and does not enter this score. For [MCE](../tools/latency/dictation/mce-fresh.tsv), each Han character, English word or digit sequence counts once and script differences count as errors. The English sets use normalized word error. Normalization emptied 990 AMI and four Earnings22 labels. Each engine emitted 111 and eight words on those recordings, respectively. We excluded those files from word error.
 
 The [earlier study](accuracy.md) covers other checkpoints, automatic language detection and WenetSpeech-Yue on `22dbd1c`.
 
 ## TDT and Whisper
 
-The release dylib matched [stock TDT](../tdt/README.md#compare-a-library) in all 25 cases, including 488 timed tokens. Both made 5 word errors in 188 words on eight labeled recordings. [Whisper](../whisper/README.md#compare-public-results) matched all 27 cases on discrete public outputs, including seven expected errors. Average log probability and no-speech probability differed by at most 0.00000012. We did not compare internal Whisper token IDs in this run.
+The release dylib matched [stock TDT](../tools/parity/tdt/README.md#compare-a-library) in all 25 cases, including 488 timed tokens. Both made 5 word errors in 188 words on eight labeled recordings. [Whisper](../tools/parity/whisper/README.md#compare-public-results) matched all 27 cases on discrete public outputs, including seven expected errors. Average log probability and no-speech probability differed by at most 0.00000012. We did not compare internal Whisper token IDs in this run.
 
 **Agreement can include poor recognition.** On four Whisper samples, both engines made 5/38 Japanese, 14/36 Korean, 1/92 Indonesian and **70/75 Mandarin** character errors. Each language here has one recording.
 
-Each [timing row](rc-checkpoints.tsv) repeats **one recording** ten times in each order. Blood finished first in all 20 wall-time pairs per row. [TDT v3 0.6B](../tdt/README.md#paired-timing) includes Python result construction. [Whisper base](../whisper/README.md#measure-warm-inference) times the native call. Both used Q8_0.
+Each [timing row](rc-checkpoints.tsv) repeats **one recording** ten times in each order. Blood finished first in all 20 wall-time pairs per row. [TDT v3 0.6B](../tools/parity/tdt/README.md#paired-timing) includes Python result construction. [Whisper base](../tools/parity/whisper/README.md#measure-warm-inference) times the native call. Both used Q8_0.
 
 | Recording | Blood median / p95 | C++ median / p95 | Median GPU ms, Blood / C++ |
 | --- | ---: | ---: | ---: |
@@ -113,7 +113,7 @@ Each [timing row](rc-checkpoints.tsv) repeats **one recording** ten times in eac
 
 ## Tested package
 
-The main run used pre-publication revision `c81a4de` (squashed before public launch). File tests used the dylib from the arm64 archive. We also checked the packaged CLI on one Qwen and one Unified recording in file and live modes. The paced sessions used two release builds of the [same replay client](../m1/main.blood) with the [native engine](../native) or the [stock library adapter](../reference). The native replay links the matching engine source directly. We used Blood 0.0.26 with a macOS 15.0 deployment target for transcribe.blood and 27.3 for the stock adapter.
+The main run used pre-publication revision `c81a4de` (squashed before public launch). File tests used the dylib from the arm64 archive. We also checked the packaged CLI on one Qwen and one Unified recording in file and live modes. The paced sessions used two release builds of the [same replay client](../tools/latency/replay/main.blood) with the [native engine](../tools/latency/native) or the [stock library adapter](../tools/latency/reference). The native replay links the matching engine source directly. We used Blood 0.0.26 with a macOS 15.0 deployment target for transcribe.blood and 27.3 for the stock adapter.
 
 | Artifact | SHA-256 |
 | --- | --- |
@@ -126,21 +126,21 @@ The main run used pre-publication revision `c81a4de` (squashed before public lau
 
 ## Reproduce
 
-From the project root, run `python3 -B bench/results/summary.py` to recompute throughput, short-clip timings and accuracy, and the two full-collection error rates. It needs no models, recordings or GPU. For short clips, the summary checks recording IDs, lengths and run orders. It scores the [Qwen](../phase0/reference.tsv) and [Unified](../m1/unified.tsv) transcripts against the [human labels](../phase0/clips.tsv) once per clip. The [replay](../m1/replay.py) and [C client](../swap/latency.py) check every final transcript and detected language against the frozen output for that mode before accepting a timing.
+From the project root, run `python3 -B bench/results/summary.py` to recompute throughput, short-clip timings and accuracy, and the two full-collection error rates. It needs no models, recordings or GPU. For short clips, the summary checks recording IDs, lengths and run orders. It scores the [Qwen](../shared/reference.tsv) and [Unified](../tools/latency/replay/unified.tsv) transcripts against the [human labels](../shared/clips.tsv) once per clip. The [replay](../tools/latency/replay/replay.py) and [C client](../tools/throughput/files.py) check every final transcript and detected language against the frozen output for that mode before accepting a timing.
 
 ### Reading the samples
 
-- [Dictation](rc-live.tsv) uses `stock_ms` and `blood_ms` directly. The timer starts when the last sample is due. The [clip preparation code](../phase0/corpus.py) trims or pads the short recordings to 100 ms past estimated speech end. That audio is part of the input. We add no delay to the timings.
+- [Dictation](rc-live.tsv) uses `stock_ms` and `blood_ms` directly. The timer starts when the last sample is due. The [clip preparation code](../shared/corpus.py) trims or pads the short recordings to 100 ms past estimated speech end. That audio is part of the input. We add no delay to the timings.
 - Select `mix` for Qwen HK or `en` for Unified. `yue` adds nine Cantonese controls. `flush` means streaming. `*_previews` counts displayed partial results.
 - [File calls](rc-api.tsv) use the same clips. `unified-stream` feeds a complete recording in frames as fast as possible. `*_flush_ms` covers only its last call. `*_adjacent_ms` comes from the separate alternating-client test.
-- The [full-file table](rc-full.tsv) has one row per collection and pass. Divide total `samples` by 16,000 and total `*_ms` by 1,000, then divide audio seconds by recognition seconds. Count `units` and `*_edits` once per collection. [Rerun the benchmark](../swap/README.md#time-the-full-common-voice-and-librispeech-sets) to calculate per-file percentiles or compare the same file in both orders. The individual logs include transcripts and stay local.
+- The [full-file table](rc-full.tsv) has one row per collection and pass. Divide total `samples` by 16,000 and total `*_ms` by 1,000, then divide audio seconds by recognition seconds. Count `units` and `*_edits` once per collection. [Rerun the benchmark](../tools/throughput/README.md#time-the-full-common-voice-and-librispeech-sets) to calculate per-file percentiles or compare the same file in both orders. The individual logs include transcripts and stay local.
 - [TDT and Whisper](rc-checkpoints.tsv) include the repetition number within each order. Each repetition is a new call on the same recording.
 - Odd `pass_id` values mean C++ first and even values mean Blood first. The C client reverses clip order on the return pass. Dictation keeps clip order fixed. We exclude warmups, keep all measured pairs and use nearest-rank p95.
 - `*_gpu_ms` is the union of measured Metal command intervals for that clip in a separate run. Each dictation round has one probe per engine, shown on odd passes. File probes and alternating-client controls cover only passes 1 and 2. Blank cells indicate no measurement. GPU time does not measure energy use.
 
 ### Repeat on hardware
 
-Start at the repository root and set `pkg` to the absolute path of the directory [unpacked from the archive](../../packaging/INSTALL.md#verify-and-unpack). Run in Bash on Apple Silicon with Blood 0.0.28, Xcode command line tools, Python 3.13, `uv`, Ninja and FFmpeg. Setup fetches [pinned data and models](../phase0/README.md#reproduce-phase-0). Reserve several hours on an otherwise quiet GPU for the paced replays, instrumentation and independent checks.
+Start at the repository root and set `pkg` to the absolute path of the directory [unpacked from the archive](../../packaging/INSTALL.md#verify-and-unpack). Run in Bash on Apple Silicon with Blood 0.0.28, Xcode command line tools, Python 3.13, `uv`, Ninja and FFmpeg. Setup fetches [pinned data and models](../shared/README.md#reproduce-phase-0). Reserve several hours on an otherwise quiet GPU for the paced replays, instrumentation and independent checks.
 
 ```sh
 set -euo pipefail
@@ -149,46 +149,46 @@ work=$(mktemp -d)
 git archive HEAD | tar -xf - -C "$work"
 cd "$work"
 export PATH="$HOME/.blood/bin:$PATH"
-bash bench/phase0/setup.sh
-bash bench/m1/build.sh
+bash bench/shared/setup.sh
+bash bench/tools/latency/replay/build.sh
 MACOSX_DEPLOYMENT_TARGET="$(sw_vers -productVersion)" \
-    blood --frozen build reference.play.main --release -o .m1/bin/replay
-MACOSX_DEPLOYMENT_TARGET=15.0 bash bench/native/build.sh
-python3.13 -B bench/tdt/fixtures.py
-bash bench/whisper/setup.sh --metal-probe
+    blood --frozen build reference.play.main --release -o .bench/cpp/bin/replay
+MACOSX_DEPLOYMENT_TARGET=15.0 bash bench/tools/latency/native/build.sh
+python3.13 -B bench/tools/parity/tdt/fixtures.py
+bash bench/tools/parity/whisper/setup.sh --metal-probe
 lib="$pkg/lib/libtranscribe.dylib"
-out=$(mktemp -d "$PWD/.native/run.XXXXXXXX")
-python3.13 -B bench/swap/latency.py "$out/swap-wall" --candidate "$lib"
-bash bench/native/compare.sh hk17 "$out/paired-hk"
-bash bench/native/compare.sh unified "$out/paired"
-bash bench/native/compare.sh unified "$out/unified-repeat"
-python3.13 -B bench/swap/latency.py "$out/swap-gpu" --candidate "$lib" --gpu
+out=$(mktemp -d "$PWD/.bench/results/run.XXXXXXXX")
+python3.13 -B bench/tools/throughput/files.py "$out/swap-wall" --candidate "$lib"
+bash bench/tools/latency/native/compare.sh hk17 "$out/paired-hk"
+bash bench/tools/latency/native/compare.sh unified "$out/paired"
+bash bench/tools/latency/native/compare.sh unified "$out/unified-repeat"
+python3.13 -B bench/tools/throughput/files.py "$out/swap-gpu" --candidate "$lib" --gpu
 for model in tdt whisper; do
     python3.13 -B "bench/$model/timing.py" "$out/$model-wall" --native "$lib" --repeats 10
     python3.13 -B "bench/$model/timing.py" "$out/$model-gpu" --native "$lib" --repeats 10 --gpu
 done
-python3.13 -B bench/swap/latency.py "$out/adjacent" --candidate "$lib" --alternate
-python3.13 -B bench/swap/latency.py "$out/swap-repeat" --candidate "$lib"
+python3.13 -B bench/tools/throughput/files.py "$out/adjacent" --candidate "$lib" --alternate
+python3.13 -B bench/tools/throughput/files.py "$out/swap-repeat" --candidate "$lib"
 python3.13 -B bench/results/collect.py "$out" --candidate "$lib"
 python3.13 -B bench/results/summary.py "$out"
 ```
 
-The [comparison script](../native/compare.sh) runs the GPU probe and partial-result checks after each batch. Here we ran all three batches of uninstrumented replays first, then the probes and checks. Both replay binaries were release builds. The commands extract the measured engine and benchmark sources into a fresh directory, then add the current reporting scripts.
+The [comparison script](../tools/latency/native/compare.sh) runs the GPU probe and partial-result checks after each batch. Here we ran all three batches of uninstrumented replays first, then the probes and checks. Both replay binaries were release builds. The commands extract the measured engine and benchmark sources into a fresh directory, then add the current reporting scripts.
 
-For full output comparisons, run the [TDT](../tdt/README.md#compare-a-library) and [Whisper](../whisper/README.md#compare-public-results) checks against fresh stock Metal captures. To repeat the [public tests](../swap/README.md#measure-accuracy-on-public-data), use the same library and a new output directory per split.
+For full output comparisons, run the [TDT](../tools/parity/tdt/README.md#compare-a-library) and [Whisper](../tools/parity/whisper/README.md#compare-public-results) checks against fresh stock Metal captures. To repeat the [public tests](../tools/accuracy/README.md#measure-accuracy-on-public-data), use the same library and a new output directory per split.
 
 ```sh
-python3.13 -B bench/tdt/run.py --metal --capture "$out/tdt-stock.jsonl"
-python3.13 -B bench/tdt/run.py --native "$lib" --expected "$out/tdt-stock.jsonl"
-python3.13 -B bench/whisper/run.py metal --record --out "$out/whisper-stock.jsonl"
-python3.13 -B bench/whisper/run.py native --library "$lib" \
+python3.13 -B bench/tools/parity/tdt/run.py --metal --capture "$out/tdt-stock.jsonl"
+python3.13 -B bench/tools/parity/tdt/run.py --native "$lib" --expected "$out/tdt-stock.jsonl"
+python3.13 -B bench/tools/parity/whisper/run.py metal --record --out "$out/whisper-stock.jsonl"
+python3.13 -B bench/tools/parity/whisper/run.py native --library "$lib" \
     --reference "$out/whisper-stock.jsonl" --out "$out/whisper-blood.jsonl"
 for split in mce fleurs-yue test-clean test-other voxpopuli ami earnings22; do
-    uv run --python 3.13 --script bench/swap/accuracy.py "$split" "$out/accuracy/$split" --candidate "$lib"
+    uv run --python 3.13 --script bench/tools/accuracy/public.py "$split" "$out/accuracy/$split" --candidate "$lib"
 done
 ```
 
-For the paired [Common Voice and LibriSpeech runs](../swap/README.md#time-the-full-common-voice-and-librispeech-sets), stay in the temporary checkout. Copy the updated reader with `cp "$checkout/bench/swap/accuracy.py" bench/swap/`, then follow the linked setup and commands. Both passes use the same frozen client source and model weights.
+For the paired [Common Voice and LibriSpeech runs](../tools/throughput/README.md#time-the-full-common-voice-and-librispeech-sets), stay in the temporary checkout. Copy the updated reader with `cp "$checkout/bench/tools/accuracy/public.py" bench/tools/compatibility/swap/`, then follow the linked setup and commands. Both passes use the same frozen client source and model weights.
 
 ## Earlier package
 
@@ -196,7 +196,7 @@ These tests used the earlier `22dbd1c` build (Blood 0.0.26) and transcribe.cpp v
 
 ### Dictation on 22dbd1c
 
-The [same worker](../m1/main.blood) drove the [native](../native) and [C++](../reference) adapters. We ran each Qwen clip once per engine order and each Unified clip twice per order, including the [repeat after C++ stalls](#unified-repeat).
+The [same worker](../tools/latency/replay/main.blood) drove the [native](../tools/latency/native) and [C++](../tools/latency/reference) adapters. We ran each Qwen clip once per engine order and each Unified clip twice per order, including the [repeat after C++ stalls](#unified-repeat).
 
 | Mode | Blood median / p95 from last sample | C++ median / p95 | GPU ms per audio second, Blood / C++ |
 | --- | ---: | ---: | ---: |
@@ -208,7 +208,7 @@ The [same worker](../m1/main.blood) drove the [native](../native) and [C++](../r
 
 ### Transcription on 22dbd1c
 
-The [C client](../swap/latency.c) processed complete recordings from memory. Both engines scored 4.85% mixed error on Qwen and 1.58% word error on Unified.
+The [C client](../tools/throughput/files.c) processed complete recordings from memory. Both engines scored 4.85% mixed error on Qwen and 1.58% word error on Unified.
 
 | Short recordings | Blood speed | C++ speed | Blood median / p95 | C++ median / p95 | Blood faster | Median saving per pair |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -255,7 +255,7 @@ For each engine, we sorted 138 Qwen calls by total wait and averaged the stages 
 
 Blood finished 41 of the 69 clips in the first decoder pass. On average, it needed 1.23 more passes per clip versus 13.70 for C++. The first pass cost about the same in both engines. Skipping repeated generation accounts for most of the difference. Queueing is separate and can grow when the engine is still producing a partial result.
 
-**Qwen transcription** starts from scratch. The [C client](../swap/latency.c) reads the stage timers after stopping the clock. As in the first table, each column describes the two middle calls by total time.
+**Qwen transcription** starts from scratch. The [C client](../tools/throughput/files.c) reads the stage timers after stopping the clock. As in the first table, each column describes the two middle calls by total time.
 
 | Transcription stage | Blood | C++ |
 | --- | ---: | ---: |
@@ -269,11 +269,11 @@ Blood finished 41 of the 69 clips in the first decoder pass. On average, it need
 
 For the larger sets, see [English word error](accuracy.md#english), [Cantonese checkpoints](accuracy.md#cantonese), [mixed-language dictation](accuracy.md#dictation-on-unfamiliar-recordings) and [what silence filters miss](accuracy.md#silence-and-short-replies).
 
-Across the main replays, the pause test and the second speech corpus, all 7,404 Blood partial results matched independent stock inference on the same audio prefixes. We count each unique clip once, even when timings include repeated passes. The [scorer](../phase0/score.py) folds case and ignores most punctuation. Each Han character, English word or run of digits counts as one unit. Traditional and Simplified forms stay distinct.
+Across the main replays, the pause test and the second speech corpus, all 7,404 Blood partial results matched independent stock inference on the same audio prefixes. We count each unique clip once, even when timings include repeated passes. The [scorer](../shared/score.py) folds case and ignores most punctuation. Each Han character, English word or run of digits counts as one unit. Traditional and Simplified forms stay distinct.
 
-- **Qwen.** With a Cantonese hint, both engines made 43 edits in 886 [mixed units](../phase0/README.md#cantonese-and-english-in-one-utterance). Both kept 86/102 English words, 18/20 names or terms and 120/148 language switches. [Silence and noise can produce text](../m2/README.md#correctness).
-- **Unified.** Dictation and transcription each made 7 errors in 444 English words. Compare each mode with [its own stock output](../m3/README.md#how-the-modes-differ).
-- **Additional mixed speech.** On [48 untrimmed recordings](../m4/README.md#check-mixed-speech-from-another-source), all 144 final transcripts matched across engines. Both made 55 edits in 806 units in each setting, including automatic language detection. We checked all 582 Blood partial results independently on stock. Last sample to final text (p50 / p95) took 479 / 742 ms in C++ and 105 / 166 ms in Blood. This check ran C++ first only. The recordings have no labeled speech endpoint.
+- **Qwen.** With a Cantonese hint, both engines made 43 edits in 886 [mixed units](../shared/README.md#cantonese-and-english-in-one-utterance). Both kept 86/102 English words, 18/20 names or terms and 120/148 language switches. [Silence and noise can produce text](../tools/parity/qwen/README.md#correctness).
+- **Unified.** Dictation and transcription each made 7 errors in 444 English words. Compare each mode with [its own stock output](../tools/parity/unified/README.md#how-the-modes-differ).
+- **Additional mixed speech.** On [48 untrimmed recordings](../tools/latency/dictation/README.md#check-mixed-speech-from-another-source), all 144 final transcripts matched across engines. Both made 55 edits in 806 units in each setting, including automatic language detection. We checked all 582 Blood partial results independently on stock. Last sample to final text (p50 / p95) took 479 / 742 ms in C++ and 105 / 166 ms in Blood. This check ran C++ first only. The recordings have no labeled speech endpoint.
 
 ### Work during dictation
 
@@ -336,7 +336,7 @@ The silence warm-up took a median of 136 ms during capture. Compared clip by cli
 
 ### Other checkpoints
 
-Each row uses **one recording**, repeated ten times per order. These are timing checks on individual files. The [TDT timer](../tdt/README.md#paired-timing) includes Python result construction. The [Whisper timer](../whisper/README.md#measure-warm-inference) covers the native call.
+Each row uses **one recording**, repeated ten times per order. These are timing checks on individual files. The [TDT timer](../tools/parity/tdt/README.md#paired-timing) includes Python result construction. The [Whisper timer](../tools/parity/whisper/README.md#measure-warm-inference) covers the native call.
 
 | Checkpoint and recording | C++ p50 / p95, ms | Blood p50 / p95, ms | Blood wins | Paired saving |
 | --- | ---: | ---: | ---: | ---: |
@@ -349,9 +349,9 @@ Each row uses **one recording**, repeated ten times per order. These are timing 
 
 TDT’s German case was sensitive to order. Blood saved 5.3 ms per pair with C++ first, trailed by 0.1 ms with Blood first and had a higher p95 overall.
 
-[TDT](../tdt/README.md#compare-a-library) matched all 25 stock Metal cases, including 488 timed tokens. Its eight labeled recordings had 5 errors in 188 words.
+[TDT](../tools/parity/tdt/README.md#compare-a-library) matched all 25 stock Metal cases, including 488 timed tokens. Its eight labeled recordings had 5 errors in 188 words.
 
-[Whisper](../whisper/README.md#compare-public-results) matched all 27 cases, including expected errors, and all 20 successful sequences of accepted token IDs. On the four labeled files, the two engines made 5/38 Japanese, 14/36 Korean, 1/92 Indonesian and **70/75 Mandarin** character errors, one file per language.
+[Whisper](../tools/parity/whisper/README.md#compare-public-results) matched all 27 cases, including expected errors, and all 20 successful sequences of accepted token IDs. On the four labeled files, the two engines made 5/38 Japanese, 14/36 Korean, 1/92 Indonesian and **70/75 Mandarin** character errors, one file per language.
 
 ### GPU time and memory
 
@@ -380,9 +380,9 @@ GPU times come from separate instrumented runs. We count overlapping command buf
 The pre-release `22dbd1c` raw TSVs are omitted from the release tree; the [hardware procedure](#repeat-on-hardware) above covers the current candidate (`rc-live.tsv`, `rc-api.tsv`, `rc-full.tsv`). To repeat the two additional diagnostics on your own hardware, run the following commands with a fresh output directory.
 
 ```sh
-python3.13 -B bench/m4/holdout.py "$out/holdout" --live
-python3.13 -B bench/m1/replay.py --native --model hk17 --out "$out/pause" pause
-python3.13 -B bench/m1/report.py "$out/pause" --model hk17 --suite pause --verify-previews
+python3.13 -B bench/tools/latency/dictation/holdout.py "$out/holdout" --live
+python3.13 -B bench/tools/latency/replay/replay.py --native --model hk17 --out "$out/pause" pause
+python3.13 -B bench/tools/latency/replay/report.py "$out/pause" --model hk17 --suite pause --verify-previews
 ```
 
 The main comparisons use fresh processes in C++, Blood, Blood, C++ order. For the timing pairs, `pass_id` 1 means C++ first and 2 means Blood first. These correspond to `pass` 0 and 1 in the C client logs. The C client reverses the recording order for its second pass. The dictation test keeps it fixed. We exclude warmups, pool both orders, and use nearest-rank p95. Win counts include repeats.
@@ -395,7 +395,7 @@ The main comparisons use fresh processes in C++, Blood, Blood, C++ order. For th
 
 ### Package checks on 22dbd1c
 
-The archive passed 99 [client launches](../swap/README.md) including [TypeScript, Rust and Swift](../bindings/README.md), library replacement and rollback. Both libraries passed all three buffered-stream extension tests. Five of 42 separate tests without a model require a CPU backend and failed on Blood.
+The archive passed 99 [client launches](../tools/compatibility/swap/README.md) including [TypeScript, Rust and Swift](../tools/compatibility/bindings/README.md), library replacement and rollback. Both libraries passed all three buffered-stream extension tests. Five of 42 separate tests without a model require a CPU backend and failed on Blood.
 
 The unmodified Python suite passed 187 cases and skipped 47. Nine tests require CPU inference and 16 use other model families. Those 25 failed on Blood and passed on stock. All eight Whisper checks adapted to Metal passed on both libraries.
 

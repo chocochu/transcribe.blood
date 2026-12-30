@@ -8,7 +8,7 @@ import math
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "m1"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/latency/replay"))
 from report import manifest, read, release_ms
 from score import gpu_ms, gpu_trials
 
@@ -147,9 +147,7 @@ def checkpoints(root, digest):
                 else:
                     r.update(r["timing"])
             lines = (
-                s
-                for s in (gpu / f"{name}.gpu").read_text().splitlines()
-                if s.startswith("gpu_interval ")
+                s for s in (gpu / f"{name}.gpu").read_text().splitlines() if s.startswith("gpu_interval ")
             )
             for r, (p, spans) in zip(rows, gpu_trials(probe, lines), strict=True):
                 if any(r[k] != p[k] for k in ("id", trial, checksum)):
@@ -226,9 +224,7 @@ def paired(measurements):
         row = pairs.setdefault(tuple(key.values()), dict(key))
         if side + "_ms" in row:
             raise ValueError(f"Duplicate {side} in {key}")
-        row.update(
-            {f"{side}_{k}": round(v, 6) if isinstance(v, float) else v for k, v in values.items()}
-        )
+        row.update({f"{side}_{k}": round(v, 6) if isinstance(v, float) else v for k, v in values.items()})
     if not pairs:
         raise ValueError("No paired measurements")
     fields = next(iter(pairs.values())).keys()
