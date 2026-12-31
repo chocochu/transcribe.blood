@@ -71,14 +71,14 @@ jobs:
           bash packaging/check_seal.sh .native/bin/transcribe .native/bin/libtranscribe.dylib
           bash packaging/test.sh .native/bin --verify-source
           python3 -B packaging/package.py --release-tag "$RELEASE_TAG" .native/bin "$RUNNER_TEMP/dist"
+          rm -rf dist-upload && mkdir -p dist-upload
+          cp "$RUNNER_TEMP/dist/"*.tar.gz "$RUNNER_TEMP/dist/"*.sha256 dist-upload/
           echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos-arm64
-          path: |
-            ${{ runner.temp }}/dist/*.tar.gz
-            ${{ runner.temp }}/dist/*.sha256
+          path: dist-upload/
           if-no-files-found: error
 
   build-linux:
@@ -165,6 +165,8 @@ jobs:
           TRANSCRIBE_ABI_TESTS=1 python3 -B abi/build.py .native/bin/libtranscribe.so
           bash packaging/test.sh .native/bin --verify-source
           python3 -B packaging/package.py --release-tag "$RELEASE_TAG" .native/bin "$RUNNER_TEMP/dist"
+          rm -rf dist-upload && mkdir -p dist-upload
+          cp "$RUNNER_TEMP/dist/"*.tar.gz "$RUNNER_TEMP/dist/"*.sha256 dist-upload/
           echo "GLIBC symbol versions required:"
           readelf -V .native/bin/transcribe .native/bin/libtranscribe.so | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sort -Vu
           echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
@@ -172,9 +174,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-x86_64
-          path: |
-            ${{ runner.temp }}/dist/*.tar.gz
-            ${{ runner.temp }}/dist/*.sha256
+          path: dist-upload/
           if-no-files-found: error
 
   build-windows:
@@ -246,14 +246,14 @@ jobs:
               assert (a / name).read_bytes() == (b / name).read_bytes(), f"Non-deterministic Windows package: {name}"
           print("Windows deterministic archive check passed")
           PY
+          rm -rf dist-upload && mkdir -p dist-upload
+          cp "$RUNNER_TEMP/dist/"*.zip "$RUNNER_TEMP/dist/"*.sha256 dist-upload/
           echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-x86_64
-          path: |
-            ${{ runner.temp }}/dist/*.zip
-            ${{ runner.temp }}/dist/*.sha256
+          path: dist-upload/
           if-no-files-found: error
 
   draft:
