@@ -163,6 +163,8 @@ priv struct Hypothesis {
 priv fn Batch.generate(b: Batch, engine: Engine, count: u64, stop: Atomic<u32>)
     -> Vec<Hypothesis> needs { compute.Api } fails { transcribe.Error } {
     let hp = engine.model.hp
+    let n = engine.net
+    n.batched = true
     let s = b.graph
     let prompt = std.bytes.Bytes.with_capacity(8 * count)
     for _ in 0..count { prompt.push_u32_le(hp.decoder_start_token_id) }
@@ -179,11 +181,11 @@ priv fn Batch.generate(b: Batch, engine: Engine, count: u64, stop: Atomic<u32>)
         transcribe.check_cancelled(stop)?
         let cmd = engine.gpu.begin()?
         defer cmd.discard()
-        if turn == 0 { b.step(cmd, engine.net, count.to_u32(), 0)? }
+        if turn == 0 { b.step(cmd, n, count.to_u32(), 0)? }
         let offset = (turn.to_u64() * 4 + 2) * stride
         for j in 0..4u32 {
             let past = 1 + turn * 4 + j
-            b.step(cmd, engine.net, count.to_u32(), past)?
+            b.step(cmd, n, count.to_u32(), past)?
             let mask = if past == 1 { s.begin_suppress } else { s.suppress }
             let row = j.to_u64() * stride
             cmd.whisper_batch_pick(s.logits.view(), mask.view(), s.ids.view(offset + row), b.scores.view(row),

@@ -33,6 +33,7 @@ priv struct Network {
     width: u32
     window: u32
     frames: u32
+    batched: bool = false
 }
 
 priv fn affine(file: compute.Buf, model: whisperenc.Model, name: str) -> Affine fails { transcribe.Error } {
@@ -204,7 +205,13 @@ priv fn adjacent(a: weights.Tensor, b: weights.Tensor) -> bool {
 
 priv fn project(n: Network, e: compute.Enc, w: weights.Tensor, x: compute.View, y: compute.View, rows: u32)
     needs { compute.Api } fails { transcribe.Error } {
-    e.matmul(n.file.view(w.off), w.ggml_type, x, y, w.dims[0], w.dims[1], rows)?
+    let k = w.dims[0]
+    let columns = w.dims[1]
+    if n.batched && w.ggml_type == 1 && columns <= 4096 && k % 64 == 0 {
+        e.whisper_project(n.file.view(w.off), x, y, k, columns, rows)?
+    } else {
+        e.matmul(n.file.view(w.off), w.ggml_type, x, y, k, columns, rows)?
+    }
 }
 
 priv fn norm_step(s: Graph, e: compute.Enc, n: Network, a: Affine, rows: u32, pending: Option<compute.View>)
