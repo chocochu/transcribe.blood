@@ -56,9 +56,7 @@ pub fn Engine.feed(e: Engine, mut live: Live, pcm: [f32], final: bool, stop: std
     transcribe.check_cancelled(stop)?
     let r = e.recognizer
     let lang = r.model.langs[live.recording.lang]
-    let offset = live.recording.pcm.len()
-    live.recording.pcm.reserve(pcm.len())
-    live.recording.pcm.items.copy_from_slice(offset, pcm, 0, pcm.len())
+    tiny.num.append(mut live.recording.pcm, pcm)
     let voiced = live.recording.label(r, mut live.detector, final) { stop.load(.Acquire) != 0 }?
     if voiced > 0 { live.voice = voiced }
     let n = live.recording.voiced.len()

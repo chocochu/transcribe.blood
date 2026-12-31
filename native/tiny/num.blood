@@ -303,8 +303,12 @@ test "exp and ln stay close to the exact ones" {
     assert (l - 1.9810014).abs() < 0.000001
 }
 
-/// `x` at the end of `v`.
-pub fn append(mut v: Vec<f32>, x: [f32]) { v.append_copy(x.to_vec()) }
+/// Append an audio frame or a row of activations without allocating a temporary vector.
+@inline(always)
+pub fn append(mut v: Vec<f32>, x: [f32]) {
+    v.reserve(x.len())
+    v.items.copy_from_slice(v.len(), x, 0, x.len())
+}
 
 /// x *= y, value by value.
 pub fn times(mut x: [f32], y: [f32]) {
