@@ -208,6 +208,35 @@ test "mapped and copied weights are read-only and end at the real file length" {
     }
 }
 
+test "mapped weight residency activates lazily on prepare or submit and tears down cleanly" {
+    provide { Api, std.sys.Host } {
+        let g = Gpu.open()?
+        defer g.close()
+        let exe = std.os.argv0_bytes() ?? fail transcribe.Error { message: "missing test executable path" }
+        let path = exe.to_str()?
+        let len: u64 = 0
+        for copy in [false, true] {
+            let file = g.map_file(path, mut len, copy)?
+            defer file.free()
+            assert len >= 16
+            // Repeated prepare hints and a real GPU dispatch reading the mapped file
+            // must succeed and release residency cleanly when file is freed.
+            file.prepare()
+            file.prepare()
+            let x = g.buffer(4)?
+            defer x.free()
+            let y = g.buffer(4)?
+            defer y.free()
+            x.write_f32(0, [1.0])?
+            let e = g.begin()?
+            defer e.discard()
+            e.matmul(file.view(), 0, x.view(), y.view(), 1, 1, 1)?
+            let _ = e.submit()?
+            file.prepare()
+        }
+    }
+}
+
 test "Q8_0 prompt products round both operands at the reference's 17-row boundary" {
     provide { Api } {
         let g = Gpu.open()?

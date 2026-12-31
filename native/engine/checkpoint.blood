@@ -97,6 +97,17 @@ pub fn Checkpoint.capabilities(c: Checkpoint) -> transcribe.Capabilities {
     }
 }
 
+/// Request Metal residency for mapped weight files. No-op for CPU-only models.
+pub fn Checkpoint.prepare(c: Checkpoint) needs { metal.Api } {
+    match c {
+        .Qwen(e) => e.file.prepare()
+        .Parakeet(e) => e.file.prepare()
+        .Whisper(e) => e.file.prepare()
+        .Cohere(e) => e.file.prepare()
+        .Tiny(_) => ()
+    }
+}
+
 /// Borrow the typed graph for diagnostics without taking ownership of the mapping.
 pub fn Checkpoint.as_qwen(c: Checkpoint) -> view qwen.Engine fails { transcribe.Error } {
     if c is .Qwen(e) { return e }

@@ -89,8 +89,7 @@ pub layer Live: transcribe.Backend needs { metal.Api, std.tasks.Tasks } {
     }
     fn prepare(decoder: u64) {
         std.hot.with_box_mut<Resident, ()>(decoder) { mut r =>
-            if r.model is .Qwen(e) { e.file.prepare() }
-            if r.model is .Parakeet(e) && e.model.supports_streaming() { e.file.prepare() }
+            r.model.prepare()
         }
     }
     fn close(decoder: u64) {
