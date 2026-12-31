@@ -260,12 +260,14 @@ pub fn Pipeline.submit(mut p: Pipeline, e: Enc, drain: bool) -> u64 needs { Api 
     if std.os.target() is .Windows { fail no_gpu() }
     let next = handle(Api.commit(e.raw))?
     let prev = wait(std.mem.replace(mut p.pending, next))?
-    let elapsed = prev.end_ns - prev.start_ns
-    if drain {
-        let tail = wait(std.mem.take(mut p.pending))?
-        elapsed += tail.end_ns - tail.start_ns
-    }
-    elapsed
+    let tail = if drain { p.finish()? } else { 0 }
+    prev.end_ns - prev.start_ns + tail
+}
+
+/// Wait for outstanding work even when there is no next batch.
+pub fn Pipeline.finish(mut p: Pipeline) -> u64 needs { Api } fails { transcribe.Error } {
+    let tail = wait(std.mem.take(mut p.pending))?
+    tail.end_ns - tail.start_ns
 }
 
 pub fn Pipeline.close(move p: Pipeline) needs { Api } {

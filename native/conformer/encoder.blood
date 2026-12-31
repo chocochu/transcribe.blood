@@ -116,7 +116,9 @@ pub struct Tables {
     priv radius: u32
 }
 
-pub fn Tables.init(g: compute.Gpu, file: compute.Buf, model: weights.Parakeet) -> Tables
+/// Finish the supplied pipeline before reading or releasing the tables.
+pub fn Tables.init(g: compute.Gpu, file: compute.Buf, model: weights.Parakeet,
+                   mut pipeline: compute.Pipeline) -> Tables
     needs { compute.Api } fails { transcribe.Error } {
     let bn = batch_norm(g, file, model)?
     errdefer bn.free()
@@ -124,7 +126,7 @@ pub fn Tables.init(g: compute.Gpu, file: compute.Buf, model: weights.Parakeet) -
     let table = positions(radius + 1, model.hp.enc_d_model, Atomic.new(0u32))?
     let input = upload(g, table)?
     errdefer input.free()
-    let bank = project_positions(g, file, model, input, 2 * radius + 1)?
+    let bank = project_positions(g, file, model, input, 2 * radius + 1, mut pipeline)?
     Tables { bn, positions: input, radius, bank }
 }
 
@@ -136,7 +138,8 @@ pub fn Tables.free(t: Tables) needs { compute.Api } {
 
 // Every TDT window uses the same relative positions and projection
 // weights. Project once per layer, then select centered rows at inference.
-priv fn project_positions(g: compute.Gpu, file: compute.Buf, model: weights.Parakeet, input: compute.Buf, count: u32)
+priv fn project_positions(g: compute.Gpu, file: compute.Buf, model: weights.Parakeet, input: compute.Buf, count: u32,
+                          mut pipeline: compute.Pipeline)
     -> Option<compute.Buf> needs { compute.Api } fails { transcribe.Error } {
     if !(std.os.target() is .MacOs) || !model.is_tdt() || count <= 16 { return .None }
     let layers = model.hp.enc_n_layers
@@ -156,7 +159,7 @@ priv fn project_positions(g: compute.Gpu, file: compute.Buf, model: weights.Para
         if i != 0 { e.independent() }
         product(e, file, w, input.view(), bank.view(i.to_u64() * stride), count)?
     }
-    let _ = e.submit()?
+    let _ = pipeline.submit(e, false)?
     .Some(bank)
 }
 

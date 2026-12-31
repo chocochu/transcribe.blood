@@ -134,10 +134,12 @@ test "pipelined batches retain dependencies and drain before a CPU read" {
             let e = g.begin()?
             defer e.discard()
             e.matmul(values.view(), 0, values.view(4 * (i + 1)), values.view(4 * (i + 2)), 1, 1, 1)?
-            let ns = p.submit(e, i == 2)?
-            if i == 0 { assert ns == 0 }
+            let ns = p.submit(e, i == 1)?
+            if i != 1 { assert ns == 0 }
             assert (try p.submit(e, true)).is_err()
         }
+        let _ = p.finish()?
+        assert p.finish()? == 0
         let out: [f32; 3] = [0.0; 3]
         values.read_f32(8, mut out)?
         assert out == [6.0, 12.0, 24.0]

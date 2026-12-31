@@ -11,8 +11,15 @@ pub linear struct Engine {
 
 pub fn Engine.init(gpu: compute.Gpu, file: compute.Buf, move model: weights.Parakeet)
     -> Engine needs { compute.Api } fails { transcribe.Error } {
-    let net = rnnt.load(file, model)?
-    let tables = conformer.Tables.init(gpu, file, model)?
+    // Project relative positions on the GPU while the CPU unpacks
+    // the predictor. Both depend only on the read-only checkpoint.
+    let pipeline = compute.Pipeline.new()
+    defer compute.Pipeline.close(move pipeline)
+    let tables = conformer.Tables.init(gpu, file, model, mut pipeline)?
+    errdefer tables.free()
+    let loaded = try rnnt.load(file, model)
+    let _ = pipeline.finish()?
+    let net = loaded?
     Engine { gpu, file, model: move model, net: move net, tables }
 }
 
