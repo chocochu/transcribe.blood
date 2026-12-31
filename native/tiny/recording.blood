@@ -216,7 +216,15 @@ pub fn Recognizer.next(r: Recognizer, mut s: Recording) -> Option<Vec<Word>> nee
                 p.n = count
             }
         }
-        let toks = if p.n > 0 && !p.kept.is_empty() { r.model.written(p.rows, p.n, s.lang, BEAM) } else { [] }
+        let toks: Vec<tiny.model.Token> = []
+        if p.n > 0 && !p.kept.is_empty() {
+            toks = r.model.written(p.rows, p.n, s.lang, BEAM)
+            // A blank path can win the beam even on a whole spoken sentence.
+            // Reuse the encoder rows for a greedy read of that live span.
+            if s.live && toks.is_empty() && b - first >= SECOND {
+                toks = r.model.greedy(p.rows, p.n, s.lang)
+            }
+        }
         for i in 0..toks.len() { toks[i].frame = p.kept[std.num.min(toks[i].frame, p.kept.len() - 1)] }
         // words of the part heard before are out already
         let from = s.position() - 0.02
