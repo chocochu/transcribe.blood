@@ -3,6 +3,12 @@ name: Draft GitHub release
 on:
   push:
     tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
+    inputs:
+      dry_run_tag:
+        description: 'Synthetic release tag for dry-run packaging verification (creates no GitHub release)'
+        required: false
+        default: 'v0.0.0'
 
 permissions:
   contents: read
@@ -10,8 +16,9 @@ permissions:
 concurrency: release-${{ github.ref }}
 
 jobs:
-  build:
-    if: github.event.created && !github.event.deleted
+  build-macos:
+    name: Package macOS arm64
+    if: (github.event_name == 'push' && github.event.created && !github.event.deleted) || github.event_name == 'workflow_dispatch'
     runs-on: macos-26
     timeout-minutes: 30
     outputs:
@@ -36,6 +43,7 @@ jobs:
           mkdir -p "$tools"
           tar -xzf "$archive" -C "$tools"
           echo "$tools" >> "$GITHUB_PATH"
+          echo "BLOOD_TOOLCHAIN=$tools" >> "$GITHUB_ENV"
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
@@ -49,48 +57,262 @@ jobs:
 
       - name: Test, build and verify the macOS packages
         id: package
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.dry_run_tag }}
+          BLOOD_CPU: generic
+          MACOSX_DEPLOYMENT_TARGET: '15.0'
         run: |
-          blood --frozen test src cmd native/weights native/silero native/tiny
+          blood --frozen test src cmd abi native/weights native/silero native/tiny native/engine
           blood --frozen check
           blood --frozen lint
           mkdir -p .native/bin
-          MACOSX_DEPLOYMENT_TARGET=15.0 blood --frozen build asr.main --release --offline -o .native/bin/transcribe
+          blood --frozen build asr.main --release --offline -o .native/bin/transcribe
           TRANSCRIBE_ABI_TESTS=1 bash abi/build.sh .native/bin/libtranscribe.dylib
           bash packaging/check_seal.sh .native/bin/transcribe .native/bin/libtranscribe.dylib
           bash packaging/test.sh .native/bin --verify-source
-          python3 -B packaging/package.py --release-tag "$GITHUB_REF_NAME" .native/bin "$RUNNER_TEMP/dist"
+          python3 -B packaging/package.py --release-tag "$RELEASE_TAG" .native/bin "$RUNNER_TEMP/dist"
           echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos-arm64
-          path: ${{ runner.temp }}/dist/
+          path: |
+            ${{ runner.temp }}/dist/*.tar.gz
+            ${{ runner.temp }}/dist/*.sha256
+          if-no-files-found: error
+
+  build-linux:
+    name: Package Linux x86_64 (CUDA + CPU)
+    if: (github.event_name == 'push' && github.event.created && !github.event.deleted) || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    container: ubuntu:22.04
+    timeout-minutes: 30
+    outputs:
+      commit: ${{ steps.package.outputs.commit }}
+    steps:
+      - name: Install build toolchain (glibc 2.35 base + Clang 18)
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get -o Acquire::Retries=3 update -qq
+          apt-get -o Acquire::Retries=3 install -y -qq --no-install-recommends \
+            binutils g++ git curl ca-certificates xz-utils python3 gnupg
+          curl -fsSL --retry 4 https://apt.llvm.org/llvm-snapshot.gpg.key -o /etc/apt/trusted.gpg.d/llvm.asc
+          echo "deb https://apt.llvm.org/jammy/ llvm-toolchain-jammy-18 main" > /etc/apt/sources.list.d/llvm.list
+          apt-get -o Acquire::Retries=3 update -qq
+          apt-get -o Acquire::Retries=3 install -y -qq --no-install-recommends clang-18 lld-18
+          echo "/usr/lib/llvm-18/bin" >> "$GITHUB_PATH"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install pinned Blood compiler and CUDA nvcc 12.9
+        env:
+          BLOOD_SHA256: 6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b
+          NVCC_SHA256: 7a1a5b652e5ef85c82b721d10672fc9a2dbaab44e9bd3c65a69517bf53998c35
+          CUDART_SHA256: 1f6ad42d4f530b24bfa35894ccf6b7209d2354f59101fd62ec4a6192a184ce99
+        run: |
+          version=$(sed -n 's/.*toolchain: "\([0-9.]*\)".*/\1/p' workspace.blood)
+          archive="blood-$version-linux-x86_64.tar.gz"
+          tools="$RUNNER_TEMP/blood/v$version"
+          nvcc_dir="$RUNNER_TEMP/nvcc"
+          mkdir -p "$tools" "$nvcc_dir"
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 4 "https://github.com/anomalyco/blood/releases/download/v$version/$archive" -o "$archive"
+          echo "$BLOOD_SHA256  $archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$tools"
+          echo "$tools" >> "$GITHUB_PATH"
+          echo "BLOOD_TOOLCHAIN=$tools" >> "$GITHUB_ENV"
+
+          nvidia=https://developer.download.nvidia.com/compute/cuda/redist
+          curl -fsSL --retry 4 "$nvidia/cuda_nvcc/linux-x86_64/cuda_nvcc-linux-x86_64-12.9.86-archive.tar.xz" -o nvcc.tar.xz
+          echo "$NVCC_SHA256  nvcc.tar.xz" | sha256sum -c -
+          curl -fsSL --retry 4 "$nvidia/cuda_cudart/linux-x86_64/cuda_cudart-linux-x86_64-12.9.79-archive.tar.xz" -o cudart.tar.xz
+          echo "$CUDART_SHA256  cudart.tar.xz" | sha256sum -c -
+          tar -xJf nvcc.tar.xz --strip-components 1 -C "$nvcc_dir"
+          tar -xJf cudart.tar.xz --strip-components 1 -C "$nvcc_dir"
+          echo "NVCC=$nvcc_dir/bin/nvcc" >> "$GITHUB_ENV"
+
+      - name: Compile CUDA kernels, fetch deps and v0.6.0 headers
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          bash native/compute/cuda/build.sh
+          test -s native/compute/cuda/kernels.fatbin
+          blood pkg fetch
+          mkdir -p .bench/cpp
+          git clone --depth 1 --branch v0.6.0 https://github.com/handy-computer/transcribe.cpp.git .bench/cpp/source
+          ref=fcdf11ce393741db1bf7a84c9d3b6d74c6684866
+          if [[ "$(git -C .bench/cpp/source rev-parse HEAD)" != "$ref" ]]; then
+            echo "Expected transcribe.cpp v0.6.0 at $ref" >&2
+            exit 1
+          fi
+
+      - name: Test, build and verify the Linux packages
+        id: package
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.dry_run_tag }}
+          BLOOD_CPU: generic
+        run: |
+          blood --frozen check
+          blood --frozen lint
+          blood --frozen test
+          mkdir -p .native/bin
+          blood --frozen build asr.main --release --offline -o .native/bin/transcribe
+          TRANSCRIBE_ABI_TESTS=1 python3 -B abi/build.py .native/bin/libtranscribe.so
+          bash packaging/test.sh .native/bin --verify-source
+          python3 -B packaging/package.py --release-tag "$RELEASE_TAG" .native/bin "$RUNNER_TEMP/dist"
+          echo "GLIBC symbol versions required:"
+          readelf -V .native/bin/transcribe .native/bin/libtranscribe.so | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sort -Vu
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-x86_64
+          path: |
+            ${{ runner.temp }}/dist/*.tar.gz
+            ${{ runner.temp }}/dist/*.sha256
+          if-no-files-found: error
+
+  build-windows:
+    name: Package Windows x86_64 (CPU)
+    if: (github.event_name == 'push' && github.event.created && !github.event.deleted) || github.event_name == 'workflow_dispatch'
+    runs-on: windows-2025
+    timeout-minutes: 30
+    outputs:
+      commit: ${{ steps.package.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install pinned Blood compiler
+        shell: bash
+        env:
+          BLOOD_SHA256: 096ab95093b94792736121437f43f5eed7a240d14030196c126db79dd1f6aa0b
+        run: |
+          version=$(sed -n 's/.*toolchain: "\([0-9.]*\)".*/\1/p' workspace.blood)
+          archive="blood-$version-windows-x86_64.zip"
+          tools="$RUNNER_TEMP/blood/v$version"
+          mkdir -p "$tools"
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 4 "https://github.com/anomalyco/blood/releases/download/v$version/$archive" -o "$archive"
+          echo "$BLOOD_SHA256  $archive" | sha256sum -c -
+          python -m zipfile -e "$archive" "$tools"
+          test -f "$tools/bin/blood.exe"
+          cygpath -w "$tools/bin" >> "$GITHUB_PATH"
+          echo "BLOOD_TOOLCHAIN=$(cygpath -w "$tools")" >> "$GITHUB_ENV"
+
+      - name: Fetch locked dependencies and v0.6.0 headers
+        shell: bash
+        run: |
+          blood pkg fetch
+          mkdir -p .bench/cpp
+          git clone --depth 1 --branch v0.6.0 https://github.com/handy-computer/transcribe.cpp.git .bench/cpp/source
+          ref=fcdf11ce393741db1bf7a84c9d3b6d74c6684866
+          if [[ "$(git -C .bench/cpp/source rev-parse HEAD)" != "$ref" ]]; then
+            echo "Expected transcribe.cpp v0.6.0 at $ref" >&2
+            exit 1
+          fi
+
+      - name: Test, build and verify the Windows packages
+        id: package
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.dry_run_tag }}
+          BLOOD_CPU: generic
+        run: |
+          blood --frozen check
+          blood --frozen lint
+          blood --frozen test
+          mkdir -p .native/bin
+          blood --frozen build asr.main --release --offline -o .native/bin/transcribe.exe
+          TRANSCRIBE_ABI_TESTS=1 python -B abi/build.py .native/bin/transcribe.dll
+          python -B packaging/package.py --release-tag "$RELEASE_TAG" .native/bin "$RUNNER_TEMP/dist"
+          # Verify deterministic zip packaging across fresh input copies.
+          rm -rf "$RUNNER_TEMP/second" "$RUNNER_TEMP/inputs"
+          mkdir -p "$RUNNER_TEMP/inputs"
+          cp .native/bin/transcribe.exe .native/bin/transcribe.dll .native/bin/transcribe_runtime.dll .native/bin/transcribe.lib "$RUNNER_TEMP/inputs/"
+          python -B packaging/package.py --release-tag "$RELEASE_TAG" "$RUNNER_TEMP/inputs" "$RUNNER_TEMP/second"
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          a, b = Path(os.environ["RUNNER_TEMP"]) / "dist", Path(os.environ["RUNNER_TEMP"]) / "second"
+          for name in sorted(p.name for p in a.iterdir() if p.suffix in (".zip", ".sha256")):
+              assert (a / name).read_bytes() == (b / name).read_bytes(), f"Non-deterministic Windows package: {name}"
+          print("Windows deterministic archive check passed")
+          PY
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-x86_64
+          path: |
+            ${{ runner.temp }}/dist/*.zip
+            ${{ runner.temp }}/dist/*.sha256
           if-no-files-found: error
 
   draft:
-    needs: build
+    name: Assemble release & manifests
+    needs: [build-macos, build-linux, build-windows]
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: macos-arm64
           path: dist
 
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-x86_64
+          path: dist
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-x86_64
+          path: dist
+
+      - name: Assemble unified checksums, changelog and package-manager manifests
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.dry_run_tag }}
+        run: |
+          python3 -B packaging/package.py --assemble-release "$RELEASE_TAG" dist
+          (cd dist && sha256sum --check --strict SHA256SUMS)
+          python3 -B packaging/manifests.py --version "${RELEASE_TAG#v}" dist/SHA256SUMS manifests
+          ruby -c manifests/homebrew/Formula/transcribe-blood.rb
+          python3 -m json.tool manifests/scoop/bucket/transcribe-blood.json >/dev/null
+          ls -la dist
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-manifests
+          path: manifests/
+          if-no-files-found: error
+
       - name: Verify the tag and create a draft for manual publication
+        if: github.event_name == 'push' && github.event.created && !github.event.deleted
         working-directory: dist
         env:
           GH_TOKEN: ${{ github.token }}
-          BUILD_COMMIT: ${{ needs.build.outputs.commit }}
+          MACOS_COMMIT: ${{ needs.build-macos.outputs.commit }}
+          LINUX_COMMIT: ${{ needs.build-linux.outputs.commit }}
+          WINDOWS_COMMIT: ${{ needs.build-windows.outputs.commit }}
         run: |
           sha256sum --check --strict SHA256SUMS
           tag="$GITHUB_REF_NAME"
           repo="repos/$GITHUB_REPOSITORY"
           commit=$(gh api "$repo/commits/refs/tags/$tag" --jq .sha)
-          if [[ "$commit" != "$BUILD_COMMIT" ]]; then
-            echo "Tag $tag no longer points to this build." >&2
+          if [[ "$commit" != "$MACOS_COMMIT" || "$commit" != "$LINUX_COMMIT" || "$commit" != "$WINDOWS_COMMIT" ]]; then
+            echo "Tag $tag does not match all three platform builds." >&2
             exit 1
           fi
           releases=$(gh api --paginate "$repo/releases?per_page=100" --jq '.[].tag_name')
@@ -100,4 +322,4 @@ jobs:
           fi
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --prerelease=false \
             --title "transcribe.blood ${tag#v}" --notes-file CHANGELOG.md \
-            ./*.tar.gz ./*.tar.gz.sha256 CHANGELOG.md INSTALL.md SHA256SUMS
+            ./*.tar.gz ./*.zip ./*.sha256 CHANGELOG.md INSTALL.md SHA256SUMS
