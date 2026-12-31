@@ -48,13 +48,23 @@ priv struct Batch {
     text_bytes: u64
 }
 
+// Per layer, a 64-channel head uses two packed 34-byte audio vectors
+// per frame, and two half-precision text vectors per token.
+priv fn cache_sizes(width: u32, frames: u32) -> (u64, u64) {
+    (frames.to_u64() * (width / 64).to_u64() * 68, HISTORY.to_u64() * width.to_u64() * 4)
+}
+
+priv fn batch_limit(width: u32, frames: u32, layers: u64) -> u64 {
+    let (audio, text) = cache_sizes(width, frames)
+    std.num.min(BATCH, (640 * 1024 * 1024) / ((audio + text) * layers))
+}
+
 priv fn batch(e: Engine, width: u64, capacity: u32, mut owned: Vec<compute.Buf>)
     -> Batch needs { compute.Api } fails { transcribe.Error } {
     let n = e.net
     let g = e.gpu
     let s = graph(e, width, false, mut owned)?
-    let audio_bytes = capacity.to_u64() * (n.width / 64).to_u64() * 68
-    let text_bytes = HISTORY.to_u64() * n.width.to_u64() * 4
+    let (audio_bytes, text_bytes) = cache_sizes(n.width, capacity)
     let slots = width * n.blocks.len()
     if width > 17 { s.logits = allocate(g, mut owned, width * n.embedding.dims[1].to_u64() * 4)? }
     s.cache = allocate(g, mut owned, slots * text_bytes)?
@@ -310,8 +320,7 @@ pub fn Engine.offline(e: Engine, pcm: [f32], language: str, stop: Atomic<u32>, p
     if !parity && std.os.target() is .MacOs && !pcm.is_empty() &&
         hp.cap_timestamps && n.window >= HISTORY && n.frames == 1500 && (n.embedding.ggml_type == 1 || n.embedding.ggml_type == 8) {
         transcribe.check_cancelled(stop)?
-        let bytes = n.width.to_u64() * (4 * HISTORY.to_u64() + 68 * n.frames.to_u64() / 64) * n.blocks.len()
-        let width = std.num.min(BATCH, 640 * 1024 * 1024 / bytes)
+        let width = batch_limit(n.width, n.frames, n.blocks.len())
         if width >= 2 {
             match try batched(e, pcm, language, stop, width) {
                 .Ok(t) => return t

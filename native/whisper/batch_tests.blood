@@ -174,7 +174,11 @@ priv fn open_multilingual(path: str) -> Engine needs { compute.Api } fails { tra
 }
 
 // Optional pinned multilingual model and FLEURS recording from the parity fixtures.
-test "a Whisper file detects language once and reuses the prompt across batches" {
+test "Whisper limits cache memory and reuses the detected language across batches" {
+    assert batch_limit(512, 1500, 6) == 24
+    assert batch_limit(1280, 1500, 32) == 6
+    let (audio, text) = cache_sizes(1280, 1500)
+    assert audio == 1500 * 20 * 68 && text == 259 * 1280 * 4
     provide { compute.Api, std.sys.SystemFs, std.sys.SystemEnv, std.sys.Random.Fixed } {
         if !(std.os.target() is .MacOs) { return }
         let .Some(path) = std.sys.Env.var("WHISPER_GGUF") else { return }
