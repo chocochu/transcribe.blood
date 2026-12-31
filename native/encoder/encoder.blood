@@ -280,9 +280,34 @@ pub fn Transformer.block(s: Transformer, e: metal.Enc, tensors: Map<str, weights
     let v = s.work.view(2 * plane)
     let tmp = s.norm.view()
     s.normalize(e, tensors, "$p.norm_attn")?
-    s.linear(e, tensors, "$p.attn.q", tmp, q)?
-    s.linear(e, tensors, "$p.attn.k", tmp, k)?
-    s.linear(e, tensors, "$p.attn.v", tmp, v)?
+    if s.packed is .None {
+        let wq = weights.tensor(tensors, "$p.attn.q.weight")?
+        let wk = weights.tensor(tensors, "$p.attn.k.weight")?
+        let wv = weights.tensor(tensors, "$p.attn.v.weight")?
+        product(e, s.file, wq, tmp, q, s.rows)?
+        e.independent()
+        product(e, s.file, wk, tmp, k, s.rows)?
+        e.independent()
+        product(e, s.file, wv, tmp, v, s.rows)?
+        let biased = false
+        if tensors.lookup("$p.attn.q.bias") is .Some(b) {
+            bias(e, q, s.file.view(b.off), s.rows * wq.dims[1], wq.dims[1])?
+            biased = true
+        }
+        if tensors.lookup("$p.attn.k.bias") is .Some(b) {
+            if biased { e.independent() }
+            bias(e, k, s.file.view(b.off), s.rows * wk.dims[1], wk.dims[1])?
+            biased = true
+        }
+        if tensors.lookup("$p.attn.v.bias") is .Some(b) {
+            if biased { e.independent() }
+            bias(e, v, s.file.view(b.off), s.rows * wv.dims[1], wv.dims[1])?
+        }
+    } else {
+        s.linear(e, tensors, "$p.attn.q", tmp, q)?
+        s.linear(e, tensors, "$p.attn.k", tmp, k)?
+        s.linear(e, tensors, "$p.attn.v", tmp, v)?
+    }
     e.encoder_attention(q, k, v, tmp, s.rows, d, heads)?
     // Once the heads have been combined, the FFN can reuse the Q/K/V buffer.
     s.residual(e, tensors, "$p.attn.out", tmp, s.work.view())?

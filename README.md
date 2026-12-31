@@ -114,42 +114,46 @@ afconvert -f WAVE -d LEI16@16000 -c 1 site/public/voices/english.mp3 english.wav
   <img src="assets/readme/benchmarks.webp" width="100%" alt="Apple M4 Pro vs. transcribe.cpp v0.6.0: 93 ms live wait (3.8× faster than 350 ms), 121× real-time file speed on Parakeet, and 1.16 MB C library (89% smaller than 10.51 MB).">
 </p>
 
-We ran transcribe.blood 0.1.0 alpha (with updated Parakeet timings from `57fe6d9`) and transcribe.cpp v0.6.0 on the same 48 GB Mac with Metal, Q8_0 weights in memory and voice detection off.
+We ran transcribe.blood 0.1.0 alpha (with updated Parakeet timings from `57fe6d9`, Cohere file timings from `8fb9f66`, and Whisper timings from `0eb0d1e`) and transcribe.cpp v0.6.0 on the same 48 GB Mac with Metal, Q8_0 weights in memory and voice detection off.
 
 ### Live dictation
 
 We replayed audio at speaking speed and timed the wait from the last audio sample to final text.
 
-| Workload (median / p95 wait) | transcribe.blood | transcribe.cpp v0.6.0 | Win vs. C++ |
+| Workload (median / p95 wait) | transcribe.blood | transcribe.cpp v0.6.0 | vs. C++ |
 | --- | ---: | ---: | ---: |
-| Qwen3-ASR · base · 35 English clips (auto) | **93 / 202 ms** | 350 / 1,136 ms | **73% shorter (3.8×)** · p95 **82% (5.6×)** |
-| Qwen3-ASR · base · 33 unseen speakers (`test-other`) | **77 / 129 ms** | 354 / 724 ms | **78% shorter (4.6×)** |
-| Qwen3-ASR · base · 18 earnings-call excerpts (12–30 s) | **293 / 601 ms** | 1,265 / 2,190 ms | **77% shorter (4.3×)** |
-| Qwen3-ASR · Koelony HK · 69 Cantonese–English clips | **79 / 137 ms** | 234 / 505 ms | **66% shorter (3.0×)** · p95 **73% (3.7×)** |
-| Parakeet Unified · 35 English clips | **54 / 97 ms** | 62 / 147 ms | **13% shorter (1.15×)** · p95 **34% (1.5×)** |
+| Qwen3-ASR · base · 35 English clips (auto) | **93 / 202 ms** | 350 / 1,136 ms | **−73%** · p95 **−82%** |
+| Qwen3-ASR · base · 33 unseen speakers (`test-other`) | **77 / 129 ms** | 354 / 724 ms | **−78%** |
+| Qwen3-ASR · base · 18 earnings-call excerpts (12–30 s) | **293 / 601 ms** | 1,265 / 2,190 ms | **−77%** |
+| Qwen3-ASR · Koelony HK · 69 Cantonese–English clips | **79 / 137 ms** | 234 / 505 ms | **−66%** · p95 **−73%** |
+| Parakeet Unified · 35 English clips | **54 / 97 ms** | 62 / 147 ms | **−13%** · p95 **−34%** |
 
 Both engines returned the same text and language in all 172 paired trials with base Qwen3-ASR and all 105 paired Parakeet trials. [Qwen method and trials](bench/tools/latency/dictation/README.md#multilingual-qwen3-asr) · [Parakeet results](bench/results/README.md#parakeet-after-010)
 
 ### File transcription
 
-| Collection (speed vs. real time, weights & audio in memory) | Files | transcribe.blood | transcribe.cpp | Win vs. C++ | Parity / error rate |
+| Collection (speed vs. real time) | Files | transcribe.blood | transcribe.cpp | vs. C++ | Parity / error |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Qwen HK · Common Voice 16.1 Cantonese | 17,400 | **28.2×** | 22.9× | **23% faster** | identical · 3.84% CER |
-| Qwen3-ASR · base · English dictation | 35 | **21.2×** | 17.9× | **18% faster** | identical transcripts |
-| Parakeet Unified · English dictation | 35 | **109.6×** | 80.2× | **37% faster** | identical transcripts |
-| Parakeet Unified · LibriSpeech `test-clean` | 2,620 | **121.1×** | 117.3× | **3% faster** | identical · 1.62% WER |
+| Qwen HK · Common Voice 16.1 Cantonese | 17,400 | **28.2×** | 22.9× | **+23%** | identical · 3.84% CER |
+| Qwen3-ASR · base · English dictation | 35 | **21.2×** | 17.9× | **+18%** | identical |
+| Parakeet Unified · English dictation | 35 | **109.6×** | 80.2× | **+37%** | identical |
+| Parakeet Unified · LibriSpeech `test-clean` | 2,620 | **121.1×** | 117.3× | **+3%** | identical · 1.62% WER |
+| Cohere Transcribe 2 Nano · English dictation | 35 | **163.0×** | 108.9× | **+50%** | identical · 1.58% WER |
+| Cohere Transcribe 2 · English dictation | 35 | **54.1×** | 38.9× | **+39%** | identical · 2.25% WER |
+| Whisper base · English dictation (`en`) | 35 | **99.8×** | 78.6× | **+27%** | identical · 4.50% WER |
+| Whisper base · English dictation (`auto`) | 35 | **104.8×** | 76.6× | **+37%** | identical · 4.50% WER |
 
-C++ was faster on [LibriSpeech files of nine seconds or more](bench/results/README.md#librispeech-test-clean).
+C++ was faster on [LibriSpeech files of nine seconds or more](bench/results/README.md#librispeech-test-clean). [Cohere files](bench/results/README.md#cohere-and-whisper-files) · [Whisper after 0.2.0](bench/results/README.md#whisper-after-020)
 
 ### Download and binary sizes
 
 Homebrew ships the CLI. The transcribe.cpp Metal archive contains five libraries and no CLI. The builds from source include required libraries and embedded Metal shaders. All sizes exclude model weights and macOS system libraries. New models make the [0.2.0 download](https://github.com/chocochu/homebrew-tap/releases/tag/transcribe-blood-0.2.0) 1.15 MB.
 
-| Apple Silicon | transcribe.blood | transcribe.cpp v0.6.0 | Size reduction |
+| Apple Silicon | transcribe.blood | transcribe.cpp v0.6.0 | vs. C++ |
 | --- | ---: | ---: | ---: |
-| Download (`.tar.gz`) | **[799 KB](https://github.com/chocochu/homebrew-tap/releases/tag/transcribe-blood-0.1.0)** (`798,544` B · Homebrew CLI) | [2.82 MB](https://github.com/handy-computer/transcribe.cpp/releases/tag/v0.6.0) (`2,823,711` B · Metal libraries) | **71.7%** (2.03 MB) |
-| CLI from source | **1.67 MB** (`1,668,583` B · 1 binary) | 10.67 MB (`10,674,104` B · CLI + 5 dylibs) | **84.4%** (9.01 MB) |
-| C library from source | **1.16 MB** (`1,164,376` B · 1 file) | 10.51 MB (`10,509,448` B · 5 dylibs) | **88.9%** (9.35 MB) |
+| Download (`.tar.gz`) | **[799 KB](https://github.com/chocochu/homebrew-tap/releases/tag/transcribe-blood-0.1.0)** (`798,544` B · Homebrew CLI) | [2.82 MB](https://github.com/handy-computer/transcribe.cpp/releases/tag/v0.6.0) (`2,823,711` B · Metal libraries) | **−71.7%** (2.03 MB) |
+| CLI from source | **1.67 MB** (`1,668,583` B · 1 binary) | 10.67 MB (`10,674,104` B · CLI + 5 dylibs) | **−84.4%** (9.01 MB) |
+| C library from source | **1.16 MB** (`1,164,376` B · 1 file) | 10.51 MB (`10,509,448` B · 5 dylibs) | **−88.9%** (9.35 MB) |
 
 transcribe.cpp bundles ggml for additional model families and hardware backends. transcribe.blood links only to Apple system frameworks.
 

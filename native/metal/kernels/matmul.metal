@@ -110,6 +110,37 @@ MM_VECTOR("mv_f16", half)
 MM_VECTOR("mv_f32", float)
 #undef MM_VECTOR
 
+// For Q8_0 matvec with k <= 512 (<= 16 blocks), two 64-thread pairs compute
+// 4 output columns each (8 cols/TG) with zero idle SIMD groups and the exact
+// same per-block reduction order as mm_partial.
+kernel void mv_q8_512(const device MMQ8 *w, const device float *x, device float *y,
+                      constant MMShape &p, uint2 group [[threadgroup_position_in_grid]],
+                      uint tid [[thread_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]) {
+    const uint pair = tid / 64, ltid = tid % 64, sg = (tid / 32) & 1;
+    const uint part = (ltid % 4) * 8, block = ltid / 4, blocks = p.k / 32;
+    const uint first = group.x * 8 + pair * 4;
+    const device float *src = x + ulong(group.y) * p.k;
+    float4 sum = 0;
+    if (block < blocks) {
+        float xv[8];
+        for (uint i = 0; i < 8; ++i) xv[i] = src[block * 32 + part + i];
+        for (uint f = 0; f < 4; ++f) {
+            const device MMQ8 &b = w[ulong(min(first + f, p.n - 1)) * blocks + block];
+            float d = 0;
+            for (uint i = 0; i < 8; ++i) d += float(b.q[part + i]) * xv[i];
+            sum[f] = d * float(b.d);
+        }
+    }
+    threadgroup float4 partial[2][2];
+    const float4 s = simd_sum(sum);
+    if (lane == 0) partial[pair][sg] = s;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (sg == 0 && lane < 4) {
+        const uint col = first + lane;
+        if (col < p.n) y[ulong(group.y) * p.n + col] = partial[pair][0][lane] + partial[pair][1][lane];
+    }
+}
+
 // Dense products can end in a partial tile. Both operands of a Q8_0
 // product always span whole blocks of 32, so skip all tail checks there.
 template <typename T>

@@ -72,18 +72,47 @@ priv fn network(file: metal.Buf, model: whisperenc.Model) -> Network fails { tra
     }
 }
 
-priv struct Graph {
-    gpu: metal.Gpu
+// Reusable per-engine decoder workspace sized for standard prompts (<= 17 rows)
+// plus GPU greedy sampling state and precomputed suppression bitsets.
+priv struct Workspace {
+    owned: Vec<metal.Buf>
     cache: metal.Buf
+    kv: metal.Buf
     ids: metal.Buf
     x: metal.Buf
     norm: metal.Buf
     q: metal.Buf
-    k: metal.Buf
-    v: metal.Buf
     delta: metal.Buf
     hidden: metal.Buf
     logits: metal.Buf
+    prefill_logits: metal.Buf
+    suppress: metal.Buf
+    begin_suppress: metal.Buf
+    ts_state: metal.Buf
+    no_speech: metal.Buf
+    pick_part: metal.Buf
+    pick_out: metal.Buf
+}
+
+priv struct Graph {
+    gpu: metal.Gpu
+    cache: metal.Buf
+    kv: metal.Buf
+    v_off: u64
+    ids: metal.Buf
+    x: metal.Buf
+    norm: metal.Buf
+    q: metal.Buf
+    delta: metal.Buf
+    hidden: metal.Buf
+    logits: metal.Buf
+    prefill_logits: metal.Buf
+    suppress: metal.Buf
+    begin_suppress: metal.Buf
+    ts_state: metal.Buf
+    no_speech: metal.Buf
+    pick_part: metal.Buf
+    pick_out: metal.Buf
 }
 
 priv fn allocate(gpu: metal.Gpu, mut owned: Vec<metal.Buf>, bytes: u64)
@@ -97,28 +126,80 @@ priv fn release(owned: [metal.Buf]) needs { metal.Api } {
     for b in owned { b.free() }
 }
 
-priv fn graph(gpu: metal.Gpu, net: Network, rows: u64, capture: bool, mut owned: Vec<metal.Buf>)
+priv fn bitset_bytes(vocab: u32, lists: [[u32]]) -> std.bytes.Bytes {
+    let words = ((vocab.to_u64() + 31) / 32)
+    let bits = Vec.filled<u32>(words, 0)
+    for list in lists {
+        for id in list {
+            if id < vocab { bits[(id >> 5).to_u64()] |= 1u32 << (id & 31) }
+        }
+    }
+    let out = std.bytes.Bytes.with_capacity(words * 4)
+    for w in bits { out.push_u32_le(w) }
+    out
+}
+
+priv fn workspace(gpu: metal.Gpu, net: Network, hp: whisperenc.Config)
+    -> Workspace needs { metal.Api } fails { transcribe.Error } {
+    let owned: Vec<metal.Buf> = []
+    errdefer release(owned)
+    let stride = net.width.to_u64() * 4
+    let audio = net.frames.to_u64() * stride
+    let tile = 17 * stride
+    let ffn = net.blocks[0].up.weight.dims[1].to_u64() * 4
+    let vocab = net.embedding.dims[1].to_u64()
+    let mask_bytes = ((vocab + 31) / 32) * 4
+    let suppress = allocate(gpu, mut owned, mask_bytes)?
+    let begin_suppress = allocate(gpu, mut owned, mask_bytes)?
+    suppress.write(0, bitset_bytes(hp.dec_vocab_size, [hp.suppress_tokens.view_of()]))?
+    begin_suppress.write(0, bitset_bytes(hp.dec_vocab_size, [hp.suppress_tokens.view_of(), hp.begin_suppress_tokens.view_of()]))?
+    Workspace {
+        cache: allocate(gpu, mut owned, net.blocks.len() * (net.window.to_u64() * stride + audio))?
+        kv: allocate(gpu, mut owned, 2 * audio)?
+        ids: allocate(gpu, mut owned, (net.window.to_u64() + 2) * 4)?
+        x: allocate(gpu, mut owned, tile)?
+        norm: allocate(gpu, mut owned, tile)?
+        q: allocate(gpu, mut owned, tile)?
+        delta: allocate(gpu, mut owned, tile)?
+        hidden: allocate(gpu, mut owned, 17 * ffn)?
+        logits: allocate(gpu, mut owned, 17 * vocab * 4)?
+        prefill_logits: allocate(gpu, mut owned, vocab * 4)?
+        suppress, begin_suppress
+        ts_state: allocate(gpu, mut owned, 16)?
+        no_speech: allocate(gpu, mut owned, 4)?
+        pick_part: allocate(gpu, mut owned, 32 * 32)?
+        pick_out: allocate(gpu, mut owned, 257 * 16)?
+        owned
+    }
+}
+
+priv fn graph(e: Engine, rows: u64, capture: bool, mut owned: Vec<metal.Buf>)
     -> Graph needs { metal.Api } fails { transcribe.Error } {
+    let net = e.net
+    let w = e.work
     if rows == 0 || rows >= net.window { fail transcribe.Error { kind: .InvalidInput, message: "invalid Whisper prompt length" } }
     let stride = net.width.to_u64() * 4
     let size = rows * stride
-    let audio = net.frames.to_u64() * stride
-    // Each layer has two half-precision matrices for each of self and cross.
-    let cache = gpu.scratch(net.blocks.len() * (net.window.to_u64() * stride + audio))?
-    owned.push(cache)
-    let outputs = if capture { rows } else { std.num.min(17, rows) }
+    let v_off = net.frames.to_u64() * stride
+    let big = rows > 17
+    let x = if capture { allocate(e.gpu, mut owned, size * (net.blocks.len() + 3))? }
+            else if big { allocate(e.gpu, mut owned, size)? } else { w.x }
+    let norm = if big { allocate(e.gpu, mut owned, size)? } else { w.norm }
+    let q = if big { allocate(e.gpu, mut owned, size)? } else { w.q }
+    let delta = if big { allocate(e.gpu, mut owned, size)? } else { w.delta }
+    let hidden = if big { allocate(e.gpu, mut owned, rows * net.blocks[0].up.weight.dims[1].to_u64() * 4)? } else { w.hidden }
+    let logits = if capture && big { allocate(e.gpu, mut owned, rows * net.embedding.dims[1].to_u64() * 4)? } else { w.logits }
     Graph {
-        gpu, cache
-        ids: allocate(gpu, mut owned, rows * 4)?
-        x: allocate(gpu, mut owned, if capture { size * (net.blocks.len() + 3) } else { size })?
-        norm: allocate(gpu, mut owned, size)?
-        q: allocate(gpu, mut owned, size)?
-        k: allocate(gpu, mut owned, audio)?
-        v: allocate(gpu, mut owned, audio)?
-        delta: allocate(gpu, mut owned, size)?
-        hidden: allocate(gpu, mut owned, rows * net.blocks[0].up.weight.dims[1].to_u64() * 4)?
-        logits: allocate(gpu, mut owned, outputs * net.embedding.dims[1].to_u64() * 4)?
+        gpu: e.gpu, cache: w.cache, kv: w.kv, v_off, ids: w.ids
+        x, norm, q, delta, hidden, logits
+        prefill_logits: w.prefill_logits, suppress: w.suppress, begin_suppress: w.begin_suppress
+        ts_state: w.ts_state, no_speech: w.no_speech, pick_part: w.pick_part, pick_out: w.pick_out
     }
+}
+
+// Joined Q8_0 matrices produce K and V in one product.
+priv fn adjacent(a: weights.Tensor, b: weights.Tensor) -> bool {
+    a.ggml_type == 8 && b.ggml_type == 8 && a.dims[0] == b.dims[0] && a.dims[1] == b.dims[1] && a.off + a.byte_len == b.off
 }
 
 priv fn Network.project(n: Network, e: metal.Enc, w: weights.Tensor, x: metal.View, y: metal.View, rows: u32)
@@ -126,15 +207,14 @@ priv fn Network.project(n: Network, e: metal.Enc, w: weights.Tensor, x: metal.Vi
     e.matmul(n.file.view(w.off), w.ggml_type, x, y, w.dims[0], w.dims[1], rows)?
 }
 
-priv fn Graph.normalize(s: Graph, e: metal.Enc, n: Network, a: Affine, rows: u32)
+priv fn Graph.norm_step(s: Graph, e: metal.Enc, n: Network, a: Affine, rows: u32, pending: Option<metal.View>)
     needs { metal.Api } fails { transcribe.Error } {
-    e.layer_norm(s.x.view(), n.file.view(a.weight.off), a.bias, s.norm.view(), rows, n.width)?
-}
-
-priv fn Graph.residual(s: Graph, e: metal.Enc, n: Network, a: Affine, rows: u32, src: metal.View)
-    needs { metal.Api } fails { transcribe.Error } {
-    n.project(e, a.weight, src, s.delta.view(), rows)?
-    e.add_residual(s.x.view(), s.delta.view(), a.bias, rows * n.width, n.width)?
+    let (add, res_bias): (bool, metal.View) = match pending {
+        .Some(b) => (true, b)
+        .None => (false, a.bias)
+    }
+    e.whisper_norm(s.x.view(), s.delta.view(), res_bias, n.file.view(a.weight.off), a.bias, s.norm.view(),
+                   rows, n.width, add)?
 }
 
 priv fn cache_offset(n: Network, layer: u64, cross: bool) -> u64 {
@@ -142,23 +222,31 @@ priv fn cache_offset(n: Network, layer: u64, cross: bool) -> u64 {
     (if cross { base + n.window.to_u64() } else { base }) * n.width.to_u64() * 4
 }
 
-priv fn Graph.project_cache(s: Graph, e: metal.Enc, n: Network, a: Attention, input: metal.View,
-                            layer: u64, cross: bool, rows: u32, past: u32)
-    needs { metal.Api } fails { transcribe.Error } {
-    n.project(e, a.k, input, s.k.view(), rows)?
-    n.project(e, a.v.weight, input, s.v.view(), rows)?
-    let stride = n.width.to_u64() * 2
-    let start = cache_offset(n, layer, cross) + past.to_u64() * stride
-    let capacity = if cross { n.frames } else { n.window }
-    e.whisper_kv_cache(s.k.view(), s.v.view(), a.v.bias, s.cache.view(start),
-                       s.cache.view(start + capacity.to_u64() * stride), rows, n.width)?
+priv fn Graph.project_kv(s: Graph, e: metal.Enc, n: Network, a: Attention, input: metal.View,
+                         rows: u32, fused: bool) needs { metal.Api } fails { transcribe.Error } {
+    if fused {
+        e.matmul(n.file.view(a.k.off), 8, input, s.kv.view(), n.width, 2 * n.width, rows)?
+    } else {
+        n.project(e, a.k, input, s.kv.view(), rows)?
+        e.independent()
+        n.project(e, a.v.weight, input, s.kv.view(s.v_off), rows)?
+    }
 }
 
-priv fn Graph.attend(s: Graph, e: metal.Enc, n: Network, a: Attention, layer: u64,
-                     cross: bool, rows: u32, past: u32) needs { metal.Api } fails { transcribe.Error } {
-    s.normalize(e, n, a.norm, rows)?
-    n.project(e, a.q.weight, s.norm.view(), s.q.view(), rows)?
-    if !cross { s.project_cache(e, n, a, s.norm.view(), layer, false, rows, past)? }
+priv fn Graph.write_cache(s: Graph, e: metal.Enc, n: Network, a: Attention, layer: u64,
+                          cross: bool, rows: u32, past: u32, fused: bool)
+    needs { metal.Api } fails { transcribe.Error } {
+    let v_view = s.kv.view(if fused { n.width.to_u64() * 4 } else { s.v_off })
+    let start = cache_offset(n, layer, cross)
+    let capacity = if cross { n.frames } else { n.window }
+    let plane = capacity.to_u64() * n.width.to_u64() * 2
+    e.whisper_kv_cache(s.kv.view(), v_view, a.v.bias, s.cache.view(start), s.cache.view(start + plane),
+                       rows, n.width, capacity, past, fused)?
+}
+
+priv fn Graph.attend_core(s: Graph, e: metal.Enc, n: Network, a: Attention, layer: u64,
+                          cross: bool, rows: u32, past: u32, fused_kv: bool)
+    needs { metal.Api } fails { transcribe.Error } {
     let start = cache_offset(n, layer, cross)
     let capacity = if cross { n.frames } else { n.window }
     let values = start + capacity.to_u64() * n.width.to_u64() * 2
@@ -167,10 +255,12 @@ priv fn Graph.attend(s: Graph, e: metal.Enc, n: Network, a: Attention, layer: u6
     // SOT-only language detection reads the full precision projections,
     // while token generation attends to their binary16 copies in the cache.
     let direct = rows == 1 && past == 0
-    let k = if direct { s.k.view() } else { s.cache.view(start) }
-    let v = if direct { s.v.view() } else { s.cache.view(values) }
-    e.whisper_attention(s.q.view(), a.q.bias, k, v, a.v.bias, s.norm.view(), heads, limit, past, rows)?
-    s.residual(e, n, a.out, rows, s.norm.view())?
+    let w4 = n.width / 4
+    let k = if direct { s.kv.view() } else { s.cache.view(start) }
+    let v = if direct { s.kv.view(if fused_kv { n.width.to_u64() * 4 } else { s.v_off }) } else { s.cache.view(values) }
+    let p4 = if direct { if fused_kv { 2 * w4 } else { w4 } } else { capacity }
+    e.whisper_attention(s.q.view(), a.q.bias, k, v, a.v.bias, s.norm.view(), heads, limit, past, rows, p4)?
+    n.project(e, a.out.weight, s.norm.view(), s.delta.view(), rows)?
 }
 
 priv fn keep(e: metal.Enc, b: metal.Buf, slot: u64, elements: u32)
@@ -198,9 +288,74 @@ priv fn capture_prompt(s: Graph, n: Network, rows: u32, mut trace: weights.Trace
     snapshot(mut trace, "dec.logits_raw", s.logits, 0, (rows * n.embedding.dims[1]).to_u64())?
 }
 
-// Return the row indices of the SOT and final predictions. Keep at least 17
-// rows of a long prompt so the Metal projection uses the same tiled Q8_0
-// reduction with or without a diagnostic trace.
+// Encode one decoder forward pass into an open concurrent Metal encoder.
+// Return the row indices of the SOT and final predictions inside s.logits.
+priv fn encode_forward(e: metal.Enc, s: Graph, n: Network, rows: u32, past: u32, sot: u32,
+                       capture: bool, audio: Option<metal.Buf>, ids_off: u64)
+    -> (u32, u32) needs { metal.Api } fails { transcribe.Error } {
+    let count = rows * n.width
+    e.embed(s.ids.view(ids_off), n.file.view(n.embedding.off), s.x.view(), rows, n.width, n.embedding.ggml_type)?
+    if capture { keep(e, s.x, 1, count)? }
+    let pos = n.file.view(n.position + (past * n.width).to_u64() * 4)
+    e.add_bias(s.x.view(), pos, count, count)?
+    if capture { keep(e, s.x, 2, count)? }
+    let pending: Option<metal.View> = .None
+    for i in 0..n.blocks.len() {
+        let b = n.blocks[i]
+        // Causal self-attention: fuse prior residual with pre-norm, overlap Q and fused K+V.
+        let causal_fused = adjacent(b.causal.k, b.causal.v.weight)
+        s.norm_step(e, n, b.causal.norm, rows, pending)?
+        n.project(e, b.causal.q.weight, s.norm.view(), s.q.view(), rows)?
+        e.independent()
+        s.project_kv(e, n, b.causal, s.norm.view(), rows, causal_fused)?
+        s.write_cache(e, n, b.causal, i, false, rows, past, causal_fused)?
+        s.attend_core(e, n, b.causal, i, false, rows, past, causal_fused)?
+        pending = .Some(b.causal.out.bias)
+
+        // Cross-attention: overlap encoder K/V projection with cross pre-norm and cache writes with Q.
+        let cross_fused = adjacent(b.cross.k, b.cross.v.weight)
+        if audio is .Some(src) {
+            s.norm_step(e, n, b.cross.norm, rows, pending)?
+            e.independent()
+            s.project_kv(e, n, b.cross, src.view(), n.frames, cross_fused)?
+            n.project(e, b.cross.q.weight, s.norm.view(), s.q.view(), rows)?
+            e.independent()
+            s.write_cache(e, n, b.cross, i, true, n.frames, 0, cross_fused)?
+        } else {
+            s.norm_step(e, n, b.cross.norm, rows, pending)?
+            n.project(e, b.cross.q.weight, s.norm.view(), s.q.view(), rows)?
+        }
+        s.attend_core(e, n, b.cross, i, true, rows, past, cross_fused)?
+        pending = .Some(b.cross.out.bias)
+
+        // FFN: fuse cross residual with FFN pre-norm.
+        s.norm_step(e, n, b.norm, rows, pending)?
+        n.project(e, b.up.weight, s.norm.view(), s.hidden.view(), rows)?
+        let size = rows * b.up.weight.dims[1]
+        e.add_bias(s.hidden.view(), b.up.bias, size, b.up.weight.dims[1], true)?
+        n.project(e, b.down.weight, s.hidden.view(), s.delta.view(), rows)?
+        if capture {
+            e.add_residual(s.x.view(), s.delta.view(), b.down.bias, count, n.width)?
+            keep(e, s.x, 3 + i, count)?
+            pending = .None
+        } else {
+            pending = .Some(b.down.bias)
+        }
+    }
+    s.norm_step(e, n, n.norm, rows, pending)?
+    let first: u32 = if !capture && rows > 17 { rows - 17 } else { 0 }
+    let stride = n.width.to_u64() * 4
+    let offset = first.to_u64() * stride
+    if sot < first {
+        // A long transcript prefix may leave SOT outside the final tile.
+        // Replace its otherwise unused first row with the SOT hidden state.
+        e.copy_f32(s.norm.view(sot.to_u64() * stride), s.norm.view(offset), n.width)?
+    }
+    n.project(e, n.embedding, s.norm.view(offset), s.logits.view(), rows - first)?
+    (std.num.max(first, sot) - first, rows - first - 1)
+}
+
+// Synchronous forward pass used by language detection, tracing, and CPU sampling.
 priv fn forward(s: Graph, n: Network, ids: [u32], past: u32, sot: u32, stop: Atomic<u32>,
                 capture: bool = false, audio: Option<metal.Buf> = .None)
     -> (u32, u32) needs { metal.Api } fails { transcribe.Error } {
@@ -214,41 +369,11 @@ priv fn forward(s: Graph, n: Network, ids: [u32], past: u32, sot: u32, stop: Ato
         input.push_u32_le(id)
     }
     s.ids.write(0, input)?
-    let rows = ids.len().to_u32()
-    let count = rows * n.width
-    let e = s.gpu.begin()?
+    let e = if audio is .Some(_) { s.gpu.overlap()? } else { s.gpu.begin()? }
     defer e.discard()
-    e.embed(s.ids.view(), n.file.view(n.embedding.off), s.x.view(), rows, n.width, n.embedding.ggml_type)?
-    if capture { keep(e, s.x, 1, count)? }
-    let pos = n.file.view(n.position + (past * n.width).to_u64() * 4)
-    e.add_bias(s.x.view(), pos, count, count)?
-    if capture { keep(e, s.x, 2, count)? }
-    for i in 0..n.blocks.len() {
-        let b = n.blocks[i]
-        s.attend(e, n, b.causal, i, false, rows, past)?
-        // The first pass through a window populates all cross caches. With
-        // automatic language selection this is the single-token SOT pass.
-        if audio is .Some(src) { s.project_cache(e, n, b.cross, src.view(), i, true, n.frames, 0)? }
-        s.attend(e, n, b.cross, i, true, rows, past)?
-        s.normalize(e, n, b.norm, rows)?
-        n.project(e, b.up.weight, s.norm.view(), s.hidden.view(), rows)?
-        let size = rows * b.up.weight.dims[1]
-        e.add_bias(s.hidden.view(), b.up.bias, size, b.up.weight.dims[1], true)?
-        s.residual(e, n, b.down, rows, s.hidden.view())?
-        if capture { keep(e, s.x, 3 + i, count)? }
-    }
-    s.normalize(e, n, n.norm, rows)?
-    let first: u32 = if !capture && rows > 17 { rows - 17 } else { 0 }
-    let stride = n.width.to_u64() * 4
-    let offset = first.to_u64() * stride
-    if sot < first {
-        // A long transcript prefix may leave SOT outside the final tile.
-        // Replace its otherwise unused first row with the SOT hidden state.
-        e.copy_f32(s.norm.view(sot.to_u64() * stride), s.norm.view(offset), n.width)?
-    }
-    n.project(e, n.embedding, s.norm.view(offset), s.logits.view(), rows - first)?
+    let rows = encode_forward(e, s, n, ids.len().to_u32(), past, sot, capture, audio, 0)?
     transcribe.check_cancelled(stop)?
     let _ = e.submit()?
     transcribe.check_cancelled(stop)?
-    (std.num.max(first, sot) - first, rows - first - 1)
+    rows
 }

@@ -15,4 +15,4 @@ Text and segment times were identical on 139 English, Cantonese and mixed clips 
 | Nano | 23 / 37 ms | 44 / 69 ms | 0.76 / 1.11 s |
 | Cohere Transcribe 2 | 69 / 108 ms | 140 / 186 ms | 2.62 / 3.33 s |
 
-Times are the best of three on an M4 Pro in use, with the engines taking turns. Both models are poor at Cantonese.
+Times are the best of three on an M4 Pro in use, with the engines taking turns. In a six-round alternating [file benchmark](../../bench/results/README.md#cohere-and-whisper-files) on the same 35 English clips, Nano ran at 163.0× versus 108.9× in C++ (median 25 vs 39 ms, 1.58% WER) and Cohere Transcribe 2 ran at 54.1× versus 38.9× (median 73 vs 106 ms, 2.25% WER). Both models are poor at Cantonese.

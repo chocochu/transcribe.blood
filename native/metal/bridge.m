@@ -4,10 +4,14 @@
 // Link Apple frameworks via Mach-O autolink for executables and static libraries.
 __asm__(".linker_option \"-framework\", \"Metal\"\n"
         ".linker_option \"-framework\", \"Foundation\"\n");
+#include <dispatch/dispatch.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <os/lock.h>
+#include <stdatomic.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 static const char source[] = {
@@ -55,18 +59,57 @@ typedef struct {
 @end
 @implementation ASRGpu @end
 
+// Bounded Metal residency for mapped weight files:
+// - Activated lazily on first GPU submission or asr_prepare (never at map time).
+// - Skipped when a file exceeds 25% of recommendedMaxWorkingSetSize (or process
+//   Metal allocations exceed 50%), preventing 2+ GB models from starving 8 GB Macs.
+// - Kept warm across speaking pauses with a gentle timer, then released via
+//   endResidency after an idle timeout or on dealloc.
+static const uint64_t RESIDENCY_TOUCH_DEBOUNCE_NS = 250ULL * 1000000ULL;
+static const uint64_t RESIDENCY_KEEPALIVE_NS      = 1000ULL * 1000000ULL;
+static const uint64_t RESIDENCY_IDLE_TIMEOUT_NS   = 120ULL * 1000000000ULL;
+
+static uint64_t uptime_ns(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
+
+static dispatch_queue_t residency_queue(void) {
+    static dispatch_queue_t queue;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        dispatch_queue_attr_t attr = dispatch_queue_attr_make_with_qos_class(
+            DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0);
+        queue = dispatch_queue_create("transcribe.blood.residency", attr);
+    });
+    return queue;
+}
+
 @interface ASRBuffer : NSObject {
 @public
     id<MTLBuffer> storage;
     size_t length; // File size before rounding up to the page boundary.
     bool read_only;
+    os_unfair_lock residency_lock;
     id<MTLResidencySet> residency;
+    dispatch_source_t residency_timer;
+    bool residency_active;
+    _Atomic uint64_t residency_touched_ns;
     ASRGpu *owner;
 }
 @end
 @implementation ASRBuffer
 - (void)dealloc {
-    [residency endResidency];
+    // Once dealloc starts, ARC weak references to self already return nil, so
+    // no timer callback can enter or hold self. Cancel and release cleanly.
+    if (residency_timer) {
+        dispatch_source_cancel(residency_timer);
+        residency_timer = nil;
+    }
+    if (residency) {
+        if (residency_active) [residency endResidency];
+        [residency removeAllAllocations];
+        [residency commit];
+        residency = nil;
+        residency_active = false;
+    }
     if (owner && storage) {
         @synchronized (owner) {
             if (storage.length > owner->scratch.length) owner->scratch = storage;
@@ -80,6 +123,7 @@ typedef struct {
     ASRGpu *gpu;
     id<MTLCommandBuffer> commands;
     id<MTLComputeCommandEncoder> encoder;
+    ASRBuffer *weights;
     bool parallel;
     bool barrier;
 }
@@ -217,25 +261,100 @@ uint64_t asr_map_file(uint64_t gpu, const uint8_t *path, size_t len, uint64_t *f
             }
         }
         b->read_only = true;
+        b->residency_lock = OS_UNFAIR_LOCK_INIT;
+        atomic_init(&b->residency_touched_ns, 0);
         *file_len = b->length = st.st_size;
         return keep(b);
     }
 }
 
-// The recognition worker exclusively owns the file. Residency is a hint
-// and a device that declines it can still bind the buffer as usual.
+static bool residency_allowed(ASRBuffer *b) {
+    if (!b->read_only || !b->storage) return false;
+    id<MTLDevice> dev = b->storage.device;
+    uint64_t limit = dev.recommendedMaxWorkingSetSize;
+    if (!limit) return false;
+    if (b->storage.length > limit / 4) return false;
+    if (dev.currentAllocatedSize > limit / 2) return false;
+    return true;
+}
+
+static void residency_tick(ASRBuffer *b) {
+    os_unfair_lock_lock(&b->residency_lock);
+    if (!b->residency || !b->residency_active) {
+        if (b->residency_timer) {
+            dispatch_source_cancel(b->residency_timer);
+            b->residency_timer = nil;
+        }
+        os_unfair_lock_unlock(&b->residency_lock);
+        return;
+    }
+    uint64_t now = uptime_ns();
+    uint64_t last = atomic_load_explicit(&b->residency_touched_ns, memory_order_acquire);
+    if (!residency_allowed(b) || last == 0 || (now >= last && now - last >= RESIDENCY_IDLE_TIMEOUT_NS)) {
+        [b->residency endResidency];
+        b->residency_active = false;
+        atomic_store_explicit(&b->residency_touched_ns, 0, memory_order_release);
+        if (b->residency_timer) {
+            dispatch_source_cancel(b->residency_timer);
+            b->residency_timer = nil;
+        }
+    } else {
+        [b->residency requestResidency];
+    }
+    os_unfair_lock_unlock(&b->residency_lock);
+}
+
+static void touch_residency(ASRBuffer *b, bool force_request) {
+    if (!b || !b->read_only) return;
+    uint64_t now = uptime_ns();
+    uint64_t prev = atomic_load_explicit(&b->residency_touched_ns, memory_order_acquire);
+    if (!force_request && prev != 0 && now >= prev && now - prev < RESIDENCY_TOUCH_DEBOUNCE_NS) return;
+    os_unfair_lock_lock(&b->residency_lock);
+    if (!residency_allowed(b)) {
+        os_unfair_lock_unlock(&b->residency_lock);
+        return;
+    }
+    if (!b->residency) {
+        MTLResidencySetDescriptor *desc = [MTLResidencySetDescriptor new];
+        desc.initialCapacity = 1;
+        b->residency = [b->storage.device newResidencySetWithDescriptor:desc error:NULL];
+        if (!b->residency) {
+            os_unfair_lock_unlock(&b->residency_lock);
+            return;
+        }
+        [b->residency addAllocation:b->storage];
+        [b->residency commit];
+    }
+    [b->residency requestResidency];
+    b->residency_active = true;
+    atomic_store_explicit(&b->residency_touched_ns, now, memory_order_release);
+    if (!b->residency_timer) {
+        dispatch_source_t timer = dispatch_source_create(
+            DISPATCH_SOURCE_TYPE_TIMER, 0, 0, residency_queue());
+        __weak ASRBuffer *weak = b;
+        dispatch_source_set_timer(
+            timer,
+            dispatch_time(DISPATCH_TIME_NOW, (int64_t)RESIDENCY_KEEPALIVE_NS),
+            RESIDENCY_KEEPALIVE_NS,
+            RESIDENCY_KEEPALIVE_NS / 10);
+        dispatch_source_set_event_handler(timer, ^{
+            @autoreleasepool {
+                ASRBuffer *strong = weak;
+                if (!strong) return;
+                residency_tick(strong);
+            }
+        });
+        b->residency_timer = timer;
+        dispatch_resume(timer);
+    }
+    os_unfair_lock_unlock(&b->residency_lock);
+}
+
+// Residency is a hint and a device that declines it can still bind the buffer
+// as usual. Safe to call from both Blood sessions and C ABI callers.
 void asr_prepare(uint64_t raw) {
     @autoreleasepool {
-        ASRBuffer *b = OBJ(ASRBuffer, raw);
-        if (!b->read_only) return;
-        if (!b->residency) {
-            MTLResidencySetDescriptor *desc = [MTLResidencySetDescriptor new];
-            desc.initialCapacity = 1;
-            b->residency = [b->storage.device newResidencySetWithDescriptor:desc error:NULL];
-            [b->residency addAllocation:b->storage];
-            [b->residency commit];
-        }
-        [b->residency requestResidency];
+        touch_residency(OBJ(ASRBuffer, raw), true);
     }
 }
 
@@ -379,7 +498,12 @@ static int32_t encode(ASRBatch *b, NSString *name, const View *views, size_t cou
     b->barrier = b->parallel;
     [b->encoder setComputePipelineState:p->state];
     for (size_t i = 0; i < count; ++i) {
-        [b->encoder setBuffer:OBJ(ASRBuffer, views[i].raw)->storage offset:views[i].off atIndex:i];
+        ASRBuffer *buf = OBJ(ASRBuffer, views[i].raw);
+        if (buf->read_only) {
+            if (!b->weights) b->weights = buf;
+            else if (b->weights != buf) touch_residency(buf, false);
+        }
+        [b->encoder setBuffer:buf->storage offset:views[i].off atIndex:i];
     }
     if (words) [b->encoder setBytes:args length:words * 4 atIndex:count];
     [b->encoder dispatchThreadgroups:MTLSizeMake(groups[0], groups[1], groups[2])
@@ -453,6 +577,9 @@ int32_t asr_matmul(uint64_t enc, const View *w, uint32_t kind, const View *x, co
                     rows = 16;
                 }
             }
+        } else if (kind == 8 && m == 1 && k <= 512) {
+            key = @"mv_q8_512";
+            cols = 8;
         } else {
             key = kind == 8 ? @"mv_q8" : kind == 1 ? @"mv_f16" : @"mv_f32";
             if (kind != 8 && m > 1 && k % 128 == 0) lanes = m == 2 && k % 256 == 0 ? 32 : 16;
@@ -467,6 +594,7 @@ uint64_t asr_commit(uint64_t enc) {
     @autoreleasepool {
         ASRBatch *b = OBJ(ASRBatch, enc);
         if (!b->encoder) { fail("Metal batch already submitted"); return 0; }
+        if (b->weights) touch_residency(b->weights, false);
         [b->encoder endEncoding];
         b->encoder = nil;
         [b->commands commit];
@@ -482,6 +610,7 @@ int32_t asr_wait(uint64_t pending, Span *span) {
         [commands waitUntilCompleted];
         if (commands.status != MTLCommandBufferStatusCompleted)
             return fail(commands.error.localizedDescription.UTF8String ?: "Metal command buffer failed");
+        if (b->weights) touch_residency(b->weights, false);
         span->start_ns = (uint64_t)(commands.GPUStartTime * 1e9);
         span->end_ns = (uint64_t)(commands.GPUEndTime * 1e9);
         if (b->gpu->log_times)

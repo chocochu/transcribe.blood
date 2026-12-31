@@ -7,21 +7,33 @@ pub linear struct Engine {
     pub file: metal.Buf
     pub model: whisperenc.Model
     priv net: Network
+    priv work: Workspace
     priv language_ids: Vec<u32>
+    priv lang_lo: u32
+    priv lang_hi: u32
 }
 
 pub fn Engine.init(gpu: metal.Gpu, file: metal.Buf, move model: whisperenc.Model)
-    -> Engine fails { transcribe.Error } {
+    -> Engine needs { metal.Api } fails { transcribe.Error } {
     let net = network(file, model)?
     let language_ids: Vec<u32> = []
+    let lang_lo = std.u32.MAX
+    let lang_hi: u32 = 0
     if model.hp.cap_lang_detect {
-        for code in model.languages { language_ids.push(model.bpe.id("<|$code|>")?) }
+        for code in model.languages {
+            let id = model.bpe.id("<|$code|>")?
+            if id < lang_lo { lang_lo = id }
+            if id > lang_hi { lang_hi = id }
+            language_ids.push(id)
+        }
     }
-    Engine { gpu, file, model: move model, net, language_ids }
+    let work = workspace(gpu, net, model.hp)?
+    Engine { gpu, file, model: move model, net, work, language_ids, lang_lo, lang_hi }
 }
 
 pub fn Engine.close(move e: Engine) needs { metal.Api } {
-    let Engine { gpu, file, model: _model, net: _net, language_ids: _ids } = move e
+    let Engine { gpu, file, model: _model, net: _net, work, language_ids: _ids, lang_lo: _lo, lang_hi: _hi } = move e
+    release(work.owned)
     file.free()
     gpu.close()
 }

@@ -246,21 +246,63 @@ pub fn Enc.conformer_attention(e: Enc, qkv: View, rel: View, out: View,
     }
 }
 
-/// Pack Whisper K/V cache rows; `width` must be a multiple of 4.
-pub fn Enc.whisper_kv_cache(e: Enc, k: View, v: View, v_bias: View, keys: View, values: View, rows: u32, width: u32)
+/// Fuse optional residual addition with Whisper LayerNorm; `width` must be a multiple of 4.
+pub fn Enc.whisper_norm(e: Enc, x: View, delta: View, res_bias: View, weight: View, b: View, out: View,
+                        rows: u32, width: u32, add_residual: bool)
     needs { Api } fails { transcribe.Error } {
-    let width4 = vec4_count("whisper_kv_cache", width)?
-    let count = rows * width4
-    dispatch(e, "wh_cache", [k, v, v_bias, keys, values], [count, width4], [ceil_div(count, 256), 1, 1], [256, 1, 1])?
+    let _ = vec4_count("whisper_norm", width)?
+    let add: u32 = if add_residual { 1 } else { 0 }
+    dispatch(e, "wh_norm", [x, delta, res_bias, weight, b, out], [width, add], [rows, 1, 1], [256, 1, 1])?
+}
+
+/// Pack head-major Whisper K/V cache planes; `width` must be a multiple of 4.
+pub fn Enc.whisper_kv_cache(e: Enc, k: View, v: View, v_bias: View, keys: View, values: View,
+                            rows: u32, width: u32, capacity: u32, past: u32, fused: bool = false)
+    needs { Api } fails { transcribe.Error } {
+    let w4 = vec4_count("whisper_kv_cache", width)?
+    let src_stride = if fused { 2 * w4 } else { w4 }
+    let count = rows * w4
+    dispatch(e, "wh_cache", [k, v, v_bias, keys, values], [count, w4, src_stride, capacity, past],
+             [ceil_div(count, 256), 1, 1], [256, 1, 1])?
 }
 
 pub fn Enc.whisper_attention(e: Enc, q: View, q_bias: View, k: View, v: View, v_bias: View, out: View,
-                             heads: u32, limit: u32, past: u32, rows: u32)
+                             heads: u32, limit: u32, past: u32, rows: u32, kv_param: u32)
     needs { Api } fails { transcribe.Error } {
     let end = if limit != 0 { limit } else { past + rows }
-    let parts = std.num.min(32, (end + 31) / 32)
-    dispatch(e, "wh_attention", [q, q_bias, k, v, v_bias, out], [heads, limit, past, rows],
+    let parts = std.num.min(32, ceil_div(end, 32))
+    dispatch(e, "wh_attention", [q, q_bias, k, v, v_bias, out], [heads, limit, past, rows, kv_param],
              [heads, rows, 1], [32 * parts, 1, 1])?
+}
+
+/// Elementwise f32 copy without multiple-of-4 alignment constraints (e.g. Whisper vocab logits).
+pub fn Enc.whisper_copy(e: Enc, src: View, dst: View, n: u32)
+    needs { Api } fails { transcribe.Error } {
+    dispatch(e, "wh_copy", [src, dst], [n], [ceil_div(n, 256), 1, 1], [256, 1, 1])?
+}
+
+/// Compute softmax probability of a single Whisper token on the GPU.
+pub fn Enc.whisper_prob(e: Enc, logits: View, out: View, vocab: u32, target: u32)
+    needs { Api } fails { transcribe.Error } {
+    dispatch(e, "wh_prob", [logits, out], [vocab, target], [1, 1, 1], [1024, 1, 1])?
+}
+
+/// Stage 1 of GPU greedy Whisper token selection over text and timestamp partitions.
+pub fn Enc.whisper_pick_part(e: Enc, logits: View, suppress: View, ts_state: View, part: View,
+                             vocab: u32, start: u32, eos: u32, step: u32, timed: bool, initial_cap: u32)
+    needs { Api } fails { transcribe.Error } {
+    let timed_flag: u32 = if timed { 1 } else { 0 }
+    dispatch(e, "wh_pick_part", [logits, suppress, ts_state, part],
+             [vocab, start, eos, step, timed_flag, initial_cap], [32, 1, 1], [256, 1, 1])?
+}
+
+/// Stage 2 of GPU greedy Whisper token selection: merge chunks, apply timestamp rules, and emit winner.
+pub fn Enc.whisper_pick_finish(e: Enc, part: View, ts_state: View, next_id: View, out: View,
+                               vocab: u32, start: u32, eos: u32, step: u32, timed: bool, initial_cap: u32)
+    needs { Api } fails { transcribe.Error } {
+    let timed_flag: u32 = if timed { 1 } else { 0 }
+    dispatch(e, "wh_pick_finish", [part, ts_state, next_id, out],
+             [vocab, start, eos, step, timed_flag, initial_cap], [1, 1, 1], [32, 1, 1])?
 }
 
 pub fn Enc.cohere_heads(e: Enc, x: View, weight: View, out: View,

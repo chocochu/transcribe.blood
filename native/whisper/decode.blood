@@ -17,12 +17,14 @@ priv fn hint(e: Engine, language: str) -> u32 fails { transcribe.Error } {
 priv fn detect(e: Engine, s: Graph, audio: metal.Buf, stop: Atomic<u32>) -> (u32, str)
     needs { metal.Api } fails { transcribe.Error } {
     let _ = forward(s, e.net, [e.model.hp.decoder_start_token_id], 0, 0, stop, false, .Some(audio))?
-    let logits = Vec.filled<f32>(e.model.hp.dec_vocab_size.to_u64(), 0.0)
-    s.logits.read_f32(0, mut logits)?
+    if e.language_ids.is_empty() { fail transcribe.Error { message: "Whisper language detection failed" } }
+    let lo = e.lang_lo
+    let logits = Vec.filled<f32>((e.lang_hi - lo + 1).to_u64(), 0.0)
+    s.logits.read_f32(lo.to_u64() * 4, mut logits)?
     let best = std.f32.NEG_INFINITY
     let index = e.language_ids.len()
     for i in 0..e.language_ids.len() {
-        let value = logits[e.language_ids[i]]
+        let value = logits[e.language_ids[i] - lo]
         if value > best {
             best = value
             index = i
@@ -30,6 +32,105 @@ priv fn detect(e: Engine, s: Graph, audio: metal.Buf, stop: Atomic<u32>) -> (u32
     }
     if index == e.language_ids.len() { fail transcribe.Error { message: "Whisper language detection failed" } }
     (e.language_ids[index], e.model.languages[index].clone())
+}
+
+priv fn initial_ts_cap(vocab: u32, start: u32, initial: f32) -> u32 {
+    if !initial.is_finite() || initial < 0.0 || start >= vocab { return vocab }
+    let cap = std.num.min((vocab - start - 1).to_f64(), initial.to_f64() / 0.02).to_u32()
+    std.num.min(start + cap + 1, vocab)
+}
+
+// Pipelined GPU greedy decoding (temperature == 0.0). Suppression, timestamp
+// masking, argmax, log-partition, and <|nospeech|> probability run on the GPU;
+// batch t+1 executes while the CPU inspects batch t's 16-byte result.
+priv fn generate_greedy(e: Engine, s: Graph, audio: Option<metal.Buf>, prompt_ids: [u32],
+                        sot: u32, o: Options, save_prefill: bool, stop: Atomic<u32>)
+    -> (Vec<u32>, f32, f32) needs { metal.Api } fails { transcribe.Error } {
+    transcribe.check_cancelled(stop)?
+    let hp = e.model.hp
+    let n = e.net
+    let vocab = hp.dec_vocab_size
+    if prompt_ids.is_empty() || prompt_ids.len() >= n.window || sot >= prompt_ids.len() {
+        fail transcribe.Error { message: "invalid Whisper decoder position" }
+    }
+    let input = std.bytes.Bytes.with_capacity(prompt_ids.len() * 4)
+    for id in prompt_ids {
+        if id >= vocab { fail transcribe.Error { message: "invalid Whisper token ID" } }
+        input.push_u32_le(id)
+    }
+    s.ids.write(0, input)?
+
+    let past = prompt_ids.len().to_u32()
+    let start = hp.no_timestamps_token_id + 1
+    let cap = initial_ts_cap(vocab, start, o.max_initial_timestamp)
+    let stride = vocab.to_u64() * 4
+    let max_decode = std.num.min(256, n.window - past)
+
+    let pipeline = metal.Pipeline.new()
+    defer metal.Pipeline.close(move pipeline)
+
+    let ids: Vec<u32> = []
+    let total: f64 = 0.0
+    let samples: u32 = 0
+    let no_speech_prob: f32 = 0.0
+    let consumed: u32 = 0
+    let ns_buf: [f32; 1] = [0.0]
+    let out_buf: [u8; 16] = [0; 16]
+
+    for batch in 0..(max_decode + 1) {
+        transcribe.check_cancelled(stop)?
+        let enc = if batch == 0 { s.gpu.overlap()? } else { s.gpu.begin()? }
+        defer enc.discard()
+        if batch == 0 {
+            let (sot_row, last_row) = encode_forward(enc, s, n, past, 0, sot, false, audio, 0)?
+            enc.whisper_prob(s.logits.view(sot_row.to_u64() * stride), s.no_speech.view(),
+                             vocab, hp.no_timestamps_token_id - 1)?
+            enc.independent()
+            enc.whisper_pick_part(s.logits.view(last_row.to_u64() * stride), s.begin_suppress.view(),
+                                  s.ts_state.view(), s.pick_part.view(),
+                                  vocab, start, hp.eos_token_id, 0, o.timestamps, cap)?
+            if save_prefill {
+                enc.independent()
+                enc.whisper_copy(s.logits.view(last_row.to_u64() * stride), s.prefill_logits.view(), vocab)?
+            }
+            enc.whisper_pick_finish(s.pick_part.view(), s.ts_state.view(),
+                                    s.ids.view(past.to_u64() * 4), s.pick_out.view(),
+                                    vocab, start, hp.eos_token_id, 0, o.timestamps, cap)?
+        } else {
+            let pos = past + batch - 1
+            let _ = encode_forward(enc, s, n, 1, pos, 0, false, .None, pos.to_u64() * 4)?
+            enc.whisper_pick_part(s.logits.view(), s.suppress.view(), s.ts_state.view(), s.pick_part.view(),
+                                  vocab, start, hp.eos_token_id, batch, o.timestamps, cap)?
+            enc.whisper_pick_finish(s.pick_part.view(), s.ts_state.view(),
+                                    s.ids.view((pos + 1).to_u64() * 4), s.pick_out.view(batch.to_u64() * 16),
+                                    vocab, start, hp.eos_token_id, batch, o.timestamps, cap)?
+        }
+        transcribe.check_cancelled(stop)?
+        let last_batch = batch == max_decode
+        let _ = pipeline.submit(enc, last_batch)?
+        if batch == 1 {
+            s.no_speech.read_f32(0, mut ns_buf)?
+            no_speech_prob = ns_buf[0]
+        }
+        let ready = if last_batch { batch + 1 } else { batch }
+        while consumed < ready {
+            s.pick_out.read(consumed.to_u64() * 16, mut out_buf)?
+            let token = std.bytes.load_u32_le(out_buf, 0)
+            let lp = std.f32.from_bits(std.bytes.load_u32_le(out_buf, 4))
+            let valid = std.bytes.load_u32_le(out_buf, 8)
+            if valid == 0 { fail transcribe.Error { message: "no valid Whisper token" } }
+            total += lp.to_f64()
+            samples += 1
+            if consumed < 256 {
+                ids.push(token)
+                if token == hp.eos_token_id || past + consumed >= n.window {
+                    return (move ids, (total / samples.to_f64()).to_f32(), no_speech_prob)
+                }
+            }
+            consumed += 1
+        }
+    }
+    (move ids, (total / samples.to_f64()).to_f32(), no_speech_prob)
 }
 
 priv fn generate(e: Engine, s: Graph, initial: Vec<f32>, past: u32, o: Options, temperature: f32,
@@ -62,21 +163,36 @@ priv fn decode_window(e: Engine, s: Graph, audio: Option<metal.Buf>, ids: [u32],
     -> (Vec<u32>, Chunk) needs { metal.Api } fails { transcribe.Error } {
     let hp = e.model.hp
     let capture = trace.enabled && seek == 0
-    let (start, last) = forward(s, e.net, ids, 0, sot, stop, capture, audio)?
-    if capture { capture_prompt(s, e.net, ids.len().to_u32(), mut trace)? }
-    let initial = Vec.filled<f32>(hp.dec_vocab_size.to_u64(), 0.0)
-    let stride = hp.dec_vocab_size.to_u64() * 4
-    s.logits.read_f32(start.to_u64() * stride, mut initial)?
-    let no_speech_prob = probability(initial, hp.no_timestamps_token_id - 1)
-    s.logits.read_f32(last.to_u64() * stride, mut initial)?
-    // The prefix is read-only after prefill. Retries overwrite generated
-    // rows in place and never attend to stale rows beyond the new position.
     let temperature = o.temperature
     let tier: i32 = 0
+    let initial: Vec<f32> = []
+    let no_speech_prob: f32 = 0.0
+    let use_gpu = temperature == 0.0 && !capture
+    if !use_gpu {
+        let (start, last) = forward(s, e.net, ids, 0, sot, stop, capture, audio)?
+        if capture { capture_prompt(s, e.net, ids.len().to_u32(), mut trace)? }
+        initial = Vec.filled<f32>(hp.dec_vocab_size.to_u64(), 0.0)
+        let stride = hp.dec_vocab_size.to_u64() * 4
+        s.logits.read_f32(start.to_u64() * stride, mut initial)?
+        no_speech_prob = probability(initial, hp.no_timestamps_token_id - 1)
+        s.logits.read_f32(last.to_u64() * stride, mut initial)?
+    }
+    // The prefix is read-only after prefill. Retries overwrite generated
+    // rows in place and never attend to stale rows beyond the new position.
     loop {
         transcribe.check_cancelled(stop)?
-        let (tail, avg_logprob) = generate(e, s, initial, ids.len().to_u32(), o, temperature,
-                                          mut rng, stop, capture && tier == 0, mut trace)?
+        let (tail, avg_logprob) = if use_gpu && tier == 0 {
+            let (t, avg, ns) = generate_greedy(e, s, audio, ids, sot, o, o.temperature_inc > 0.0, stop)?
+            no_speech_prob = ns
+            (move t, avg)
+        } else {
+            if initial.is_empty() {
+                initial = Vec.filled<f32>(hp.dec_vocab_size.to_u64(), 0.0)
+                s.prefill_logits.read_f32(0, mut initial)?
+            }
+            generate(e, s, initial, ids.len().to_u32(), o, temperature,
+                     mut rng, stop, capture && tier == 0, mut trace)?
+        }
         let ratio = compression_ratio(tail)
         let result = decide(o, temperature, ratio, avg_logprob, no_speech_prob)
         if result is .Retry(next) {
@@ -159,7 +275,7 @@ pub fn Engine.run_into(e: Engine, pcm: [f32], language: str, stop: Atomic<u32>, 
         trace.encode_ns += decoding - encoding
         let owned: Vec<metal.Buf> = []
         defer release(owned)
-        let s = graph(e.gpu, e.net, ids.len(), first && trace.enabled, mut owned)?
+        let s = graph(e, ids.len(), first && trace.enabled, mut owned)?
         let input: Option<metal.Buf> = .Some(audio)
         if hp.cap_lang_detect && first && language.is_empty() {
             let (id, code) = detect(e, s, audio, stop)?
