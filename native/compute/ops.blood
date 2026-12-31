@@ -332,3 +332,14 @@ pub fn Enc.whisper_read_audio(e: Enc, q: View, bias: View, cache: View, lengths:
                               heads: u32, capacity: u32, batch: u32) needs { Api } fails { transcribe.Error } {
     dispatch(e, "wh_read_audio", [q, bias, cache, lengths, out], [heads, capacity], [heads, batch, 1], [512, 1, 1])?
 }
+
+pub fn Enc.whisper_batch_self(e: Enc, q: View, bias: View, k: View, v: View, v_bias: View, cache: View, out: View,
+                              heads: u32, capacity: u32, past: u32, batch: u32) needs { Api } fails { transcribe.Error } {
+    dispatch(e, "wh_batch_self", [q, bias, k, v, v_bias, cache, out], [heads, 0, past, 1, capacity],
+             [heads, batch, 1], [32 * std.num.min(9, ceil_div(past + 1, 32)), 1, 1])?
+}
+
+pub fn Enc.whisper_batch_pick(e: Enc, logits: View, mask: View, next: View, confidence: View,
+                              vocab: u32, eos: u32, batch: u32) needs { Api } fails { transcribe.Error } {
+    dispatch(e, "wh_batch_pick", [logits, mask, next, confidence], [vocab, eos], [batch, 1, 1], [256, 1, 1])?
+}

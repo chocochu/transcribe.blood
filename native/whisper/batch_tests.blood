@@ -55,3 +55,47 @@ test "packed audio attention isolates windows, ignores stale frames and keeps pe
         }
     }
 }
+
+test "batched text attention keeps separate histories and selects only unsuppressed text or EOS" {
+    if !(std.os.target() is .MacOs) { return }
+    provide { compute.Api } {
+        let g = compute.Gpu.open()?
+        defer g.close()
+        let kv = g.buffer(2 * 64 * 64 * 4)?
+        defer kv.free()
+        let zero = g.buffer(2 * 64 * 4)?
+        defer zero.free()
+        zero.write_f32(0, Vec.filled<f32>(128, 0.0))?
+        let values = g.buffer(2 * 64 * 4)?
+        defer values.free()
+        values.write_f32(0, [if i < 64 { 1.0f32 } else { -3.0f32 } for i in 0..128])?
+        let out = g.buffer(2 * 64 * 4)?
+        defer out.free()
+        let e = g.begin()?
+        defer e.discard()
+        for step in 0..33u32 {
+            let v = if step == 32 { zero } else { values }
+            e.whisper_batch_self(zero.view(), zero.view(), zero.view(), v.view(), zero.view(), kv.view(), out.view(),
+                                 1, 64, step, 2)?
+        }
+        let _ = e.submit()?
+        let actual = Vec.filled<f32>(128, 0.0)
+        out.read_f32(0, mut actual)?
+        for i in 0..128u64 {
+            let expected: f32 = if i < 64 { 32.0 / 33.0 } else { -96.0 / 33.0 }
+            assert (actual[i] - expected).abs() < 0.00001
+        }
+        values.write_f32(0, [1.0, 8.0, 1.0, 9.0, 0.0, 6.0, 2.0, 9.0])?
+        zero.write(0, [2, 0, 0, 0])?
+        let pick = g.begin()?
+        defer pick.discard()
+        pick.whisper_batch_pick(values.view(), zero.view(), out.view(), out.view(8), 4, 2, 2)?
+        let _ = pick.submit()?
+        let tokens: [u8; 8] = [0; 8]
+        out.read(0, mut tokens)?
+        assert std.bytes.load_u32_le(tokens, 0) == 0 && std.bytes.load_u32_le(tokens, 4) == 2
+        let confidence: [f32; 2] = [0.0; 2]
+        out.read_f32(8, mut confidence)?
+        assert (confidence[0] + std.f32.ln(2.0)).abs() < 0.00001 && confidence[1] > confidence[0]
+    }
+}

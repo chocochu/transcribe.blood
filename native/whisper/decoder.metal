@@ -452,3 +452,53 @@ kernel void wh_read_audio(const device float2 *q, const device float2 *bias, con
         out[dst] = value * (1.0f / norm);
     }
 }
+
+// Each row advances a separate transcript at the same token position.
+// Publish the new key and value before this head reads its own history.
+kernel void wh_batch_self(const device float4 *q, const device float4 *bias, const device float4 *k,
+                          const device float4 *v, const device float4 *vb, device half4 *cache,
+                          device float4 *out, constant uint *p, uint2 group [[threadgroup_position_in_grid]],
+                          uint tid [[thread_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]],
+                          uint sg [[simdgroup_index_in_threadgroup]], uint parts [[simdgroups_per_threadgroup]]) {
+    const uint width = p[0] * 16, row = group.y * width;
+    device half4 *keys = cache + 2 * row * p[4];
+    device half4 *values = keys + width * p[4];
+    if (tid < 16) {
+        const uint col = group.x * 16 + tid, dst = (group.x * p[4] + p[2]) * 16 + tid;
+        keys[dst] = half4(k[row + col]);
+        values[dst] = half4(v[row + col] + vb[col]);
+    }
+    threadgroup_barrier(mem_flags::mem_device);
+    threadgroup float4 partials[9 * 17];
+    threadgroup float2 stats[9];
+    wh_tile<half4, 2>(q + row, bias, keys, values, vb, out + row, p, uint2(group.x, 0),
+                      lane, sg, parts, partials, stats);
+}
+
+// Only text and EOS compete in a batch. A single group per window is
+// enough to keep the GPU busy, so there is no intermediate logits pass.
+kernel void wh_batch_pick(const device float *logits, const device uint *suppress, device uint *next,
+                          device float *confidence, constant uint *p, uint row [[threadgroup_position_in_grid]],
+                          uint t [[thread_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]],
+                          uint sg [[simdgroup_index_in_threadgroup]]) {
+    threadgroup float maxima[8], sums[8], top, total;
+    threadgroup uint indices[8], winner;
+    uint index = UINT_MAX;
+    float best = -FLT_MAX, sum = 0;
+    for (uint id = t; id <= p[1]; id += 256) {
+        if ((suppress[id >> 5] >> (id & 31)) & 1u) continue;
+        const float x = logits[row * p[0] + id];
+        if (x > best) {
+            sum = sum * exp(best - x) + 1;
+            best = x;
+            index = id;
+        } else {
+            sum += exp(x - best);
+        }
+    }
+    wh_reduce_chunk(best, index, sum, lane, sg, maxima, indices, sums, top, winner, total);
+    if (t == 0) {
+        next[row] = min(winner, p[1]);
+        confidence[row] = winner == UINT_MAX ? -FLT_MAX : -log(total);
+    }
+}
