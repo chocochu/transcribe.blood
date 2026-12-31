@@ -58,3 +58,17 @@ test "opposing pause searches keep the middle window inside its limit" {
     for (a, b) in spans { assert b - a <= limit }
     assert spans[0].1 == spans[1].0 && spans[1].1 == spans[2].0
 }
+
+test "a wider pause search can reach distant speaker changes and still respect the span limit" {
+    let x = Vec.filled<f32>(45 * RATE, 0.125)
+    for second in [11u64, 34] {
+        for i in second * RATE - 6 * HOP..second * RATE + 6 * HOP { x[i] = 0.0 }
+    }
+    x[22 * RATE] = 0.0
+    let stop = std.sync.Atomic.new<u32>(0)
+    let wide = split(x, 3, stop, 24 * RATE, 4 * RATE)?
+    assert wide.len() == 3 && wide[1] == (11 * RATE, 34 * RATE)
+    let capped = split(x, 3, stop, 20 * RATE, 4 * RATE)?
+    assert capped.len() == 3
+    for (a, b) in capped { assert b > a && b - a <= 20 * RATE }
+}

@@ -40,7 +40,9 @@ priv fn piece_count(samples: u64) -> u64 {
 pub fn Engine.offline(e: Engine, pcm: [f32], language: str, stop: std.sync.Atomic<u32>)
     -> transcribe.Transcript needs { std.tasks.Tasks } fails { transcribe.Error } {
     let lang = resolve_language(e, language)?
-    let spans = transcribe.pcm.split(pcm, piece_count(pcm.len()), stop)?
+    // Reach the pause between speakers on shorter pieces without growing
+    // the longest piece beyond the previous 20 s + two 2 s shifts.
+    let spans = transcribe.pcm.split(pcm, piece_count(pcm.len()), stop, 24 * RATE, 4 * RATE)?
     let parts = provide { tiny.par.Few(decode_width()) } {
         std.tasks.par_map_dynamic(spans, 1) { span =>
             if stop.load(.Acquire) != 0 { "" } else {
