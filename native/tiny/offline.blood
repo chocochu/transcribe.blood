@@ -29,11 +29,11 @@ priv fn Recognizer.text(r: Recognizer, pcm: [f32], lang: u64) -> str needs { std
     out
 }
 
-// Keep up to four pieces busy on a minute of speech. Aim for 10–20
-// seconds per piece before moving the cuts to quiet points.
+// Aim for four pieces on a minute of speech. Split longer files into
+// 20-second pieces before moving the cuts to quiet points.
 priv fn piece_count(samples: u64) -> u64 {
     let target = FRAME * LONGEST
-    let parallel = std.num.min(THREADS, samples / (target / 2))
+    let parallel = std.num.min(4u64, samples / (target / 2))
     std.num.max((samples + target - 1) / target, parallel)
 }
 
@@ -41,7 +41,7 @@ pub fn Engine.offline(e: Engine, pcm: [f32], language: str, stop: std.sync.Atomi
     -> transcribe.Transcript needs { std.tasks.Tasks } fails { transcribe.Error } {
     let lang = resolve_language(e, language)?
     let spans = transcribe.pcm.split(pcm, piece_count(pcm.len()), stop)?
-    let parts = provide { tiny.par.Few(THREADS) } {
+    let parts = provide { tiny.par.Few(decode_width()) } {
         std.tasks.par_map_dynamic(spans, 1) { span =>
             if stop.load(.Acquire) != 0 { "" } else {
                 e.recognizer.text(pcm[span.0..span.1], lang)

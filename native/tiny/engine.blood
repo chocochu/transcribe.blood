@@ -21,12 +21,15 @@ priv fn unpacked(move file: Vec<u8>) -> Vec<u8> fails { transcribe.Error } {
     std.compress.gzip.decompress(file, 256 << 20) catch { _ => fail transcribe.Error { message: "model file: damaged gzip" } }
 }
 
-/// Limit parallelism within one layer. Longer files also schedule independent pieces.
-priv const THREADS: u64 = 4
+// Wider layers speed up short utterances. With long files the same pool
+// also shares the work across pieces. Keep the original decoder at four.
+priv fn decode_width() -> u64 needs { std.tasks.Tasks } {
+    std.num.min(std.tasks.Tasks.width(), 8u64)
+}
 
 pub fn Engine.new(move pack: Vec<u8>, vad: [u8]) -> Engine needs { std.tasks.Tasks } fails { transcribe.Error } {
     let file = unpacked(move pack)?
-    provide { tiny.par.Few(THREADS) } { Engine { recognizer: Recognizer.load(move file, vad)? } }
+    provide { tiny.par.Few(decode_width()) } { Engine { recognizer: Recognizer.load(move file, vad)? } }
 }
 
 /// The languages of a pack, without its weights.
@@ -76,7 +79,7 @@ pub fn Engine.run_into(e: Engine, pcm: [f32], language: str, mut out: Output, ab
     let r = e.recognizer
     let lang = resolve_language(e, language)?
     out.transcript.language = r.model.langs[lang].code.clone()
-    provide { tiny.par.Few(THREADS) } {
+    provide { tiny.par.Few(4) } {
         let s = r.recording(pcm, lang, abort)?
         loop {
             if abort() { fail transcribe.Error { kind: .Cancelled, message: "cancelled" } }

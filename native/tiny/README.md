@@ -3,7 +3,7 @@
 Runs [TinyASR](https://github.com/dkaraush/tinyasr) packs (`.tzf` or `.tzf.gz`) on the CPU. The model also loads [Silero VAD](../silero/README.md) for live transcription and sentence timing, so `silero-vad.gguf` has to be in the same folder as the pack.
 
 - A pack with several languages needs one of them named (`-l en`). It cannot detect the language.
-- For files, the CLI and Blood session decode up to four pieces in parallel. Each can use up to four workers from the same CPU pool. The decoder cuts near pauses, raises sustained quiet speech and adds 320 ms of silence to short replies and pieces that end in speech.
+- For files, the CLI and Blood session split near pauses and decode pieces in parallel. A minute of continuous speech yields four pieces. File and live decoding use the shared CPU pool with a scheduling width of up to eight. Files with sustained quiet speech get a volume boost. Short replies and pieces that end in speech get 320 ms of silence.
 - With `--live`, the [live decoder](live.blood) checks speech as it arrives and keeps completed sentences. It revisits the open sentence during speech and after a pause. Previews can omit uncertain words. Always use the final result on release.
 - Use `--parity` or `model.session(.None, true)` to keep the earlier file and live decoders. In live mode this reads the whole recording for each preview. Trimming trailing silence in the new default can change words and punctuation.
 - The C API retains sentence decoding with segment and word times. Vocabulary hints and the `.Stream` session mode are unsupported.

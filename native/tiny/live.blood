@@ -65,7 +65,7 @@ pub fn Engine.feed(e: Engine, mut live: Live, pcm: [f32], final: bool, stop: std
     // before showing the final word. No extra recognition pass is needed.
     let settled = live.voice + PAUSE
     if refresh_at(live.voice, n, live.decoded, final) is .Some(end) {
-        let next = provide { tiny.par.Few(THREADS) } { live.recording.refresh(r, end, mut live.prefix, stop)? }
+        let next = provide { tiny.par.Few(decode_width()) } { live.recording.refresh(r, end, mut live.prefix, stop)? }
         if !final { tiny.text.preview(live.raw, next, mut live.shown, n >= settled, lang) }
         live.raw = move next
         live.decoded = end
