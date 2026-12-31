@@ -15,8 +15,8 @@ test "packed audio attention isolates windows, ignores stale frames and keeps pe
         defer values.free()
         let bias = g.buffer(128 * 4)?
         defer bias.free()
-        let lengths = g.buffer(2 * 4)?
-        defer lengths.free()
+        let lanes = g.buffer(2 * 8)?
+        defer lanes.free()
         let out = g.buffer(256 * 4)?
         defer out.free()
         let data = Vec.filled<f32>(32 * 128, 0.0)
@@ -25,9 +25,11 @@ test "packed audio attention isolates windows, ignores stale frames and keeps pe
         keys.write_f32(0, [7.0])?
         bias.write_f32(0, data[..128])?
         let len = std.bytes.Bytes.new()
+        len.push_u32_le(0)
         len.push_u32_le(32)
+        len.push_u32_le(1)
         len.push_u32_le(3)
-        lengths.write(0, len)?
+        lanes.write(0, len)?
         for i in 0..2u64 {
             for t in 0..32u64 {
                 for c in 0..128u64 {
@@ -43,7 +45,7 @@ test "packed audio attention isolates windows, ignores stale frames and keeps pe
         }
         let e = g.begin()?
         defer e.discard()
-        e.whisper_read_audio(keys.view(), bias.view(), cache.view(), lengths.view(), out.view(), 2, rows, 2)?
+        e.whisper_read_audio(keys.view(), bias.view(), cache.view(), lanes.view(), out.view(), 2, rows, 2)?
         let _ = e.submit()?
         let result = Vec.filled<f32>(256, 0.0)
         out.read_f32(0, mut result)?
@@ -53,6 +55,14 @@ test "packed audio attention isolates windows, ignores stale frames and keeps pe
             let expected = if i < 64 { x * (31.0 - w) / (31.0 + w) } else if i < 128 { x } else { -x }
             assert (result[i] - expected).abs() < 0.0001
         }
+        // Compact the second window onto row zero. Its three-frame limit
+        // and its audio cache must follow it together.
+        let last = g.begin()?
+        defer last.discard()
+        last.whisper_read_audio(keys.view(), bias.view(), cache.view(), lanes.view(8), out.view(), 2, rows, 1)?
+        let _ = last.submit()?
+        out.read_f32(0, mut result)?
+        for i in 0..128u64 { assert (result[i] - result[i + 128]).abs() < 0.0001 }
     }
 }
 
@@ -61,6 +71,9 @@ test "batched text attention keeps separate histories and selects only unsuppres
     provide { compute.Api } {
         let g = compute.Gpu.open()?
         defer g.close()
+        let lanes = g.buffer(16)?
+        defer lanes.free()
+        lanes.write(0, [0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0])?
         let kv = g.buffer(2 * 64 * 64 * 4)?
         defer kv.free()
         let zero = g.buffer(2 * 64 * 4)?
@@ -75,8 +88,8 @@ test "batched text attention keeps separate histories and selects only unsuppres
         defer e.discard()
         for step in 0..33u32 {
             let v = if step == 32 { zero } else { values }
-            e.whisper_batch_self(zero.view(), zero.view(), zero.view(), v.view(), zero.view(), kv.view(), out.view(),
-                                 1, 64, step, 2)?
+            e.whisper_batch_self(zero.view(), zero.view(), zero.view(), v.view(), zero.view(), kv.view(), lanes.view(),
+                                 out.view(), 1, 64, step, 2)?
         }
         let _ = e.submit()?
         let actual = Vec.filled<f32>(128, 0.0)
@@ -85,6 +98,14 @@ test "batched text attention keeps separate histories and selects only unsuppres
             let expected: f32 = if i < 64 { 32.0 / 33.0 } else { -96.0 / 33.0 }
             assert (actual[i] - expected).abs() < 0.00001
         }
+        // Only the second window remains, and it is now the first row.
+        let last = g.begin()?
+        defer last.discard()
+        last.whisper_batch_self(zero.view(), zero.view(), zero.view(), zero.view(), zero.view(), kv.view(),
+                                lanes.view(8), out.view(), 1, 64, 33, 1)?
+        let _ = last.submit()?
+        out.read_f32(0, mut actual)?
+        assert (actual[0] + 96.0 / 34.0).abs() < 0.00001
         values.write_f32(0, [1.0, 8.0, 1.0, 9.0, 0.0, 6.0, 2.0, 9.0])?
         zero.write(0, [2, 0, 0, 0])?
         let pick = g.begin()?

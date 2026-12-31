@@ -411,12 +411,12 @@ inline float2 wh_pair(uchar code) {
 // One group per (head, window). Score only the frames actually encoded for
 // that window. Each SIMD group handles a balanced slice, including the tail.
 kernel void wh_read_audio(const device float2 *q, const device float2 *bias, const device uchar *cache,
-                          const device uint *lengths, device float2 *out, constant uint *p,
+                          const device uint2 *lanes, device float2 *out, constant uint *p,
                           uint2 g [[threadgroup_position_in_grid]], uint lane [[thread_index_in_simdgroup]],
                           uint sg [[simdgroup_index_in_threadgroup]], uint parts [[simdgroups_per_threadgroup]]) {
-    const uint heads = p[0], cap = p[1], rows = lengths[g.y], size = heads * cap;
+    const uint heads = p[0], cap = p[1], rows = lanes[g.y].y, size = heads * cap;
     const uint dst = (g.y * heads + g.x) * 32 + lane;
-    const device uchar *keys = cache + ulong(g.y) * size * 68;
+    const device uchar *keys = cache + ulong(lanes[g.y].x) * size * 68;
     const device uchar *values = keys + size * 34;
     const device half *ks = (const device half *)(keys + size * 32) + g.x * cap;
     const device half *vs = (const device half *)(values + size * 32) + g.x * cap;
@@ -457,11 +457,12 @@ kernel void wh_read_audio(const device float2 *q, const device float2 *bias, con
 // Publish the new key and value before this head reads its own history.
 kernel void wh_batch_self(const device float4 *q, const device float4 *bias, const device float4 *k,
                           const device float4 *v, const device float4 *vb, device half4 *cache,
-                          device float4 *out, constant uint *p, uint2 group [[threadgroup_position_in_grid]],
+                          const device uint2 *lanes, device float4 *out, constant uint *p,
+                          uint2 group [[threadgroup_position_in_grid]],
                           uint tid [[thread_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]],
                           uint sg [[simdgroup_index_in_threadgroup]], uint parts [[simdgroups_per_threadgroup]]) {
     const uint width = p[0] * 16, row = group.y * width;
-    device half4 *keys = cache + 2 * row * p[4];
+    device half4 *keys = cache + 2 * lanes[group.y].x * width * p[4];
     device half4 *values = keys + width * p[4];
     if (tid < 16) {
         const uint col = group.x * 16 + tid, dst = (group.x * p[4] + p[2]) * 16 + tid;

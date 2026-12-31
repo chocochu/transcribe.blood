@@ -65,7 +65,7 @@ priv fn windows(pcm: [f32], stop: Atomic<u32>) -> Vec<Window> fails { transcribe
 // Both are layer-major, with one independent slice per window in each layer.
 priv struct Batch {
     graph: Graph
-    lengths: compute.Buf
+    lanes: compute.Buf
     audio: compute.Buf
     scores: compute.Buf
     capacity: u32
@@ -83,11 +83,10 @@ priv fn batch(e: Engine, width: u64, capacity: u32, mut owned: Vec<compute.Buf>)
     let slots = width * n.blocks.len()
     if width > 17 { s.logits = allocate(g, mut owned, width * n.embedding.dims[1].to_u64() * 4)? }
     s.cache = allocate(g, mut owned, slots * text_bytes)?
-    s.ids = allocate(g, mut owned, 258 * width * 4)?
     Batch {
         graph: s, capacity, audio_bytes, text_bytes
         audio: allocate(g, mut owned, slots * audio_bytes)?
-        lengths: allocate(g, mut owned, width * 4)?
+        lanes: allocate(g, mut owned, width * 8)?
         scores: allocate(g, mut owned, 4 * width * 4)?
     }
 }
@@ -98,10 +97,8 @@ priv fn Batch.listen(b: Batch, engine: Engine, encoder: whisperenc.BatchEncoder,
     let n = engine.net
     let pipe = compute.Pipeline.new()
     defer compute.Pipeline.close(move pipe)
-    let lengths = std.bytes.Bytes.with_capacity(4 * spans.len())
     for lane in 0..spans.len() {
         let w = spans[lane]
-        lengths.push_u32_le(w.rows)
         let cmd = engine.gpu.overlap()?
         defer cmd.discard()
         let audio = encoder.encode(cmd, engine.file, engine.model, pcm[w.start..w.end], w.rows, lane, stop)?
@@ -113,32 +110,32 @@ priv fn Batch.listen(b: Batch, engine: Engine, encoder: whisperenc.BatchEncoder,
         }
         let _ = pipe.submit(cmd, lane + 1 == spans.len())?
     }
-    b.lengths.write(0, lengths)?
 }
 
 // Rows are different windows at one position, so every row gets the same
 // positional embedding. The two forced prompt tokens go through this path too.
-priv fn Batch.step(b: Batch, cmd: compute.Enc, n: Network, rows: u32, past: u32)
+priv fn Batch.step(b: Batch, cmd: compute.Enc, n: Network, width: u64, rows: u32, past: u32, slot: u32)
     needs { compute.Api } fails { transcribe.Error } {
     let s = b.graph
-    let ids = s.ids.view(past.to_u64() * rows.to_u64() * 4)
+    let ids = s.ids.view(slot.to_u64() * rows.to_u64() * 4)
     cmd.embed(ids, n.file.view(n.embedding.off), s.x.view(), rows, n.width, n.embedding.ggml_type)?
     cmd.add_bias(s.x.view(), n.file.view(n.position + (past * n.width).to_u64() * 4), rows * n.width, n.width)?
     let pending: Option<compute.View> = .None
     for i in 0..n.blocks.len() {
         let block = n.blocks[i]
         let a = block.causal
-        let layer = i * rows.to_u64()
+        let layer = i * width
         norm_step(s, cmd, n, a.norm, rows, pending)?
         project(n, cmd, a.q.weight, s.norm.view(), s.q.view(), rows)?
         project_kv(s, cmd, n, a, s.norm.view(), rows, false)?
         cmd.whisper_batch_self(s.q.view(), a.q.bias, s.kv.view(), s.kv.view(s.v_off), a.v.bias,
-                               s.cache.view(layer * b.text_bytes), s.norm.view(), n.width / 64, HISTORY, past, rows)?
+                               s.cache.view(layer * b.text_bytes), b.lanes.view(), s.norm.view(),
+                               n.width / 64, HISTORY, past, rows)?
         project(n, cmd, a.out.weight, s.norm.view(), s.delta.view(), rows)?
         let cross = block.cross
         norm_step(s, cmd, n, cross.norm, rows, .Some(a.out.bias))?
         project(n, cmd, cross.q.weight, s.norm.view(), s.q.view(), rows)?
-        cmd.whisper_read_audio(s.q.view(), cross.q.bias, b.audio.view(layer * b.audio_bytes), b.lengths.view(),
+        cmd.whisper_read_audio(s.q.view(), cross.q.bias, b.audio.view(layer * b.audio_bytes), b.lanes.view(),
                                s.norm.view(), n.width / 64, b.capacity, rows)?
         project(n, cmd, cross.out.weight, s.norm.view(), s.delta.view(), rows)?
         norm_step(s, cmd, n, block.norm, rows, .Some(cross.out.bias))?
@@ -160,53 +157,65 @@ priv struct Hypothesis {
     ended: bool = false
 }
 
-priv fn Batch.generate(b: Batch, engine: Engine, count: u64, stop: Atomic<u32>)
+priv fn Batch.generate(b: Batch, engine: Engine, spans: [Window], stop: Atomic<u32>)
     -> Vec<Hypothesis> needs { compute.Api } fails { transcribe.Error } {
     let hp = engine.model.hp
     let n = engine.net
     n.batched = true
     let s = b.graph
-    let prompt = std.bytes.Bytes.with_capacity(8 * count)
-    for _ in 0..count { prompt.push_u32_le(hp.decoder_start_token_id) }
-    for _ in 0..count { prompt.push_u32_le(hp.no_timestamps_token_id) }
-    s.ids.write(0, prompt)?
+    let count = spans.len()
     let result: Vec<Hypothesis> = [Hypothesis {} for _ in 0..count]
-    let left = count
-    let stride = count * 4
-    let tokens = Vec.filled<u8>(4 * stride, 0)
+    let tokens = Vec.filled<u8>(16 * count, 0)
     let scores = Vec.filled<f32>(4 * count, 0.0)
-    // Four dependent steps per submission. Stop reading a lane at its first
-    // EOS even when other lanes still have tokens to generate.
+    // Compact the inputs after EOS without moving a window's attention
+    // cache. The first two rows and four generated rows fit the prompt buffer.
     for turn in 0..64u32 {
         transcribe.check_cancelled(stop)?
+        let live: Vec<u64> = []
+        let map = std.bytes.Bytes.with_capacity(8 * count)
+        let input = std.bytes.Bytes.with_capacity(8 * count)
+        if turn == 0 {
+            for _ in 0..count { input.push_u32_le(hp.decoder_start_token_id) }
+        }
+        for i in 0..count {
+            if result[i].ended { continue }
+            map.push_u32_le(i.to_u32())
+            map.push_u32_le(spans[i].rows)
+            live.push(i)
+            let id = if turn == 0 { hp.no_timestamps_token_id } else { result[i].ids[result[i].ids.len() - 1] }
+            input.push_u32_le(id)
+        }
+        if live.is_empty() { break }
+        let size = live.len()
+        let rows = size.to_u32()
+        let stride = 4 * size
+        b.lanes.write(0, map)?
+        s.ids.write(if turn == 0 { 0 } else { stride }, input)?
         let cmd = engine.gpu.begin()?
         defer cmd.discard()
-        if turn == 0 { b.step(cmd, n, count.to_u32(), 0)? }
-        let offset = (turn.to_u64() * 4 + 2) * stride
+        if turn == 0 { b.step(cmd, n, count, rows, 0, 0)? }
         for j in 0..4u32 {
             let past = 1 + turn * 4 + j
-            b.step(cmd, n, count.to_u32(), past)?
+            b.step(cmd, n, count, rows, past, j + 1)?
             let mask = if past == 1 { s.begin_suppress } else { s.suppress }
             let row = j.to_u64() * stride
-            cmd.whisper_batch_pick(s.logits.view(), mask.view(), s.ids.view(offset + row), b.scores.view(row),
-                                   hp.dec_vocab_size, hp.eos_token_id, count.to_u32())?
+            cmd.whisper_batch_pick(s.logits.view(), mask.view(), s.ids.view(2 * stride + row), b.scores.view(row),
+                                   hp.dec_vocab_size, hp.eos_token_id, rows)?
         }
         let _ = cmd.submit()?
-        s.ids.read(offset, mut tokens)?
-        b.scores.read_f32(0, mut scores)?
-        for k in 0..scores.len() {
-            let lane = k % count
+        s.ids.read(2 * stride, mut tokens[..4 * stride])?
+        b.scores.read_f32(0, mut scores[..4 * size])?
+        for k in 0..4 * size {
+            let lane = live[k % size]
             if result[lane].ended { continue }
             let token = std.bytes.load_u32_le(tokens, k * 4)
             result[lane].score += scores[k]
             if token == hp.eos_token_id {
                 result[lane].ended = true
-                left -= 1
             } else {
                 result[lane].ids.push(token)
             }
         }
-        if left == 0 { break }
     }
     result
 }
@@ -242,7 +251,7 @@ priv fn batched(e: Engine, pcm: [f32], language: str, stop: Atomic<u32>, limit: 
         let end = std.num.min(base + width, spans.len())
         let group = spans[base..end]
         b.listen(e, encoder, pcm, group, stop)?
-        let results = b.generate(e, group.len(), stop)?
+        let results = b.generate(e, group, stop)?
         for i in 0..group.len() {
             transcribe.check_cancelled(stop)?
             let w = group[i]
