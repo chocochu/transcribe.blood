@@ -48,6 +48,13 @@ pub struct Recording {
     /// Whole frames, silence at the end.
     pcm: Vec<f32>
     voiced: Vec<bool>
+    cursor: Cursor = Cursor {}
+}
+
+// Live decoding can revisit an unfinished sentence while keeping the
+// boundary and context of every completed sentence.
+@derive(Copy)
+struct Cursor {
     /// The frame where the next piece starts, and how many before it are heard again.
     open: u64 = 0
     before: u64 = 0
@@ -56,26 +63,40 @@ pub struct Recording {
 }
 
 pub fn Recognizer.recording(r: Recognizer, pcm: [f32], lang: u64, abort: () -> bool) -> Recording fails { transcribe.Error } {
-    let x = pcm.to_vec()
-    let n = (x.len() + FRAME - 1) / FRAME
-    for _ in x.len()..n * FRAME { x.push(0.0) }
-    let s = silero.Stream.new()
-    let probs = s.process(r.vad, x, .Feed, abort)?.probs
-    let voiced = Vec.with_capacity<bool>(n)
-    let on = false
+    let s = Recording { pcm: pcm.to_vec(), lang, voiced: [] }
+    let detector = silero.Stream.new()
+    let _ = s.label(r, mut detector, true, abort)?
+    s
+}
+
+// A complete 40 ms label depends only on 32 ms Silero frames that
+// have ended by that point. Pad a partial frame only at release.
+fn Recording.label(mut s: Recording, r: Recognizer, mut detector: silero.Stream, final: bool, abort: () -> bool)
+    -> u64 fails { transcribe.Error } {
+    if final {
+        let n = (s.pcm.len() + FRAME - 1) / FRAME
+        for _ in s.pcm.len()..n * FRAME { s.pcm.push(0.0) }
+    }
+    let start = s.voiced.len()
+    let end = s.pcm.len() / FRAME
+    let data = detector.process(r.vad, s.pcm[start * FRAME..end * FRAME], .Feed, abort)?
+    let on = start > 0 && s.voiced[start - 1]
     let next: u64 = 0
-    for f in 0..n {
-        while next < probs.len() && (next + 1) * silero.FRAME <= (f + 1) * FRAME {
-            on = probs[next] > r.model.vad_on || (on && probs[next] > r.model.vad_off)
+    let last: u64 = 0
+    for f in start..end {
+        while next < data.probs.len() && (data.first_frame + next + 1) * silero.FRAME <= (f + 1) * FRAME {
+            let p = data.probs[next]
+            on = p > r.model.vad_on || (on && p > r.model.vad_off)
             next += 1
         }
-        voiced.push(on)
+        s.voiced.push(on)
+        if on { last = f + 1 }
     }
-    Recording { lang, pcm: x, voiced }
+    last
 }
 
 /// Seconds of the recording that are done.
-pub fn Recording.position(s: Recording) -> f64 { (s.open * FRAME).to_f64() / RATE.to_f64() }
+pub fn Recording.position(s: Recording) -> f64 { (s.cursor.open * FRAME).to_f64() / RATE.to_f64() }
 
 /// Frames `a..b` as the model hears them: silence before the first speech cut to a second, longer
 /// pauses to 0.8 s on each side. Returns the sound and which frames were kept.
@@ -131,14 +152,14 @@ fn Recognizer.piece(r: Recognizer, s: Recording, first: u64) -> Piece needs { st
         let again = false
         for i in b..still { if s.voiced[i] { again = true } }
         if again { continue }
-        if s.before > 0 {
-            let from = std.num.max(s.open, if b > 750 { b - 750 } else { 0 })
+        if s.cursor.before > 0 {
+            let from = std.num.max(s.cursor.open, if b > 750 { b - 750 } else { 0 })
             if (r.model.finished(s.pcm[from * FRAME..b * FRAME], s.lang) ?? 0.0) > 0.5 {
                 return Piece { end: still, done: true, quiet }
             }
             continue
         }
-        let (x, kept) = s.heard(s.open, b)
+        let (x, kept) = s.heard(s.cursor.open, b)
         let .Some((rows, m)) = r.model.encode(x, s.lang) else { continue }
         if (r.model.finished_after(rows, m, r.model.written(rows, m, s.lang, 1)) ?? 0.0) > 0.5 {
             return Piece { end: still, done: true, quiet, rows, n: m, kept, heard: b }
@@ -152,12 +173,12 @@ pub fn Recognizer.next(r: Recognizer, mut s: Recording) -> Option<Vec<Word>> nee
     let n = s.voiced.len()
     let l = r.model.langs[s.lang]
     loop {
-        let first = s.open
+        let first = s.cursor.open
         while first < n && !s.voiced[first] { first += 1 }
         if first >= n { return .None }
         let p = r.piece(s, first)
         let b = p.end
-        let a = if s.open > s.before { s.open - s.before } else { 0 }
+        let a = if s.cursor.open > s.cursor.before { s.cursor.open - s.cursor.before } else { 0 }
         let kept = p.kept.clone()
         let toks = if p.n > 0 { r.model.written(p.rows, p.n, s.lang, BEAM) } else {
             let (x, k) = s.heard(a, b)
@@ -185,31 +206,31 @@ pub fn Recognizer.next(r: Recognizer, mut s: Recording) -> Option<Vec<Word>> nee
             if !tiny.text.is_end(ws[last].w, l) { ws[last].w = "${tiny.text.trim_trail(ws[last].w, l)}${l.full_stop}" }
         } else if ws.len() > 0 && b >= n && tiny.text.open_end(ws[last].w, l) {
             // the sound ends inside the sentence: had the speaker finished?
-            let turn = s.pcm[std.num.max(s.open, if b > 750 { b - 750 } else { 0 }) * FRAME..b * FRAME].to_vec()
+            let turn = s.pcm[std.num.max(s.cursor.open, if b > 750 { b - 750 } else { 0 }) * FRAME..b * FRAME].to_vec()
             for _ in 0..(PAUSE - std.num.min(p.quiet, PAUSE)) * FRAME { turn.push(0.0) }
             if r.model.finished(turn, s.lang) is .Some(y) { ws[last].w = tiny.text.close(ws[last].w, y > 0.5, l) }
         }
-        s.open = std.num.max(next, s.open + 1)
-        s.before = before
+        s.cursor.open = std.num.max(next, s.cursor.open + 1)
+        s.cursor.before = before
         ws.truncate(keep)
         if keep == 0 { continue }
         let ended = tiny.text.is_end(ws[keep - 1].w, l)
-        if s.ended { ws[0].w = tiny.text.cap(ws[0].w) }
+        if s.cursor.ended { ws[0].w = tiny.text.cap(ws[0].w) }
         // A lone quote mark leaves nothing to say.
         let words = tiny.text.units(tiny.text.balance_quotes(ws), l.units)
         if words.is_empty() { continue }
-        s.ended = ended
+        s.cursor.ended = ended
         return .Some(s.timed(words, l))
     }
 }
 
 fn Recording.timed(mut s: Recording, ws: [tiny.text.Word], l: tiny.langs.Lang) -> Vec<Word> {
-    let at = tiny.text.spans(ws, s.last_end, { f: i64 => if f < 0 || f.to_u64() >= s.voiced.len() { .None } else { .Some(s.voiced[f.to_u64()]) } })
+    let at = tiny.text.spans(ws, s.cursor.last_end, { f: i64 => if f < 0 || f.to_u64() >= s.voiced.len() { .None } else { .Some(s.voiced[f.to_u64()]) } })
     let out = Vec.with_capacity<Word>(ws.len())
     for i in 0..ws.len() {
         let (start, end) = at[i]
         out.push(Word { text: tiny.text.show_quotes(ws[i].w, l), start, end, join: ws[i].join })
-        s.last_end = end
+        s.cursor.last_end = end
     }
     out
 }

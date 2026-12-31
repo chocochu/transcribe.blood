@@ -46,6 +46,7 @@ pub fn Engine.capabilities(e: Engine) -> transcribe.Capabilities {
         variant: "tinyasr"
         preview: .Periodic
         exact_preview: true
+        live_step: FRAME
         languages: e.languages()
         detect_language: false
         max_samples: std.i32.MAX.to_u64()

@@ -6,11 +6,12 @@ priv linear struct Resident {
     model: Checkpoint
     preview: qwen.Preview = qwen.Preview.new()
     stream: Option<parakeet.Stream> = .None
+    tiny: Option<tiny.Live> = .None
     gate: Option<silero.Gate> = .None
 }
 
 priv fn release(move value: Resident) needs { compute.Api } {
-    let Resident { model, stream: _stream, preview: _preview, gate: _gate } = move value
+    let Resident { model, stream: _stream, preview: _preview, gate: _gate, tiny: _tiny } = move value
     Checkpoint.close(move model)
 }
 
@@ -25,6 +26,7 @@ priv fn recognize(d: transcribe.Decoder, pcm: [f32], language: str, mode: transc
 priv fn run(mut r: Resident, d: transcribe.Decoder, pcm: [f32], language: str, offline: bool, first: bool, is_final: bool)
     -> transcribe.Transcript needs { compute.Api, std.tasks.Tasks, std.sys.Random } fails { transcribe.Error } {
     r.stream = .None
+    r.tiny = .None
     let trace = weights.Trace {}
     match r.model {
         .Qwen(e) => {
@@ -52,10 +54,19 @@ priv fn run(mut r: Resident, d: transcribe.Decoder, pcm: [f32], language: str, o
     }
 }
 
-priv fn feed(mut r: Resident, d: transcribe.Decoder, pcm: [f32], first: bool, flush: bool)
+priv fn feed(mut r: Resident, d: transcribe.Decoder, pcm: [f32], language: str, first: bool, flush: bool)
     -> transcribe.Transcript needs { compute.Api, std.tasks.Tasks } fails { transcribe.Error } {
     // Take the state out before feeding. A cancelled or failed chunk can
     // never leave a half-applied update for the next recording.
+    if r.model is .Tiny(e) {
+        let previous = r.tiny.take()
+        let session = if first { e.start_live(language)? } else {
+            previous ?? fail transcribe.Error { message: "no active dictation" }
+        }
+        let value = e.feed(mut session, pcm, flush, d.stop)?
+        if !flush { r.tiny = .Some(move session) }
+        return value
+    }
     let previous = r.stream.take()
     if r.model is .Parakeet(e) && e.model.supports_streaming() {
         let stream = if first {
@@ -112,6 +123,7 @@ pub layer Live: transcribe.Backend needs { std.sys.Fs, compute.Api, std.tasks.Ta
         std.hot.with_box_mut<Resident, ()>(decoder) { mut r =>
             r.stream = .None
             r.preview = qwen.Preview.new()
+            r.tiny = .None
             r.gate = .None
         }
     }
@@ -122,10 +134,10 @@ pub layer Live: transcribe.Backend needs { std.sys.Fs, compute.Api, std.tasks.Ta
         -> transcribe.Transcript fails { transcribe.Error } {
         recognize(d, pcm, language, .Live, first, is_final)?
     }
-    fn stream(d: transcribe.Decoder, pcm: [f32], _language: str, first: bool, flush: bool)
+    fn stream(d: transcribe.Decoder, pcm: [f32], language: str, first: bool, flush: bool)
         -> transcribe.Transcript fails { transcribe.Error } {
         let result = std.hot.with_box_mut<Resident, Result<transcribe.Transcript, transcribe.Error>>(d.handle) { mut r =>
-            try feed(mut r, d, pcm, first, flush)
+            try feed(mut r, d, pcm, language, first, flush)
         }
         match move result {
             .Ok(value) => value

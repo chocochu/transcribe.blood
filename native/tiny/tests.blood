@@ -97,3 +97,59 @@ test "offline TinyASR splits near pauses and skips silence before recognition" {
         assert (try engine.offline(x, lang, stop)) is .Err(e) && e.kind == .Cancelled
     }
 }
+
+test "live previews wait for agreement and never split a UTF-8 character" {
+    let l = tiny.langs.Lang.new("fr")
+    let text = ""
+    tiny.text.preview("", "Je pars.", mut text, false, l)
+    assert text == "Je"
+    tiny.text.preview("Je pars.", "Je parle.", mut text, false, l)
+    assert text == "Je"
+    tiny.text.preview("Je pars.", "Je parle.", mut text, true, l)
+    assert text == "Je parle"
+    tiny.text.preview("Je parle.", "Je", mut text, false, l)
+    assert text == "Je parle"
+    l.units = .Char
+    text = ""
+    tiny.text.preview("明天到", "明天再", mut text, false, l)
+    assert text == "明天"
+}
+
+test "TinyASR live keeps the final text across pauses, irregular packets and a partial last frame" {
+    assert refresh_at(0, 40, 0, true) is .None
+    assert refresh_at(4, 4, 0, false) is .None
+    assert refresh_at(4, 4, 0, true) is .Some((4, false))
+    assert refresh_at(8, 10, 5, false) is .Some((10, true))
+    assert refresh_at(8, 80, 10, true) is .None
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let .Some(pack) = std.sys.Env.var("TINYASR_PACK") else { return }
+        let .Some(vad) = std.sys.Env.var("SILERO_GGUF") else { return }
+        let path = ".bench/references/tdt/pcm/turn-complete-en.f32"
+        if !std.sys.Fs.exists(path)? { return }
+        let e = Engine.new(std.sys.Fs.read(pack)?, std.sys.Fs.read(vad)?)?
+        if !e.languages().contains("en") { return }
+        let bytes = std.sys.Fs.read(path)?
+        let pcm = [std.f32.from_bits(std.bytes.load_u32_le(bytes, 4 * i)) for i in 0..bytes.len() / 4]
+        let stride = pcm.len() + 4 * RATE
+        let file = Vec.filled<f32>(2 * stride + 37, 0.0)
+        for i in 0..2 { file.items.copy_from_slice(i * stride, pcm, 0, pcm.len()) }
+        let stop = std.sync.Atomic.new<u32>(0)
+        let whole = e.start_live("en")?
+        let expected = e.feed(mut whole, file, true, stop)?
+        assert !expected.text.is_empty()
+        let s = e.start_live("en")?
+        let start: u64 = 0
+        for end in [37u64, FRAME + 17, stride + 73, file.len() - 37] {
+            let _ = e.feed(mut s, file[start..end], false, stop)?
+            start = end
+        }
+        let result = e.feed(mut s, file[start..], true, stop)?
+        assert result.text == expected.text && result.language == "en"
+        assert !s.prefix.is_empty() && s.recording.voiced.view_of().eq(whole.recording.voiced)
+        let empty = e.start_live("en")?
+        assert e.feed(mut empty, file[pcm.len()..stride], true, stop)?.text.is_empty()
+        let cancelled = e.start_live("en")?
+        stop.store(1, .Release)
+        assert (try e.feed(mut cancelled, pcm, false, stop)) is .Err(err) && err.kind == .Cancelled
+    }
+}

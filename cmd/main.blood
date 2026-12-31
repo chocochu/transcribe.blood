@@ -10,7 +10,7 @@ pub struct Transcribe {
     language: str
     @cli.Command(help: "Replay in real time and print replaceable previews to stderr")
     live: bool
-    @cli.Command(help: "Use the original file decoder for Whisper, TinyASR or Parakeet")
+    @cli.Command(help: "Use the original Whisper, TinyASR or Parakeet file decoder and original TinyASR live behavior")
     parity: bool
     @cli.Command(help: "Silero VAD GGUF for --live. Skip recognition if no speech is detected")
     vad: Option<str>
@@ -72,7 +72,7 @@ priv fn run(args: Transcribe)
     let model = transcribe.Model.open(model_path(args.model)?)?
     defer transcribe.Model.close(move model)
     let session = if vad is .Some(bytes) {
-        model.session(.Some(bytes.view_of()))?
+        model.session(.Some(bytes.view_of()), args.parity)?
     } else { model.session(.None, args.parity)? }
     defer transcribe.Session.close(move session)
     let result = if args.live {
