@@ -1,0 +1,57 @@
+namespace whisper
+
+test "packed audio attention isolates windows, ignores stale frames and keeps per-head scales" {
+    if !(std.os.target() is .MacOs) { return }
+    provide { compute.Api } {
+        let g = compute.Gpu.open()?
+        defer g.close()
+        let rows: u32 = 32
+        let size: u64 = 2 * 32 * 68
+        let cache = g.buffer(2 * size)?
+        defer cache.free()
+        let keys = g.buffer(32 * 128 * 4)?
+        defer keys.free()
+        let values = g.buffer(32 * 128 * 4)?
+        defer values.free()
+        let bias = g.buffer(128 * 4)?
+        defer bias.free()
+        let lengths = g.buffer(2 * 4)?
+        defer lengths.free()
+        let out = g.buffer(256 * 4)?
+        defer out.free()
+        let data = Vec.filled<f32>(32 * 128, 0.0)
+        keys.write_f32(0, data)?
+        // The first query and the first key have one nonzero component.
+        keys.write_f32(0, [7.0])?
+        bias.write_f32(0, data[..128])?
+        let len = std.bytes.Bytes.new()
+        len.push_u32_le(32)
+        len.push_u32_le(3)
+        lengths.write(0, len)?
+        for i in 0..2u64 {
+            for t in 0..32u64 {
+                for c in 0..128u64 {
+                    let x: f32 = if c < 64 { 7.0 } else { -14.0 }
+                    data[t * 128 + c] = if (i == 0 && t == 0 && c < 64) || (i == 1 && t < 3) { -x } else { x }
+                }
+            }
+            values.write_f32(0, data)?
+            let e = g.begin()?
+            defer e.discard()
+            e.whisper_pack_audio(keys.view(), values.view(), bias.view(), cache.view(i * size), rows, 2, rows)?
+            let _ = e.submit()?
+        }
+        let e = g.begin()?
+        defer e.discard()
+        e.whisper_read_audio(keys.view(), bias.view(), cache.view(), lengths.view(), out.view(), 2, rows, 2)?
+        let _ = e.submit()?
+        let result = Vec.filled<f32>(256, 0.0)
+        out.read_f32(0, mut result)?
+        for i in 0..256u64 {
+            let x: f32 = if i % 128 < 64 { 7.0 } else { -14.0 }
+            let w = std.f32.exp(49.0 / 8.0)
+            let expected = if i < 64 { x * (31.0 - w) / (31.0 + w) } else if i < 128 { x } else { -x }
+            assert (result[i] - expected).abs() < 0.0001
+        }
+    }
+}

@@ -320,3 +320,15 @@ pub fn Enc.cohere_attention(e: Enc, q: View, k: View, v: View, out: View, dim: u
     needs { Api } fails { transcribe.Error } {
     dispatch(e, "co_attention", [q, k, v, out], [dim, heads, rows], [heads, ceil_div(rows, 8), 1], [128, 1, 1])?
 }
+
+/// Metal Whisper batches store two 34-byte vectors per frame and head.
+pub fn Enc.whisper_pack_audio(e: Enc, k: View, v: View, bias: View, cache: View, rows: u32, heads: u32, capacity: u32)
+    needs { Api } fails { transcribe.Error } {
+    dispatch(e, "wh_pack_audio", [k, v, bias, cache], [rows, heads, capacity],
+             [ceil_div(rows * heads, 4), 1, 1], [128, 1, 1])?
+}
+
+pub fn Enc.whisper_read_audio(e: Enc, q: View, bias: View, cache: View, lengths: View, out: View,
+                              heads: u32, capacity: u32, batch: u32) needs { Api } fails { transcribe.Error } {
+    dispatch(e, "wh_read_audio", [q, bias, cache, lengths, out], [heads, capacity], [heads, batch, 1], [512, 1, 1])?
+}
