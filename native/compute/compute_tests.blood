@@ -84,7 +84,9 @@ test "batched Whisper F16 projections include the last input row and the last vo
     provide { Api } {
         let g = Gpu.open()?
         defer g.close()
+        check_product(g, 1, 64, 11, 1, true)?
         check_product(g, 1, 768, 129, 19, true)?
+        check_product(g, 1, 3072, 33, 9, true)?
         check_product(g, 1, 128, 4097, 17, true)?
         check_product(g, 1, 192, 4105, 24, true)?
     }

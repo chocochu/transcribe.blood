@@ -350,8 +350,8 @@ pub fn Enc.whisper_batch_pick(e: Enc, logits: View, mask: View, next: View, conf
 pub fn Enc.whisper_project(e: Enc, w: View, x: View, y: View, k: u32, n: u32, rows: u32)
     needs { Api } fails { transcribe.Error } {
     if n <= 4096 {
-        dispatch(e, "small_f16", [w, x, y], [k, n, rows], [ceil_div(n, 8), ceil_div(rows, 8), 1],
-                 [std.num.min(512, k / 2), 1, 1])?
+        // Eight partial sums keep two adjacent output tiles in the same group.
+        dispatch(e, "small_f16_8", [w, x, y], [k, n, rows], [ceil_div(n, 16), ceil_div(rows, 8), 1], [256, 1, 1])?
     } else if rows > 16 {
         dispatch(e, "wh_vocab_f16", [w, x, y], [k, n, rows], [ceil_div(n, 8), ceil_div(rows, 24), 1], [64, 1, 1])?
     } else {

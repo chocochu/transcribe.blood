@@ -256,7 +256,7 @@ inline uint2 mm_position(threadgroup float *indices, uint tid, uint threads) {
 }
 
 // With few rows, split K across SIMD groups. Share the input fragment
-// between two adjacent output tiles for 9–16 rows of Q8_0 with 16 splits.
+// between two adjacent output tiles for the fixed-width, single-row-tile kernels.
 // A block of 32 Q8_0 weights uses a single scale after its dot product.
 // For the 64-wide path, dequantize both blocks before the matrix product.
 // Whisper's vocabulary instead reuses each 8-column weight tile for
@@ -356,6 +356,7 @@ MM_SMALL("small_q8",          MMQ8,  64, 0)
 MM_SMALL("small_q8_block_16", MMQ8,  32, 16)
 MM_SMALL("small_q8_16",       MMQ8,  64, 16)
 MM_SMALL("small_f16",         half,  64, 0)
+MM_SMALL("small_f16_8",       half,  64, 8)
 MM_SMALL("small_f32",         float, 64, 0)
 #undef MM_SMALL
 template [[host_name("wh_vocab_f16")]] kernel void mm_small<half, 64, 2, 3>(
