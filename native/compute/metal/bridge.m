@@ -599,10 +599,12 @@ uint64_t asr_commit(uint64_t enc) {
     @autoreleasepool {
         ASRBatch *b = OBJ(ASRBatch, enc);
         if (!b->encoder) { fail("Metal batch already submitted"); return 0; }
-        if (b->weights) touch_residency(b->weights, false);
         [b->encoder endEncoding];
         b->encoder = nil;
+        // Submit first. The bounded residency hint can wire the mapped
+        // weights while the queue starts this batch.
         [b->commands commit];
+        if (b->weights) touch_residency(b->weights, false);
         // The encoder's caller may discard its handle before the wait.
         return keep(b);
     }
