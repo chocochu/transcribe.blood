@@ -85,8 +85,18 @@ priv fn open_tiny(path: str) -> Option<tiny.Engine>
     open_tiny_in(std.path.host_flavor(), path)?
 }
 
-pub fn Checkpoint.open(path: str, no_mmap: bool = false) -> Checkpoint needs { std.sys.Fs, metal.Api, std.tasks.Tasks } fails { transcribe.Error } {
-    if open_tiny(path)? is .Some(e) { return .Tiny(move e) }
+priv fn open_cpu_tiny(path: str) -> tiny.Engine needs { std.sys.Fs, std.tasks.Tasks } fails { transcribe.Error } {
+    if open_tiny(path)? is .Some(e) { return move e }
+    fail transcribe.Error { kind: .Backend, message: "expected a CPU-only model at $path" }
+}
+
+/// Open only a CPU-only checkpoint, statically guaranteed not to touch any GPU backend.
+pub fn Checkpoint.open_cpu(path: str) -> Checkpoint needs { std.sys.Fs, std.tasks.Tasks } fails { transcribe.Error } {
+    .Tiny(open_cpu_tiny(path)?)
+}
+
+/// Open only a GPU-backed checkpoint without falling back to CPU-only packs.
+pub fn Checkpoint.open_gpu(path: str, no_mmap: bool = false) -> Checkpoint needs { metal.Api } fails { transcribe.Error } {
     let gpu = metal.Gpu.open()?
     errdefer gpu.close()
     let len: u64 = 0
@@ -100,6 +110,11 @@ pub fn Checkpoint.open(path: str, no_mmap: bool = false) -> Checkpoint needs { s
         "cohere_v2" => .Cohere(cohere.Engine.init(gpu, file, weights.parse_cohere(head, len)?)?)
         _ => fail transcribe.Error { kind: .UnsupportedArchitecture, message: "unsupported GGUF architecture '$arch'" }
     }
+}
+
+pub fn Checkpoint.open(path: str, no_mmap: bool = false) -> Checkpoint needs { std.sys.Fs, metal.Api, std.tasks.Tasks } fails { transcribe.Error } {
+    if open_tiny(path)? is .Some(e) { return .Tiny(move e) }
+    Checkpoint.open_gpu(path, no_mmap)?
 }
 
 pub fn Checkpoint.close(move c: Checkpoint) needs { metal.Api } {

@@ -189,27 +189,54 @@ pub fn inspect_model(cb: Callbacks, out: u64, path: [u8], metadata_only: bool, m
     }
 }
 
-@export("tb_load")
-pub fn load(cb: Callbacks, out: u64, path: [u8], no_mmap: bool, mut handle: u64) -> i32 {
+priv fn store_checkpoint(cb: Callbacks, out: u64, move checkpoint: engine.Checkpoint, mut handle: u64)
+    -> i32 needs { metal.Api, Indirect } {
+    if (try checkpoint.as_qwen()) is .Ok(e) { describe_qwen(cb, out, e.model) }
+    else if (try checkpoint.as_whisper()) is .Ok(e) { describe_whisper(cb, out, e.model) }
+    else if (try checkpoint.as_parakeet()) is .Ok(e) { describe_parakeet(cb, out, e.model) }
+    else if (try checkpoint.as_cohere()) is .Ok(e) { describe_cohere(cb, out, e.model) }
+    else if (try checkpoint.as_tiny()) is .Ok(e) { describe_tiny(cb, out, e.languages()) }
+    match std.hot.try_box_new_shared(move checkpoint) {
+        .Ok(id) => {
+            handle = id
+            0
+        }
+        .Err(lost) => {
+            engine.Checkpoint.close(move lost)
+            OOM
+        }
+    }
+}
+
+// CPU-only loads never provide metal.Api, so a swapped GPU file is rejected before Metal can open.
+@export("tb_load_cpu")
+pub fn load_cpu(cb: Callbacks, out: u64, path: [u8], mut handle: u64) -> i32 {
     provide { std.Unsafe } {
-        provide { std.sys.SystemFs, metal.Api, std.tasks.PoolTasks, Indirect } {
+        provide { std.sys.SystemFs, std.tasks.PoolTasks, Indirect } {
             let name = std.text.from_utf8_slice(path) ?? return BAD_ARG
-            let checkpoint = try { engine.Checkpoint.open(name, no_mmap)? } catch { err => return report(cb, err, BAD_GGUF) }
-            if (try checkpoint.as_qwen()) is .Ok(e) { describe_qwen(cb, out, e.model) }
-            else if (try checkpoint.as_whisper()) is .Ok(e) { describe_whisper(cb, out, e.model) }
-            else if (try checkpoint.as_parakeet()) is .Ok(e) { describe_parakeet(cb, out, e.model) }
-            else if (try checkpoint.as_cohere()) is .Ok(e) { describe_cohere(cb, out, e.model) }
-            else if (try checkpoint.as_tiny()) is .Ok(e) { describe_tiny(cb, out, e.languages()) }
+            let checkpoint = try { engine.Checkpoint.open_cpu(name)? } catch { err => return report(cb, err, BAD_GGUF) }
+            if (try checkpoint.as_tiny()) is .Ok(e) { describe_tiny(cb, out, e.languages()) }
             match std.hot.try_box_new_shared(move checkpoint) {
                 .Ok(id) => {
                     handle = id
                     0
                 }
                 .Err(lost) => {
-                    engine.Checkpoint.close(move lost)
+                    provide { metal.Api } { engine.Checkpoint.close(move lost) }
                     OOM
                 }
             }
+        }
+    }
+}
+
+@export("tb_load")
+pub fn load(cb: Callbacks, out: u64, path: [u8], no_mmap: bool, mut handle: u64) -> i32 {
+    provide { std.Unsafe } {
+        provide { metal.Api, Indirect } {
+            let name = std.text.from_utf8_slice(path) ?? return BAD_ARG
+            let checkpoint = try { engine.Checkpoint.open_gpu(name, no_mmap)? } catch { err => return report(cb, err, BAD_GGUF) }
+            store_checkpoint(cb, out, move checkpoint, mut handle)
         }
     }
 }

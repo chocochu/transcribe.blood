@@ -251,11 +251,15 @@ static Status load(Model *m, const char *path, const struct transcribe_model_loa
     }
     if (m->family == SILERO) return TRANSCRIBE_OK;
     if (!p->metadata_only) {
-        const char *env = getenv("TRANSCRIBE_NO_MMAP");
-        bool no_mmap = p->no_mmap || (env && *env && *env != '0');
         uint64_t handle = 0;
         transcribe_ffi_Callbacks cb = model_callbacks();
-        status = checked_call(tb_load(&cb, (uintptr_t)m, (const uint8_t *)path, strlen(path), no_mmap, &handle));
+        if (on_cpu(m)) {
+            status = checked_call(tb_load_cpu(&cb, (uintptr_t)m, (const uint8_t *)path, strlen(path), &handle));
+        } else {
+            const char *env = getenv("TRANSCRIBE_NO_MMAP");
+            bool no_mmap = p->no_mmap || (env && *env && *env != '0');
+            status = checked_call(tb_load(&cb, (uintptr_t)m, (const uint8_t *)path, strlen(path), no_mmap, &handle));
+        }
         m->handle = handle;
         if (status != TRANSCRIBE_OK) return status;
         if (m->oom) return TRANSCRIBE_ERR_OOM;

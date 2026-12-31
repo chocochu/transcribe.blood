@@ -21,6 +21,8 @@ test "TinyASR pack open compiles and runs without metal.Api" {
 
         std.sys.Fs.write("/mem/gguf.gguf", b"GGUFxxxx".to_vec())?
         assert open_tiny_error(.Posix, "/mem/gguf.gguf") == "not-tiny"
+        // open_cpu_tiny (and Checkpoint.open_cpu) must reject a swapped GPU GGUF without needing metal.Api.
+        assert (try open_cpu_tiny("/mem/gguf.gguf")) is .Err(e) && e.kind == .Backend
 
         std.sys.Fs.write("/mem/empty.tzf", [])?
         assert open_tiny_error(.Posix, "/mem/empty.tzf").contains("nonempty")

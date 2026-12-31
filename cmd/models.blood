@@ -123,11 +123,11 @@ priv fn model_dir_for(os: std.os.Os) -> (str, str) needs { std.sys.Env } fails {
             (.Posix, std.path.join_in(.Posix, home, "Library/Application Support/transcribe.blood"))
         }
         .Windows => {
-            let base = if std.sys.Env.var("LOCALAPPDATA") is .Some(local) && std.path.is_abs_in(.Windows, local) {
+            let base = if std.sys.Env.var("LOCALAPPDATA") is .Some(local) && std.path.is_fully_qualified_win(local) {
                 local
             } else {
                 let home = std.sys.home_dir_for(.Windows) ?? ""
-                if !std.path.is_abs_in(.Windows, home) {
+                if !std.path.is_fully_qualified_win(home) {
                     fail transcribe.Error { message: "set LOCALAPPDATA or USERPROFILE to an absolute directory or use -m with a model file" }
                 }
                 std.path.join_in(.Windows, home, "AppData\\Local")
@@ -165,7 +165,7 @@ priv fn curl_program_for(os: std.os.Os) -> str needs { std.sys.Env } {
     match os {
         .MacOs => "/usr/bin/curl"
         .Windows => {
-            if std.sys.Env.var("SystemRoot") is .Some(root) && std.path.is_abs_in(.Windows, root) {
+            if std.sys.Env.var("SystemRoot") is .Some(root) && std.path.is_fully_qualified_win(root) {
                 return std.path.join_in(.Windows, root, "System32\\curl.exe")
             }
             "curl.exe"
@@ -198,6 +198,8 @@ priv fn same_file(a: std.sys.Stat, b: std.sys.Stat, check_changed: bool) -> bool
     if check_changed && a.changed.ns != b.changed.ns { return false }
     match (a.file_id(), b.file_id()) {
         (.Some(fa), .Some(fb)) => fa.dev == fb.dev && fa.low == fb.low && fa.high == fb.high
+        // Filesystems such as FAT32/exFAT or some network shares may omit file IDs.
+        (.None, .None) => true
         _ => false
     }
 }
@@ -272,7 +274,7 @@ priv fn finish_download(move watch: std.sys.SignalWatcher) needs { std.sys.Signa
     }
 }
 
-priv fn Checkpoint.stage(item: Checkpoint, path: str) -> (std.sys.AtomicFile, std.sys.Stat)
+priv fn Checkpoint.stage(item: Checkpoint, path: str) -> std.sys.AtomicFile
     needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Signals }
     fails { transcribe.Error, std.sys.IoError } {
     let tmp = std.sys.AtomicFile.create(path, 0o600)?
@@ -281,7 +283,7 @@ priv fn Checkpoint.stage(item: Checkpoint, path: str) -> (std.sys.AtomicFile, st
     // Ctrl-C also reaches curl. Keep the parent alive to discard
     // the staging file when the foreground process group is interrupted.
     let watch = std.sys.Signals.open([.Int])?
-    let verified = try {
+    try {
         std.sys.Stdio.eprintln("Downloading ${item.title} (${item.size_label()}) from Hugging Face...")
         let cmd = std.sys.command(curl_program_for(std.os.target()))
         cmd.args = [
@@ -296,8 +298,7 @@ priv fn Checkpoint.stage(item: Checkpoint, path: str) -> (std.sys.AtomicFile, st
             std.sys.Nonzero { .. } => fail transcribe.Error { message: "download failed. Retry with 'transcribe models pull ${item.name}'." }
             _ => ?
         }
-        let hashed = item.verify(stage)?
-        hashed
+        let _ = item.verify(stage)?
     } catch {
         err => {
             finish_download(move watch)?
@@ -305,7 +306,7 @@ priv fn Checkpoint.stage(item: Checkpoint, path: str) -> (std.sys.AtomicFile, st
         }
     }
     finish_download(move watch)?
-    (move tmp, verified)
+    tmp
 }
 
 priv fn pull(item: Checkpoint, dir: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Signals }
@@ -314,23 +315,28 @@ priv fn pull(item: Checkpoint, dir: str) -> str needs { std.sys.Env, std.sys.Fs,
     let path = item.path(dir)
     let lock = std.sys.Fs.lock_path(path)?
     defer std.sys.Fs.Lock.release(move lock)
-    let (verified, check_changed) = if std.sys.Fs.exists(path)? {
+    let verified = if std.sys.Fs.exists(path)? {
         if item.ready(path)? { return path }
-        let stat = item.verify(path) catch {
+        item.verify(path) catch {
             transcribe.Error { message, .. } => fail transcribe.Error {
                 message: "$message. Check $path or run 'transcribe models remove ${item.name}' before retrying."
             }
             _ => ?
         }
-        (stat, true)
     } else {
-        let (tmp, stat) = item.stage(path)?
+        let tmp = item.stage(path)?
         std.sys.AtomicFile.commit(move tmp)?
-        // POSIX rename updates ctime (changed), while identity, size and mtime stay intact.
-        (stat, false)
+        // Bind the receipt to the published file's post-rename identity and ctime.
+        let (digest, stat) = sha256_file(path, item.size, item.name)?
+        if digest != item.sha256 {
+            fail transcribe.Error {
+                message: "SHA-256 mismatch for ${item.name} after publish. Check $path or run 'transcribe models remove ${item.name}' before retrying."
+            }
+        }
+        stat
     }
     let current = std.sys.Fs.lstat(path)?
-    if !same_file(verified, current, check_changed) {
+    if !same_file(verified, current, true) {
         fail transcribe.Error {
             message: "${item.name} changed before writing receipt. Check $path or run 'transcribe models remove ${item.name}' before retrying."
         }
@@ -401,6 +407,8 @@ test "a model's companion is in the catalog and lands beside it" {
         assert item.path("/m").ends_with(".tzf.gz")
         // the engine looks for this name next to the pack
         let companion = checkpoint(item.needs)?
-        assert companion.path("/m") == "/m/silero-vad.gguf"
+        assert checkpoint_path_in(companion, .Posix, "/m") == "/m/silero-vad.gguf"
+        assert checkpoint_path_in(companion, .Windows, "C:\\m") == "C:\\m\\silero-vad.gguf"
+        assert companion.path("/m") == std.path.join_in(std.path.host_flavor(), "/m", "silero-vad.gguf")
     }
 }
