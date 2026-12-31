@@ -43,6 +43,7 @@ priv fn audible(pcm: [f32]) -> bool {
 // between those gains cannot clip a sample. Normal speech needs no copy.
 pub fn adjusted(pcm: [f32]) -> Vec<f32> {
     let step = RATE / 2
+    let floor: f32 = 1.0 / 1024.0
     let gains: Vec<f32> = []
     let prev: f32 = 0.0
     let count = (pcm.len() + step - 1) / step
@@ -55,7 +56,10 @@ pub fn adjusted(pcm: [f32]) -> Vec<f32> {
             if peak >= 0.0625 { break }
         }
         let level = std.num.max(peak, prev)
-        gains.push(if level >= 0.0625 { 1.0 } else { 0.25 / std.num.max(level, 1.0 / 1024.0) })
+        gains.push(if level >= 0.0625 { 1.0 } else { 0.25 / std.num.max(level, floor) })
+        // With only room noise at the start, use the next block to set
+        // the initial level. A ramp down from maximum gain can mask speech.
+        if i == 1 && prev <= floor { gains[0] = gains[1] }
         prev = peak
     }
     // Leave a single quiet gap between loud words alone.
