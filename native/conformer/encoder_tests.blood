@@ -2,6 +2,7 @@ namespace conformer
 
 test "subsampling preserves frequency order and the left halo across time tiles" {
     provide { compute.Api } {
+        if compute.gpu_missing() { return }
         let g = compute.Gpu.open()?
         defer g.close()
         let hp = unified_config()
@@ -57,6 +58,7 @@ test "subsampling preserves frequency order and the left halo across time tiles"
 
 test "a masked padding row contributes only the preceding bias" {
     provide { compute.Api } {
+        if compute.gpu_missing() { return }
         let g = compute.Gpu.open()?
         defer g.close()
         let x = upload(g, [7.0, 7.0])?
@@ -71,8 +73,7 @@ test "a masked padding row contributes only the preceding bias" {
         for extent in [1u32, 2] {
             let e = g.begin()?
             defer e.discard()
-            e.dispatch("pk_spatial", [x.view(), biases.view(), taps.view(), biases.view(4), y.view()],
-                       [1, 2, 1, extent], [1, 1, 1], [128, 1, 1])?
+            e.conformer_spatial(x.view(), biases.view(), taps.view(), biases.view(4), y.view(), 1, 2, 1, extent)?
             let _ = e.submit()?
             assert read(y, 1)?[0] == if extent == 1 { 1.0 } else { 2.0 }
         }
@@ -81,6 +82,7 @@ test "a masked padding row contributes only the preceding bias" {
 
 test "the overhang is masked between GLU and temporal convolution" {
     provide { compute.Api } {
+        if compute.gpu_missing() { return }
         let g = compute.Gpu.open()?
         defer g.close()
         let raw = upload(g, [2.0, 2.0, 2.0, 0.0, 0.0, 0.0, 4.0, 4.0, 4.0, 0.0, 0.0, 0.0,
@@ -98,9 +100,8 @@ test "the overhang is masked between GLU and temporal convolution" {
         defer x.free()
         let e = g.begin()?
         defer e.discard()
-        e.dispatch("pk_glu", [raw.view(), zero.view(), x.view()], [3, 2], [1, 4, 1], [128, 1, 1])?
-        e.dispatch("pk_temporal", [x.view(), taps.view(), b.view(), scale.view(), raw.view()],
-                   [3, 4, 3], [1, 4, 1], [128, 1, 1])?
+        e.conformer_glu(raw.view(), zero.view(), x.view(), 3, 4, 2)?
+        e.conformer_temporal(x.view(), taps.view(), b.view(), scale.view(), raw.view(), 3, 4, 3)?
         let _ = e.submit()?
         let out = read(raw, 12)?
         assert out.view_of().eq([18.0, 7.0, 2.0, 12.0, 4.0, 1.25, 6.0, 1.0, 0.5, 2.0, -1.0, 0.0])
@@ -109,6 +110,7 @@ test "the overhang is masked between GLU and temporal convolution" {
 
 test "batched relative scores match per-head products at every reachable offset" {
     provide { compute.Api } {
+        if compute.gpu_missing() { return }
         let g = compute.Gpu.open()?
         defer g.close()
         for rows in [17u32, 19, 20, 24, 32, 33, 45, 65, 75, 77, 111, 258, 299, 540] {
@@ -126,7 +128,7 @@ test "batched relative scores match per-head products at every reachable offset"
             defer expected.free()
             let e = g.begin()?
             defer e.discard()
-            e.dispatch("pk_positions", [pos.view(), transposed.view()], [pitch], [3, pitch, 1], [32, 1, 1])?
+            e.conformer_positions(pos.view(), transposed.view(), 3, pitch)?
             for j in 0..2 {
                 let r = transposed.view((j + 1) * pitch.to_u64() * 128 * 4)
                 let x = q.view((j + 1) * rows.to_u64() * 128 * 4)
@@ -138,8 +140,7 @@ test "batched relative scores match per-head products at every reachable offset"
             defer actual.free()
             let batch = g.begin()?
             defer batch.discard()
-            batch.dispatch("pk_relative", [pos.view(), q.view(), actual.view()], [rows, 384, 1, pitch],
-                           [(pitch + 15) / 16, (rows + 15) / 16, 2], [32, 1, 1])?
+            batch.conformer_relative(pos.view(), q.view(), actual.view(), rows, 384, 1, 2, pitch)?
             let _ = batch.submit()?
             let got = read(actual, cells)?
             for i in 0..2 * rows {
@@ -155,6 +156,7 @@ test "batched relative scores match per-head products at every reachable offset"
 
 test "only short attention fuses the content scale and position mask" {
     provide { compute.Api } {
+        if compute.gpu_missing() { return }
         let g = compute.Gpu.open()?
         defer g.close()
         for rows in [2u32, 20] {
@@ -177,7 +179,9 @@ test "only short attention fuses the content scale and position mask" {
             let e = g.begin()?
             defer e.discard()
             let shape = Layout { stride: 0, frames: 0, rows, valid: 2, radius: rows - 1 }
-            attend(e, [packed.view(), scores.view(), dst.view()], shape, weights.Window.buffered(), 128, 0, 1)?
+            let window = weights.Window.buffered()
+            e.conformer_attention(packed.view(), scores.view(), dst.view(), shape.rows, 128, 0, 1,
+                                  shape.valid, window.left, window.chunk, window.right, shape.radius)?
             let _ = e.submit()?
             let out = read(dst, 1)?
             let scale = 1.0f32 / std.f32.sqrt(128.0)
@@ -191,6 +195,7 @@ test "only short attention fuses the content scale and position mask" {
 
 test "both attention paths apply the relative shift and mask padded queries and keys" {
     provide { compute.Api } {
+        if compute.gpu_missing() { return }
         let g = compute.Gpu.open()?
         defer g.close()
         for rows in [1u32, 5, 13, 19, 20, 64, 65, 77, 141] {
@@ -227,10 +232,12 @@ test "both attention paths apply the relative shift and mask padded queries and 
                 // Long clips dispatch successive batches into one output.
                 for h in 0..2 {
                     let offset = h * t * span * 4
-                    attend(e, [packed.view(), scores.view(offset), dst.view()], shape, window, 256, h.to_u32(), 1)?
+                    e.conformer_attention(packed.view(), scores.view(offset), dst.view(), shape.rows, 256,
+                                          h.to_u32(), 1, shape.valid, window.left, window.chunk, window.right, shape.radius)?
                 }
             } else {
-                attend(e, [packed.view(), scores.view(), dst.view()], shape, window, 256, 0, 2)?
+                e.conformer_attention(packed.view(), scores.view(), dst.view(), shape.rows, 256, 0, 2,
+                                      shape.valid, window.left, window.chunk, window.right, shape.radius)?
             }
             let _ = e.submit()?
             let out = read(dst, rows * 256)?

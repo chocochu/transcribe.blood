@@ -15,7 +15,7 @@ priv fn release(move value: Resident) needs { compute.Api } {
 }
 
 priv fn run(mut r: Resident, d: transcribe.Decoder, pcm: [f32], language: str, first: bool, is_final: bool)
-    -> transcribe.Transcript needs { compute.Api, std.tasks.Tasks } fails { transcribe.Error } {
+    -> transcribe.Transcript needs { compute.Api, std.tasks.Tasks, std.sys.Random } fails { transcribe.Error } {
     r.stream = .None
     let trace = weights.Trace {}
     match r.model {
@@ -59,7 +59,7 @@ priv fn feed(mut r: Resident, d: transcribe.Decoder, pcm: [f32], first: bool, fl
     fail transcribe.Error { message: "this model has no native stream" }
 }
 
-pub layer Live: transcribe.Backend needs { compute.Api, std.tasks.Tasks } {
+pub layer Live: transcribe.Backend needs { std.sys.Fs, compute.Api, std.tasks.Tasks, std.sys.Random } {
     fn load(path: str) -> transcribe.Loaded fails { transcribe.Error } {
         let model = Checkpoint.open(path)?
         let caps = model.capabilities()
@@ -93,8 +93,7 @@ pub layer Live: transcribe.Backend needs { compute.Api, std.tasks.Tasks } {
     }
     fn prepare(decoder: u64) {
         std.hot.with_box_mut<Resident, ()>(decoder) { mut r =>
-            if r.model is .Qwen(e) { e.file.prepare() }
-            if r.model is .Parakeet(e) && e.model.supports_streaming() { e.file.prepare() }
+            r.model.prepare()
         }
     }
     fn close(decoder: u64) {

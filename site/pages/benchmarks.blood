@@ -1,8 +1,10 @@
 namespace pages
 
-/// The main run, the Parakeet update, the Qwen repeat and the earlier joined-file and WenetSpeech tests.
+/// The main run, the Parakeet, Cohere and Whisper updates, the Qwen repeat and earlier tests.
 priv const BUILD_ID: str = "c81a4de"
 priv const PARAKEET_BUILD: str = "57fe6d9"
+priv const COHERE_WHISPER_BUILD: str = "8fb9f66"
+priv const WHISPER_BUILD: str = "0eb0d1e"
 priv const REPEAT_BUILD: str = "7f7a479"
 priv const EARLIER_BUILD: str = "22dbd1c"
 
@@ -191,17 +193,19 @@ priv fn latency(mut v: web.View<()>, name: str, sample: str, blood_p50: u32, blo
 
 /// The speedup is relative to transcribe.cpp, calculated from the two displayed throughputs.
 priv fn speed_row(mut v: web.View<()>, model: str, sample: str, blood: f32, cpp: f32, plot: bool) {
-    let scale: f32 = 130.0
+    let scale: f32 = 170.0
     let change = (blood - cpp).abs()
     let percent = std.text.fmt_f64_fixed(100.0 * change.to_f64() / cpp.to_f64(), 1)
+    let blood_text = std.text.fmt_f64_fixed(blood.to_f64(), 1)
+    let cpp_text = std.text.fmt_f64_fixed(cpp.to_f64(), 1)
     v.el("tr") { v =>
         subject(mut v, model, sample)
         v.el("td") { v =>
-            reading(mut v, "$blood×", blood > cpp)
+            reading(mut v, "$blood_text×", blood > cpp)
             if plot { meter(mut v, blood / scale) }
         }
         v.el("td") { v =>
-            reading(mut v, "$cpp×", cpp > blood)
+            reading(mut v, "$cpp_text×", cpp > blood)
             if plot { meter(mut v, cpp / scale) }
         }
         difference(mut v, "$percent%", comparison(blood > cpp, blood == cpp), blood < cpp)
@@ -283,7 +287,7 @@ pub fn add_benchmarks(mut site: web.build.Site, links: Links) {
         false,
         { v =>
             guide(mut v, "Benchmarks",
-                "transcribe.blood $MEASURED (with updated Parakeet results from `$PARAKEET_BUILD`) and transcribe.cpp v0.6.0 ran on the same M4 Pro with identical audio and weights. Voice activity detection was off.",
+                "transcribe.blood $MEASURED (with updated Parakeet results from `$PARAKEET_BUILD`, Cohere file results from `$COHERE_WHISPER_BUILD` and Whisper results from `$WHISPER_BUILD`) and transcribe.cpp v0.6.0 ran on the same M4 Pro with identical audio and weights. Voice activity detection was off.",
                 "[Dictation](#dictation) [Transcription](#transcription) [Size](#footprint) [Longer files](#longer) [Accuracy](#accuracy) [Raw data](#repeat)",
                 { v =>
                     dictation(mut v)
@@ -343,6 +347,17 @@ priv fn dictation(mut v: web.View<()>) {
             })
             note(mut v, "Skipping Unified’s final pass raised word errors from 7 to 10 in 444 words. Qwen HK used 204 ms of GPU time per second of audio live and 42 ms offline.")
         })
+        fold(mut v, "paced-offline", "Paced offline dictation (Cohere & Whisper)", { v =>
+            para(mut v, "Twelve duration-stratified English clips replayed at speaking speed across two balanced rounds (24 pairs) with bounded Metal residency (`c4da65c`) and Whisper’s GPU greedy decoder (`$WHISPER_BUILD`). Text and language matched in every pair.")
+            timing_options(mut v, "paced-offline")
+            measurements(mut v, .Wait, "c4da65c / $WHISPER_BUILD", "Paced offline dictation · wait from last sample to final text", { v =>
+                latency(mut v, "Cohere Nano", "en · 12 clips × 2 (c4da65c)", 50, 123, 62, 88, false)
+                latency(mut v, "Cohere 2.0", "en · 12 clips × 2 (c4da65c)", 101, 191, 135, 234, false)
+                latency(mut v, "Whisper base", "en · 12 clips × 2 ($WHISPER_BUILD)", 72, 100, 86, 119, false)
+                latency(mut v, "Whisper base", "auto · 12 clips × 2 ($WHISPER_BUILD)", 65, 93, 93, 115, false)
+            })
+            note(mut v, "Blood finished first in 24/24 Cohere 2.0 (paired −26.3 ms; C ABI 90 vs 127 ms), 17/24 Cohere Nano (−8.9 ms), 22/24 Whisper en (−16.8 ms) and 22/24 Whisper auto (−28.4 ms) pairs.")
+        })
     }
 }
 
@@ -394,6 +409,35 @@ priv fn transcription(mut v: web.View<()>) {
                 latency(mut v, "Parakeet TDT", "Files · 10 clips, 6 languages (115.9×)", 87, 274, 88, 271, false)
             })
             note(mut v, "Against the previous Blood build (`2fb861b`), total time fell 3.6% on Unified files, 6.6% on unpaced streaming and 1.0% on TDT. Blood finished first in all 315/315 Unified file and 315/315 unpaced streaming pairs against C++.")
+        })
+        fold(mut v, "cohere-whisper", "Cohere Transcribe 2 and Whisper base (35 English clips)", { v =>
+            para(mut v, "Six alternating rounds after a full warmup pass on the same 35 English clips (162.8 s): Cohere on `$COHERE_WHISPER_BUILD` and Whisper on `$WHISPER_BUILD` (after GPU greedy token picking, pipelining and Metal kernel optimizations). All paired calls matched on text, detected language and status.")
+            measurements(mut v, .File, "$COHERE_WHISPER_BUILD / $WHISPER_BUILD", "Cohere and Whisper file speed relative to real time", { v =>
+                speed_row(mut v, "Cohere Nano", "35 English clips · en", 163.0, 108.9, true)
+                speed_row(mut v, "Cohere Nano", "35 English clips · auto", 162.6, 109.0, true)
+                speed_row(mut v, "Cohere 2.0", "35 English clips · en", 54.1, 38.9, true)
+                speed_row(mut v, "Whisper base", "35 English clips · en ($WHISPER_BUILD)", 99.8, 78.6, true)
+                speed_row(mut v, "Whisper base", "35 English clips · auto ($WHISPER_BUILD)", 104.8, 76.6, true)
+            })
+            timing_options(mut v, "cohere-whisper")
+            measurements(mut v, .Duration, "$COHERE_WHISPER_BUILD / $WHISPER_BUILD", "Cohere and Whisper time per file", { v =>
+                latency(mut v, "Cohere Nano", "en · 6 rounds", 25, 45, 39, 68, false)
+                latency(mut v, "Cohere Nano", "auto · 6 rounds", 25, 47, 38, 69, false)
+                latency(mut v, "Cohere 2.0", "en · 6 rounds", 73, 140, 106, 192, false)
+                latency(mut v, "Whisper base", "en · 6 rounds ($WHISPER_BUILD)", 45, 61, 57, 80, false)
+                latency(mut v, "Whisper base", "auto · 6 rounds ($WHISPER_BUILD)", 43, 55, 57, 81, false)
+            })
+            note(mut v, "Blood finished first in 210/210 Cohere Nano (en and auto), 209/210 Cohere 2.0, 206/210 Whisper (en) and 210/210 Whisper (auto) pairs. Peak RSS was 32–50 MiB in Blood versus 155–168 MiB in C++.")
+        })
+        fold(mut v, "whisper-update", "Whisper base after 0.2.0 (single files & multi-window)", { v =>
+            para(mut v, "Twenty pairs per recording on `$WHISPER_BUILD` (`timing.py`, ten repeats per engine order). All 60 paired runs matched on text, language, timestamps and fallback decisions.")
+            timing_options(mut v, "whisper-update")
+            measurements(mut v, .Duration, WHISPER_BUILD, "Whisper base time per individual file", { v =>
+                latency(mut v, "Whisper", "JFK · 11.0 s · en", 48, 50, 66, 69, false)
+                latency(mut v, "Whisper", "Spanish · 9.72 s · auto", 52, 52, 79, 82, false)
+                latency(mut v, "Whisper", "English · 35.33 s · 2 windows", 150, 151, 237, 239, false)
+            })
+            note(mut v, "Blood finished first in all 20/20 pairs on every file (paired median −18.5 ms on JFK, −27.5 ms on Spanish auto, −86.9 ms on the 35.33 s two-window file). Peak RSS was 74–79 MiB in Blood versus 197–203 MiB in C++.")
         })
         fold(mut v, "rounds", "Short files by round", { v =>
             para(mut v, "In the first C++ pass, nine Unified calls took over 100 ms. None did in later passes. We kept all trials.")
@@ -528,6 +572,15 @@ priv fn accuracy(mut v: web.View<()>, links: Links) {
             })
             note(mut v, "The public sets use the original recordings, character scoring for Cantonese and a different English normalizer.")
         })
+        fold(mut v, "cohere-whisper-score", "Cohere and Whisper on the 35 English clips", { v =>
+            agreement(mut v, "Transcripts and detected language matched across engines in all 1,050 paired file calls.")
+            measurements(mut v, .ErrorRate, COHERE_WHISPER_BUILD, "Cohere and Whisper · errors on the 35 English dictation clips", { v =>
+                score(mut v, "Cohere Nano", "35 clips · en or auto", .Same(7), 444, "words")
+                score(mut v, "Cohere 2.0", "35 clips · en", .Same(10), 444, "words")
+                score(mut v, "Whisper base", "35 clips · en or auto", .Same(20), 444, "words")
+            })
+            note(mut v, "Scored once per recording with the original scorer against the same 444 reference words as Unified and Qwen3-ASR.")
+        })
         fold(mut v, "samples", "TDT and Whisper on FLEURS", { v =>
             para(mut v, "TDT spans six languages. The Whisper samples are too small to compare languages.")
             measurements(mut v, .ErrorRate, MEASURED, "FLEURS samples · each engine compared with human transcripts", { v =>
@@ -559,7 +612,7 @@ priv fn reproduce(mut v: web.View<()>, links: Links) {
     v.section(web.Attrs { id: "repeat" }) { v =>
         v.h2 { v => v.text("Raw data") }
         v.nav(web.Attrs { class: "data-links", label: "Timing tables in TSV format" }) { v =>
-            View.rich(mut v, "[Qwen3-ASR](${links.base_trials}) [Unified & Qwen HK](${links.live_trials}) [Parakeet ($PARAKEET_BUILD)](${links.parakeet_trials}) [Full files](${links.file_totals}) [Short files](${links.file_trials}) [TDT & Whisper](${links.checkpoint_trials})")
+            View.rich(mut v, "[Qwen3-ASR](${links.base_trials}) [Unified & Qwen HK](${links.live_trials}) [Parakeet ($PARAKEET_BUILD)](${links.parakeet_trials}) [Cohere & Whisper ($COHERE_WHISPER_BUILD)](${links.cohere_whisper_trials}) [Whisper ($WHISPER_BUILD)](${links.whisper_trials}) [Full files](${links.file_totals}) [Short files](${links.file_trials}) [TDT & Whisper](${links.checkpoint_trials})")
         }
         note(mut v, "Original runs (PNG) · [Short dictation](${links.benchmarks}share.png) · [Longer English clips](${links.benchmarks}earnings22.png)")
         fold(mut v, "method", "Reproduce the results", { v =>
@@ -567,8 +620,8 @@ priv fn reproduce(mut v: web.View<()>, links: Links) {
                 v.el("tbody") { v =>
                     fact_row(mut v, "Hardware & OS", "48 GB Apple M4 Pro · macOS 27.3 · Metal · 1 request at a time · Q8_0 resident")
                     fact_row(mut v, "Builds", "transcribe.blood $MEASURED (Blood 0.0.26) vs [transcribe.cpp v0.6.0](https://github.com/handy-computer/transcribe.cpp/tree/fcdf11ce393741db1bf7a84c9d3b6d74c6684866)")
-                    fact_row(mut v, "Revisions", "Main run `$BUILD_ID` · Parakeet update `$PARAKEET_BUILD` · Qwen repeat `$REPEAT_BUILD` · earlier tests `$EARLIER_BUILD`")
-                    fact_row(mut v, "Models", "Base Qwen3-ASR 1.7B (`auto`), Koelony HK v2.1 (`yue`), Parakeet Unified EN (`en`) · [Checkpoints](${links.install}#checkpoints)")
+                    fact_row(mut v, "Revisions", "Main run `$BUILD_ID` · Parakeet update `$PARAKEET_BUILD` · Cohere files `$COHERE_WHISPER_BUILD` · Whisper update `$WHISPER_BUILD` · Qwen repeat `$REPEAT_BUILD` · earlier tests `$EARLIER_BUILD`")
+                    fact_row(mut v, "Models", "Base Qwen3-ASR 1.7B (`auto`), Koelony HK v2.1 (`yue`), Parakeet Unified EN (`en`), Cohere Transcribe 2 & Nano (`en`/`auto`), Whisper base (`en`/`auto`) · [Checkpoints](${links.install}#checkpoints)")
                     fact_row(mut v, "Run order", "Odd passes C++ first, even passes Blood first · warmups excluded · median and nearest-rank p95")
                     fact_row(mut v, "Recompute", "Run `python3 -B bench/results/summary.py` (no GPU required)")
                     fact_row(mut v, "TSV columns", "Filter Qwen rows by `blood_commit` and `dataset` (`short`, `calls` or `other`). Compare `blood_ms` and `stock_ms` for dictation, or `blood_file_ms` and `stock_file_ms` for files.")

@@ -40,6 +40,8 @@ priv fn build() needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys
         file_totals: site.add_asset("file-totals-$BUILD_ID.tsv", "../bench/results/rc-full.tsv")?
         checkpoint_trials: site.add_asset("checkpoints-$BUILD_ID.tsv", "../bench/results/rc-checkpoints.tsv")?
         parakeet_trials: site.add_asset("parakeet-$PARAKEET_BUILD.tsv", "../bench/results/parakeet-57fe6d9.tsv")?
+        cohere_whisper_trials: site.add_asset("cohere-whisper-$COHERE_WHISPER_BUILD.tsv", "../bench/results/cohere-whisper-8fb9f66.tsv")?
+        whisper_trials: site.add_asset("whisper-$WHISPER_BUILD.tsv", "../bench/results/whisper-0eb0d1e.tsv")?
         css: site.add_asset("styles.css", "styles.css")?
         wasm: site.add_asset("replay.wasm", "target/replay.wasm")?
         audio: site.add_asset("blood-audio.js", "vendor/blood-audio.min.js")?

@@ -11,8 +11,7 @@ priv const TILE: u32 = 128
 priv fn spatial_product(e: compute.Enc, w: compute.View, x: compute.View, y: compute.View,
                         k: u32, channels: u32, pixels: u32)
     needs { compute.Api } fails { transcribe.Error } {
-    e.dispatch("mm_f32", [w, x, y], [k, channels, pixels],
-               [(channels + 63) / 64, (pixels + 31) / 32, 1], [128, 1, 1])?
+    e.matmul_tiled_f32(w, x, y, k, channels, pixels)?
 }
 
 priv fn subsample(g: compute.Gpu, file: compute.Buf, model: weights.Parakeet, mel: compute.Buf,
@@ -34,7 +33,6 @@ priv fn subsample(g: compute.Gpu, file: compute.Buf, model: weights.Parakeet, me
     let flat = g.buffer(4 * width * t.rows.to_u64())?
     defer flat.free()
     let prefix = "enc.pre_encode.conv"
-    let groups = (c + 127) / 128
     let first: u32 = 0
     while first < t.rows {
         transcribe.check_cancelled(stop)?
@@ -45,24 +43,24 @@ priv fn subsample(g: compute.Gpu, file: compute.Buf, model: weights.Parakeet, me
         let w = bins / 2
         let e = g.begin()?
         defer e.discard()
-        e.dispatch("pk_patch", [mel.view(), scratch.view()], [bins, frames, t.stride, start],
-                   [(w + 63) / 64, h, 1], [64, 1, 1])?
+        e.conformer_patch(mel.view(), scratch.view(), bins, frames, t.stride, start)?
         spatial_product(e, parameter(file, model, "$prefix.0.weight")?, scratch.view(), image.view(), 9, c, h * w)?
         for layer in [2u32, 5] {
             // One padding row past the audio, after the last pointwise bias.
             let edge = layer == 5 && model.kestrel_masking && start + frames == t.frames && frames % 4 == 0
-            let shape = [c, w, h, if edge { h + 1 } else { h }]
+            let in_w = w
+            let in_h = h
+            let extent = if edge { in_h + 1 } else { in_h }
             w /= 2
             h = (h + 1) / 2
-            e.dispatch("pk_spatial", [image.view(), parameter(file, model, "$prefix.${layer - 2}.bias")?,
-                       parameter(file, model, "$prefix.$layer.weight")?, parameter(file, model, "$prefix.$layer.bias")?,
-                       scratch.view()], shape, [groups, w, h], [128, 1, 1])?
+            e.conformer_spatial(image.view(), parameter(file, model, "$prefix.${layer - 2}.bias")?,
+                                parameter(file, model, "$prefix.$layer.weight")?, parameter(file, model, "$prefix.$layer.bias")?,
+                                scratch.view(), c, in_w, in_h, extent)?
             spatial_product(e, parameter(file, model, "$prefix.${layer + 1}.weight")?,
                             scratch.view(), image.view(), c, c, h * w)?
         }
         let out = flat.view(4 * first.to_u64() * width)
-        e.dispatch("pk_flatten", [image.view(), parameter(file, model, "$prefix.6.bias")?, out],
-                   [c, w, skip], [groups, w, h - skip], [128, 1, 1])?
+        e.conformer_flatten(image.view(), parameter(file, model, "$prefix.6.bias")?, out, c, w, h, skip)?
         let _ = e.submit()?
         first += h - skip
     }

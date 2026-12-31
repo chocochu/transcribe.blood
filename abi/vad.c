@@ -68,15 +68,15 @@ void transcribe_vad_set_abort_callback(VadSession *s, transcribe_abort_callback 
     }
 }
 
-bool tb_vad_aborted(uint64_t address) {
+static bool tb_vad_aborted(uint64_t address) {
     VadSession *s = (VadSession *)address;
     return s->abort && s->abort(s->userdata);
 }
 
 // Only publish after validation and scoring. No caller can retain a pointer
 // into the Blood runtime. Each session owns its last successful result.
-bool tb_vad_result(uint64_t address, uint64_t first, const float *probs, size_t n, uint64_t count,
-                   uint64_t encode, uint64_t decode) {
+static bool tb_vad_result(uint64_t address, uint64_t first, const float *probs, size_t n, uint64_t count,
+                          uint64_t encode, uint64_t decode) {
     VadSession *s = (VadSession *)address;
     if (n > s->prob_capacity) {
         float *buf = realloc(s->probs, n * sizeof *buf);
@@ -96,7 +96,7 @@ bool tb_vad_result(uint64_t address, uint64_t first, const float *probs, size_t 
     return true;
 }
 
-void tb_vad_segment(uint64_t address, uint64_t i, uint64_t start, uint64_t end) {
+static void tb_vad_segment(uint64_t address, uint64_t i, uint64_t start, uint64_t end) {
     VadSession *s = (VadSession *)address;
     s->segments[i] = (Segment){.start_sample = start, .end_sample = end};
 }
@@ -117,7 +117,13 @@ static Status score(VadSession *s, const float *pcm, int n, const Params *p, boo
         };
     }
     if (!acquire_model(s->model)) return TRANSCRIBE_ERR_BACKEND;
-    Status status = checked_call(tb_score_vad(s->model->handle, s->stream, (uintptr_t)s, pcm, n, &options));
+    transcribe_ffi_Callbacks cb = {
+        .log_error = TB_FN(tb_log_error),
+        .vad_aborted = TB_FN(tb_vad_aborted),
+        .vad_result = TB_FN(tb_vad_result),
+        .vad_segment = TB_FN(tb_vad_segment),
+    };
+    Status status = checked_call(tb_score_vad(&cb, s->model->handle, s->stream, (uintptr_t)s, pcm, n, &options));
     if (status != TRANSCRIBE_OK && status != TRANSCRIBE_ERR_INVALID_ARG) {
         s->result = (struct transcribe_vad_result){0};
         s->timings = (Timings){0};

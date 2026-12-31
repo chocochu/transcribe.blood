@@ -2,7 +2,7 @@ Package {
     name: "asr"
     entry: "asr.main"
     ffi: Ffi {}
-    caps: [.Env, .Stdio, .Fs, .Clock, .Scheduler, .Process]
+    caps: [.Env, .Stdio, .Fs, .Clock, .Scheduler, .Process, .Random]
     deps: [
         Dep { name: "dictate", caps: [.Env, .Stdio, .Fs, .Clock, .Scheduler, .Process] }
         Dep { name: "compute", allow_ffi: true }

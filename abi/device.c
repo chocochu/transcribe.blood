@@ -1,64 +1,90 @@
-#include <strings.h>
-#include <sys/stat.h>
 #include "internal.h"
 
-// ASR uses the system default GPU. Silero runs on the CPU and can be loaded
-// without probing the GPU driver.
-static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-static pthread_once_t initialize = PTHREAD_ONCE_INIT;
-static pthread_once_t parse_env = PTHREAD_ONCE_INIT;
-static uint32_t env_mask = TRANSCRIBE_BACKEND_MASK_ALL;
+// Backend policy, directory checks and GPU probing live in Blood (device.blood).
+// This file owns only the process-lifetime opaque device handles and synchronization.
+static tb_mutex_t lock = TB_MUTEX_INIT;
+static tb_once_t initialize = TB_ONCE_INIT;
+static tb_once_t parse_env = TB_ONCE_INIT;
+static tb_once_t query_supported = TB_ONCE_INIT;
+// Fail closed to CPU-only if Blood runtime entry or env parsing fails.
+static uint32_t env_mask = TRANSCRIBE_BACKEND_MASK_CPU;
+static uint32_t supported_gpu_mask = 0;
 static uint32_t allowed = TRANSCRIBE_BACKEND_MASK_ALL;
 static bool fixed;
-static bool has_gpu;
-static struct transcribe_device {
+
+struct transcribe_device {
+    transcribe_backend_request backend;
+    uint32_t mask;
+    transcribe_device_type type;
+    char name[32];
+    char kind[32];
     char description[256];
-} device, cpu = { "Silero VAD (CPU)" };
+};
+
+static struct transcribe_device gpu_dev;
+static bool has_gpu;
+static struct transcribe_device cpu = {
+    .backend = TRANSCRIBE_BACKEND_CPU,
+    .mask = TRANSCRIBE_BACKEND_MASK_CPU,
+    .type = TRANSCRIBE_DEVICE_TYPE_CPU,
+    .name = "CPU",
+    .kind = "cpu",
+    .description = "Silero VAD (CPU)",
+};
 
 static void read_mask(void) {
-    static const struct { const char *name; uint32_t bit; } names[] = {
-        {"cpu", TRANSCRIBE_BACKEND_MASK_CPU}, {"metal", TRANSCRIBE_BACKEND_MASK_METAL},
-        {"vulkan", TRANSCRIBE_BACKEND_MASK_VULKAN}, {"cuda", TRANSCRIBE_BACKEND_MASK_CUDA},
-        {"rocm", TRANSCRIBE_BACKEND_MASK_ROCM}, {"other", TRANSCRIBE_BACKEND_MASK_OTHER},
-        {"all", TRANSCRIBE_BACKEND_MASK_ALL},
-    };
-    const char *env = getenv("TRANSCRIBE_BACKENDS");
-    if (env && *env) {
-        uint32_t requested = 0;
-        while (*env) {
-            env += strspn(env, ", \t");
-            size_t n = strcspn(env, ", \t");
-            for (size_t i = 0; i < sizeof names / sizeof *names; ++i) {
-                if (strlen(names[i].name) == n && !strncasecmp(names[i].name, env, n))
-                    requested |= names[i].bit;
-            }
-            env += n;
-        }
-        env_mask = requested;
+    if (blood_thread_enter()) return;
+    uint32_t mask = tb_backends_env_mask();
+    if (!blood_last_trap_code()) env_mask = mask;
+    blood_thread_leave();
+}
+
+static void read_supported_gpu(void) {
+    if (blood_thread_enter()) return;
+    uint32_t mask = tb_supported_gpu_backends();
+    if (!blood_last_trap_code()) supported_gpu_mask = mask;
+    blood_thread_leave();
+}
+
+static uint32_t gpu_backend_mask(transcribe_backend_request request) {
+    switch (request) {
+        case TRANSCRIBE_BACKEND_METAL: return TRANSCRIBE_BACKEND_MASK_METAL;
+        case TRANSCRIBE_BACKEND_VULKAN: return TRANSCRIBE_BACKEND_MASK_VULKAN;
+        case TRANSCRIBE_BACKEND_CUDA: return TRANSCRIBE_BACKEND_MASK_CUDA;
+        case TRANSCRIBE_BACKEND_ROCM: return TRANSCRIBE_BACKEND_MASK_ROCM;
+        default: return 0;
     }
 }
 
+static bool gpu_backend_supported(transcribe_backend_request request) {
+    tb_call_once(&query_supported, read_supported_gpu);
+    if (request == TRANSCRIBE_BACKEND_AUTO) return supported_gpu_mask != 0;
+    uint32_t bit = gpu_backend_mask(request);
+    return bit != 0 && (supported_gpu_mask & bit) != 0;
+}
+
 static uint32_t effective(uint32_t mask) {
-    pthread_once(&parse_env, read_mask);
+    tb_call_once(&parse_env, read_mask);
     return (mask & env_mask) | TRANSCRIBE_BACKEND_MASK_CPU;
 }
 
 uint32_t transcribe_allowed_backends(void) {
-    pthread_mutex_lock(&lock);
+    if (!tb_mutex_lock(&lock)) return TRANSCRIBE_BACKEND_MASK_CPU;
     uint32_t mask = fixed ? allowed : effective(allowed);
-    pthread_mutex_unlock(&lock);
+    tb_mutex_unlock(&lock);
     return mask;
 }
 
-// Fix the process mask on a CPU-only query too, without starting the GPU.
+// Fix the process mask on a CPU-only query too, without probing any GPU driver.
 static uint32_t register_backends(void) {
-    pthread_mutex_lock(&lock);
+    if (!tb_mutex_lock(&lock)) return TRANSCRIBE_BACKEND_MASK_CPU;
     if (!fixed) {
         allowed = effective(allowed);
         fixed = true;
     }
-    pthread_mutex_unlock(&lock);
-    return allowed;
+    uint32_t mask = allowed;
+    tb_mutex_unlock(&lock);
+    return mask;
 }
 
 transcribe_device_t cpu_device(void) {
@@ -66,31 +92,61 @@ transcribe_device_t cpu_device(void) {
     return &cpu;
 }
 
-#ifndef __APPLE__
-// In the CUDA bridge. The driver is only loaded here and by a model.
-bool asr_gpu_info(char *name, size_t size, uint64_t *total, uint64_t *available);
-
-bool find_gpu(char *description, size_t size) { return asr_gpu_info(description, size, NULL, NULL); }
-
-void describe_gpu(struct transcribe_device_info *info) {
-    info->device_type = TRANSCRIBE_DEVICE_TYPE_GPU;
-    asr_gpu_info(NULL, 0, &info->memory_total, &info->memory_free);
+static bool probe_gpu(uint32_t mask, uint8_t *name, size_t name_cap, uint8_t *kind, size_t kind_cap,
+                      uint8_t *desc, size_t desc_cap, transcribe_ffi_GpuDeviceInfo *info) {
+    if (blood_thread_enter()) return false;
+    bool ok = tb_gpu_device(mask, name, name_cap, kind, kind_cap, desc, desc_cap, info);
+    if (blood_last_trap_code()) ok = false;
+    blood_thread_leave();
+    return ok;
 }
-#endif
 
 static void discover(void) {
-    if (register_backends() & GPU_MASK) has_gpu = find_gpu(device.description, sizeof device.description);
+    uint32_t mask = register_backends();
+    transcribe_ffi_GpuDeviceInfo info = {0};
+    if (!probe_gpu(mask, (uint8_t *)gpu_dev.name, sizeof gpu_dev.name - 1,
+                   (uint8_t *)gpu_dev.kind, sizeof gpu_dev.kind - 1,
+                   (uint8_t *)gpu_dev.description, sizeof gpu_dev.description - 1, &info)) {
+        return;
+    }
+    gpu_dev.name[info.name_len] = 0;
+    gpu_dev.kind[info.kind_len] = 0;
+    gpu_dev.description[info.desc_len] = 0;
+    gpu_dev.backend = (transcribe_backend_request)info.backend_request;
+    gpu_dev.mask = info.backend_mask;
+    gpu_dev.type = info.unified_memory ? TRANSCRIBE_DEVICE_TYPE_IGPU : TRANSCRIBE_DEVICE_TYPE_GPU;
+    has_gpu = true;
+}
+
+const char *device_backend_name(transcribe_device_t d) {
+    if (d == &cpu) return cpu.name;
+    if (d == &gpu_dev && has_gpu) return gpu_dev.name;
+    return "";
+}
+
+Status select_gpu_device(transcribe_backend_request backend, transcribe_device_t requested,
+                         transcribe_device_t *out) {
+    // Reject CPU-only or uncompiled GPU requests before touching any GPU driver.
+    if (!gpu_backend_supported(backend)) {
+        return requested ? TRANSCRIBE_ERR_INVALID_ARG : TRANSCRIBE_ERR_BACKEND;
+    }
+    tb_call_once(&initialize, discover);
+    bool match = has_gpu && (backend == TRANSCRIBE_BACKEND_AUTO || backend == gpu_dev.backend);
+    if (requested && (!match || requested != &gpu_dev)) return TRANSCRIBE_ERR_INVALID_ARG;
+    if (!match) return TRANSCRIBE_ERR_BACKEND;
+    *out = &gpu_dev;
+    return TRANSCRIBE_OK;
 }
 
 int transcribe_device_count(void) {
-    pthread_once(&initialize, discover);
+    tb_call_once(&initialize, discover);
     return has_gpu ? 2 : 1;
 }
 
 transcribe_device_t transcribe_device_get(int index) {
     int n = transcribe_device_count();
     if (index < 0 || index >= n) return NULL;
-    return index == n - 1 ? &cpu : &device;
+    return index == n - 1 ? &cpu : &gpu_dev;
 }
 
 bool transcribe_backend_available(transcribe_backend_request request) {
@@ -99,32 +155,43 @@ bool transcribe_backend_available(transcribe_backend_request request) {
         register_backends();
         return true;
     }
-    if (request != GPU_BACKEND) return false;
-    pthread_once(&initialize, discover);
-    return has_gpu;
+    if (!gpu_backend_supported(request)) return false;
+    tb_call_once(&initialize, discover);
+    return has_gpu && request == gpu_dev.backend;
 }
 
 Status transcribe_device_get_info(transcribe_device_t d, struct transcribe_device_info *out) {
     CHECK(out, kind);
     if (d == &cpu) {
         struct transcribe_device_info info = {
-            .name = "CPU", .kind = "cpu", .description = cpu.description,
-            .device_type = TRANSCRIBE_DEVICE_TYPE_CPU,
+            .name = cpu.name, .kind = cpu.kind, .description = cpu.description,
+            .device_type = cpu.type,
         };
         WRITE(out, info);
         return TRANSCRIBE_OK;
     }
-    if (d != &device || d != transcribe_device_get(0)) return TRANSCRIBE_ERR_INVALID_ARG;
-    struct transcribe_device_info info = { .name = GPU_NAME, .kind = GPU_KIND, .description = d->description };
-    describe_gpu(&info);
+    if (d != &gpu_dev || d != transcribe_device_get(0)) return TRANSCRIBE_ERR_INVALID_ARG;
+    transcribe_ffi_GpuDeviceInfo live = {0};
+    uint8_t name_buf[1], kind_buf[1], desc_buf[1];
+    if (!probe_gpu(register_backends(), name_buf, 0, kind_buf, 0, desc_buf, 0, &live)) {
+        return TRANSCRIBE_ERR_BACKEND;
+    }
+    struct transcribe_device_info info = {
+        .name = gpu_dev.name, .kind = gpu_dev.kind, .description = gpu_dev.description,
+        .device_type = gpu_dev.type,
+        .memory_total = live.memory_total, .memory_free = live.memory_free,
+    };
     WRITE(out, info);
     return TRANSCRIBE_OK;
 }
 
 Status transcribe_init_backends(const char *dir) {
     if (!dir || !*dir) return TRANSCRIBE_ERR_INVALID_ARG;
-    struct stat st;
-    if (stat(dir, &st) != 0 || !S_ISDIR(st.st_mode)) return TRANSCRIBE_ERR_FILE_NOT_FOUND;
+    if (blood_thread_enter()) return TRANSCRIBE_ERR_BACKEND;
+    bool ok = tb_is_dir((const uint8_t *)dir, strlen(dir));
+    if (blood_last_trap_code()) ok = false;
+    blood_thread_leave();
+    if (!ok) return TRANSCRIBE_ERR_FILE_NOT_FOUND;
     return transcribe_device_count() ? TRANSCRIBE_OK : TRANSCRIBE_ERR_BACKEND;
 }
 
@@ -136,13 +203,13 @@ Status transcribe_init_backends_default(void) {
 Status transcribe_init_backends_ex(const struct transcribe_backend_init_params *params) {
     if (params) CHECK(params, allowed_backends);
     uint32_t mask = effective(params ? params->allowed_backends : TRANSCRIBE_BACKEND_MASK_ALL);
-    pthread_mutex_lock(&lock);
+    if (!tb_mutex_lock(&lock)) return TRANSCRIBE_ERR_BACKEND;
     bool conflict = fixed && allowed != mask;
     if (!fixed) {
         allowed = mask;
         fixed = true;
     }
-    pthread_mutex_unlock(&lock);
+    tb_mutex_unlock(&lock);
     if (conflict) return TRANSCRIBE_ERR_BACKEND;
     if (params && params->artifact_dir) return transcribe_init_backends(params->artifact_dir);
     return transcribe_device_count() ? TRANSCRIBE_OK : TRANSCRIBE_ERR_BACKEND;

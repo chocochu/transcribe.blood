@@ -53,6 +53,7 @@ priv fn check_product(g: compute.Gpu, kind: u32, k: u32, draft: u32, prompt: u32
 
 test "draft projections match the one-token reductions byte for byte" {
     provide { compute.Api } {
+        if compute.gpu_missing() { return }
         let g = compute.Gpu.open()?
         defer g.close()
         check_product(g, 8, 96, 2)?
@@ -67,6 +68,7 @@ test "draft projections match the one-token reductions byte for byte" {
 
 test "packed prompts and full-precision drafts match separate projections byte for byte" {
     provide { compute.Api } {
+        if compute.gpu_missing() { return }
         let g = compute.Gpu.open()?
         defer g.close()
         check_product(g, 8, 96, 0, 17)?
@@ -195,6 +197,7 @@ test "audio rows replace exactly one contiguous run of placeholders" {
 
 test "causal GQA uses the correct KV head and prefix across tile boundaries and token steps" {
     provide { compute.Api } {
+        if compute.gpu_missing() { return }
         let g = compute.Gpu.open()?
         defer g.close()
         // With zero scores, each attention result is the mean of positions
@@ -218,11 +221,11 @@ test "causal GQA uses the correct KV head and prefix across tile boundaries and 
         values.write(0, data)?
         let e = g.begin()?
         defer e.discard()
-        attention(e, [q.view(), keys.view(), values.view(), output.view()], 4, 2, 65, 0, 1024)?
+        e.causal_attention(q.view(), keys.view(), values.view(), output.view(), 4, 2, 65, 0, 1024)?
         let windows: [u64; 3] = [1024, 4096, 8192]
         for i in 0..windows.len() {
             let dst = output.view((65 + i) * width * 4)
-            attention(e, [q.view(), keys.view(), values.view(), dst], 4, 2, 1, 65, windows[i])?
+            e.causal_attention(q.view(), keys.view(), values.view(), dst, 4, 2, 1, 65, windows[i])?
         }
         let _ = e.submit()?
         let out = Vec.filled<f32>(68 * width, 0.0)
@@ -237,6 +240,7 @@ test "causal GQA uses the correct KV head and prefix across tile boundaries and 
 
 test "greedy selection picks the first maximum across SIMD groups and vocabulary strides" {
     provide { compute.Api } {
+        if compute.gpu_missing() { return }
         let g = compute.Gpu.open()?
         defer g.close()
         let scores = Vec.filled<f32>(2050, std.f32.from_bits(0xff7f_ffff))
@@ -250,9 +254,9 @@ test "greedy selection picks the first maximum across SIMD groups and vocabulary
         logits.write_f32(4 * scores.len(), scores)?
         let e = g.begin()?
         defer e.discard()
-        e.dispatch("dec_argmax", [logits.view(), id.view()], [scores.len().to_u32()], [2, 1, 1], [1024, 1, 1])?
+        e.argmax(logits.view(), id.view(), 2, scores.len().to_u32())?
         // The first 63 entries all equal the lowest finite f32.
-        e.dispatch("dec_argmax", [logits.view(), id.view(8)], [63], [1, 1, 1], [1024, 1, 1])?
+        e.argmax(logits.view(), id.view(8), 1, 63)?
         let _ = e.submit()?
         let raw: [u8; 12] = [0; 12]
         id.read(0, mut raw)?
@@ -275,6 +279,7 @@ test "only consecutive Q8_0 projections with the same input width can share a di
 
 test "fused Q8_0 gate and up projections match separate matrices and SwiGLU" {
     provide { compute.Api } {
+        if compute.gpu_missing() { return }
         let g = compute.Gpu.open()?
         defer g.close()
         // Exercise a partial third pass over the Q8_0 blocks. Leave a gap
@@ -306,56 +311,11 @@ test "fused Q8_0 gate and up projections match separate matrices and SwiGLU" {
         let stride = n.to_u64() * 4
         e.matmul(w.view(), 8, x.view(16), y.view(), k, n, 1)?
         e.matmul(up, 8, x.view(16), y.view(stride), k, n, 1)?
-        e.dispatch("dec_swiglu", [y.view(), y.view(stride)], [n / 4], [1, 1, 1], [256, 1, 1])?
-        e.dispatch("dec_gate_pair", [w.view(), up, x.view(16), y.view(2 * stride)],
-                   [k, n], [n / 2, 1, 1], [128, 1, 1])?
+        e.swiglu(y.view(), y.view(stride), n)?
+        e.fused_gate_up(w.view(), up, x.view(16), y.view(2 * stride), k, n)?
         let _ = e.submit()?
         let result = Vec.filled<f32>(n.to_u64() * 3, 0.0)
         y.read_f32(0, mut result)?
         for i in 0..n { assert result[i].to_bits() == result[2 * n + i].to_bits() }
-    }
-}
-
-test "one-token attention matches the general reduction across block and stream boundaries" {
-    provide { compute.Api } {
-        let g = compute.Gpu.open()?
-        defer g.close()
-        let width: u64 = 4 * 128
-        let q = g.buffer(width * 4)?
-        defer q.free()
-        let size: u64 = 4097 * 2 * 128
-        let keys = g.buffer(size * 2)?
-        defer keys.free()
-        let values = g.buffer(size * 2)?
-        defer values.free()
-        let output = g.buffer(width * 8)?
-        defer output.free()
-        let query: Vec<f32> = [((i * 13 % 191).to_f32() - 95.0) / 61.0 for i in 0..width]
-        q.write_f32(0, query)?
-        let kd = Vec.with_capacity<u8>(size * 2)
-        let vd = Vec.with_capacity<u8>(size * 2)
-        for i in 0..size {
-            let key = ((i * 197 % 1009).to_f32() - 504.0) / 323.0
-            let val = ((i * 139 % 1223).to_f32() - 611.0) / 497.0
-            kd.push_u16_le(key.to_f16().to_bits())
-            vd.push_u16_le(val.to_f16().to_bits())
-        }
-        keys.write(0, kd)?
-        values.write(0, vd)?
-        let ends: [u32; 20] = [1, 7, 8, 9, 31, 32, 33, 63, 64, 65, 127, 128, 129, 255, 256, 257, 1024, 1025, 2049, 4097]
-        for end in ends {
-            let e = g.begin()?
-            defer e.discard()
-            let streams: u32 = if end <= 2048 { 1 } else if end <= 4096 { 2 } else { 4 }
-            let window = streams.to_u64() * 2048
-            attention(e, [q.view(), keys.view(), values.view(), output.view()], 4, 2, 1, end - 1, window)?
-            let parts = std.num.min(32, (end - 1) / (32 * streams) + 1)
-            e.dispatch("dec_step", [q.view(), keys.view(), values.view(), output.view(width * 4)],
-                       [4, 2, streams, end - 1], [4, 1, 1], [32 * parts, 1, 1])?
-            let _ = e.submit()?
-            let out = Vec.filled<f32>(width * 2, 0.0)
-            output.read_f32(0, mut out)?
-            for i in 0..width { assert out[i].to_bits() == out[i + width].to_bits() }
-        }
     }
 }

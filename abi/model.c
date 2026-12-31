@@ -1,11 +1,6 @@
 #include "internal.h"
 
-#include <errno.h>
-#include <fcntl.h>
 #include <limits.h>
-#include <sys/mman.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
 // Shared Blood boxes take an exclusive lease even for a read. Ordinary
 // callers wait, but a callback must never wait on a second model. Concurrent
@@ -13,10 +8,14 @@
 static _Thread_local unsigned lease_depth;
 
 bool acquire_model(const Model *m) {
-    pthread_mutex_t *lock = (pthread_mutex_t *)&m->lease;
-    if (lease_depth ? pthread_mutex_trylock(lock) : pthread_mutex_lock(lock)) return false;
+    tb_mutex_t *lock = (tb_mutex_t *)&m->lease;
+    if (lease_depth) {
+        if (!tb_mutex_trylock(lock)) return false;
+    } else {
+        if (!tb_mutex_lock(lock)) return false;
+    }
     if (blood_thread_enter()) {
-        pthread_mutex_unlock(lock);
+        tb_mutex_unlock(lock);
         return false;
     }
     lease_depth++;
@@ -26,7 +25,7 @@ bool acquire_model(const Model *m) {
 void release_model(const Model *m) {
     lease_depth--;
     blood_thread_leave();
-    pthread_mutex_unlock((pthread_mutex_t *)&m->lease);
+    tb_mutex_unlock((tb_mutex_t *)&m->lease);
 }
 
 void drop_handle(uint64_t handle, void (*destroy)(uint64_t)) {
@@ -38,7 +37,7 @@ void drop_handle(uint64_t handle, void (*destroy)(uint64_t)) {
 }
 
 // The string table and capability pointers become immutable at publication.
-void tb_metadata(uint64_t address, const uint8_t *key, size_t nk, const uint8_t *value, size_t nv) {
+static void tb_metadata(uint64_t address, const uint8_t *key, size_t nk, const uint8_t *value, size_t nv) {
     Model *m = (Model *)address;
     if (m->oom) return;
     struct Metadata *items = realloc(m->metadata, (m->n_metadata + 1) * sizeof *items);
@@ -53,7 +52,7 @@ void tb_metadata(uint64_t address, const uint8_t *key, size_t nk, const uint8_t 
     m->oom = !entry->key || !entry->value;
 }
 
-void tb_language(uint64_t address, const uint8_t *code, size_t length) {
+static void tb_language(uint64_t address, const uint8_t *code, size_t length) {
     Model *m = (Model *)address;
     if (m->oom) return;
     char **languages = realloc(m->languages, ((size_t)m->caps.n_languages + 1) * sizeof *languages);
@@ -72,7 +71,7 @@ static int64_t max_audio_ms(const Model *m, int32_t context) {
     return context > 304 ? (int64_t)(context - 304) * m->ms_per_token : 0;
 }
 
-void tb_qwen(uint64_t address, bool detect, uint32_t context, uint64_t kv_elements, uint32_t hop) {
+static void tb_qwen(uint64_t address, bool detect, uint32_t context, uint64_t kv_elements, uint32_t hop) {
     Model *m = (Model *)address;
     m->family = QWEN;
     m->context = context;
@@ -82,7 +81,7 @@ void tb_qwen(uint64_t address, bool detect, uint32_t context, uint64_t kv_elemen
     m->caps.max_audio_ms = max_audio_ms(m, m->context);
 }
 
-void tb_parakeet(uint64_t address, bool streaming, bool detect, bool long_form) {
+static void tb_parakeet(uint64_t address, bool streaming, bool detect, bool long_form) {
     Model *m = (Model *)address;
     m->family = PARAKEET;
     m->caps.max_timestamp_kind = TRANSCRIBE_TIMESTAMPS_TOKEN;
@@ -91,14 +90,14 @@ void tb_parakeet(uint64_t address, bool streaming, bool detect, bool long_form) 
     m->caps.supports_language_detect = detect;
 }
 
-void tb_tiny(uint64_t address) {
+static void tb_tiny(uint64_t address) {
     Model *m = (Model *)address;
     m->family = TINYASR;
     m->caps.max_timestamp_kind = TRANSCRIBE_TIMESTAMPS_WORD;
     m->long_form = true;
 }
 
-void tb_cohere(uint64_t address) {
+static void tb_cohere(uint64_t address) {
     Model *m = (Model *)address;
     m->family = COHERE;
     m->caps.supports_language_detect = true;
@@ -109,13 +108,13 @@ void tb_cohere(uint64_t address) {
 // Silero and TinyASR never use the GPU.
 static bool on_cpu(const Model *m) { return m->family == SILERO || m->family == TINYASR; }
 
-void tb_vad_model(uint64_t address, uint64_t handle) {
+static void tb_vad_model(uint64_t address, uint64_t handle) {
     Model *m = (Model *)address;
     m->family = SILERO;
     m->handle = handle;
 }
 
-void tb_whisper(uint64_t address, bool detect, bool translate, bool timestamps) {
+static void tb_whisper(uint64_t address, bool detect, bool translate, bool timestamps) {
     static const char *const targets[] = {"en"};
     Model *m = (Model *)address;
     m->family = WHISPER;
@@ -153,12 +152,12 @@ uint32_t transcribe_model_roles(const Model *m) {
 
 const char *transcribe_model_backend(const Model *m) {
     if (!m || !m->handle) return "";
-    return on_cpu(m) ? "CPU" : GPU_NAME;
+    return device_backend_name(m->device);
 }
 
 transcribe_device_t transcribe_model_device(const Model *m) {
     if (!m || !m->handle) return NULL;
-    return on_cpu(m) ? cpu_device() : transcribe_device_get(0);
+    return m->device;
 }
 
 Status transcribe_model_get_capabilities(const Model *m, struct transcribe_capabilities *out) {
@@ -210,50 +209,58 @@ void transcribe_model_free(Model *m) {
     for (int i = 0; i < m->caps.n_languages; ++i) free(m->languages[i]);
     free(m->languages);
     free(m->metadata);
-    pthread_mutex_destroy(&m->lease);
+    tb_mutex_destroy(&m->lease);
     free(m);
 }
 
+static transcribe_ffi_Callbacks model_callbacks(void) {
+    return (transcribe_ffi_Callbacks){
+        .log_error = TB_FN(tb_log_error),
+        .metadata = TB_FN(tb_metadata),
+        .language = TB_FN(tb_language),
+        .qwen = TB_FN(tb_qwen),
+        .parakeet = TB_FN(tb_parakeet),
+        .vad_model = TB_FN(tb_vad_model),
+        .whisper = TB_FN(tb_whisper),
+        .tiny = TB_FN(tb_tiny),
+        .cohere = TB_FN(tb_cohere),
+    };
+}
+
 static Status inspect(Model *m, const char *path, bool metadata_only) {
-    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
-    if (fd < 0) return errno == ENOENT || errno == ENOTDIR ? TRANSCRIBE_ERR_FILE_NOT_FOUND : TRANSCRIBE_ERR_GGUF;
-    struct stat st;
-    if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_size < 24) {
-        close(fd);
-        return TRANSCRIBE_ERR_GGUF;
-    }
-    // Same 64 MiB header ceiling as Checkpoint.open. mmap faults in only
-    // pages read by the GGUF parser, even for a small metadata table.
-    const size_t maximum = 64 * 1024 * 1024;
-    size_t bytes = (size_t)st.st_size < maximum ? (size_t)st.st_size : maximum;
-    void *head = mmap(NULL, bytes, PROT_READ, MAP_PRIVATE, fd, 0);
-    close(fd);
-    if (head == MAP_FAILED) return TRANSCRIBE_ERR_GGUF;
-    Status status = checked_call(tb_inspect((uintptr_t)m, head, bytes, st.st_size, metadata_only, &m->tokenizer));
-    munmap(head, bytes);
+    transcribe_ffi_Callbacks cb = model_callbacks();
+    Status status = checked_call(tb_inspect(&cb, (uintptr_t)m, (const uint8_t *)path, strlen(path), metadata_only, &m->tokenizer));
     return m->oom ? TRANSCRIBE_ERR_OOM : status;
 }
 
 static Status load(Model *m, const char *path, const struct transcribe_model_load_params *p) {
     Status status = inspect(m, path, p->metadata_only);
     if (status != TRANSCRIBE_OK) return status;
-    if (on_cpu(m) && !p->metadata_only) {
-        bool cpu = p->backend == TRANSCRIBE_BACKEND_AUTO || p->backend == TRANSCRIBE_BACKEND_CPU
-            || p->backend == TRANSCRIBE_BACKEND_CPU_ACCEL;
-        transcribe_device_t device = cpu_device();
-        if (p->device && (!cpu || p->device != device)) return TRANSCRIBE_ERR_INVALID_ARG;
-        if (!cpu) return TRANSCRIBE_ERR_BACKEND;
+    if (!p->metadata_only) {
+        if (on_cpu(m)) {
+            bool cpu = p->backend == TRANSCRIBE_BACKEND_AUTO || p->backend == TRANSCRIBE_BACKEND_CPU
+                || p->backend == TRANSCRIBE_BACKEND_CPU_ACCEL;
+            // Reject incompatible backend requests before calling cpu_device() so the process mask stays unfrozen.
+            if (!cpu) return p->device ? TRANSCRIBE_ERR_INVALID_ARG : TRANSCRIBE_ERR_BACKEND;
+            transcribe_device_t device = cpu_device();
+            if (p->device && p->device != device) return TRANSCRIBE_ERR_INVALID_ARG;
+            m->device = device;
+        } else {
+            status = select_gpu_device(p->backend, p->device, &m->device);
+            if (status != TRANSCRIBE_OK) return status;
+        }
     }
     if (m->family == SILERO) return TRANSCRIBE_OK;
     if (!p->metadata_only) {
-        bool gpu = on_cpu(m) || p->backend == TRANSCRIBE_BACKEND_AUTO || p->backend == GPU_BACKEND;
-        if (!on_cpu(m) && p->device && (!gpu || p->device == cpu_device() || p->device != transcribe_device_get(0)))
-            return TRANSCRIBE_ERR_INVALID_ARG;
-        if (!gpu || !transcribe_backend_available(GPU_BACKEND)) return TRANSCRIBE_ERR_BACKEND;
-        const char *env = getenv("TRANSCRIBE_NO_MMAP");
-        bool no_mmap = p->no_mmap || (env && *env && *env != '0');
         uint64_t handle = 0;
-        status = checked_call(tb_load((uintptr_t)m, (const uint8_t *)path, strlen(path), no_mmap, &handle));
+        transcribe_ffi_Callbacks cb = model_callbacks();
+        if (on_cpu(m)) {
+            status = checked_call(tb_load_cpu(&cb, (uintptr_t)m, (const uint8_t *)path, strlen(path), &handle));
+        } else {
+            const char *env = getenv("TRANSCRIBE_NO_MMAP");
+            bool no_mmap = p->no_mmap || (env && *env && *env != '0');
+            status = checked_call(tb_load(&cb, (uintptr_t)m, (const uint8_t *)path, strlen(path), no_mmap, &handle));
+        }
         m->handle = handle;
         if (status != TRANSCRIBE_OK) return status;
         if (m->oom) return TRANSCRIBE_ERR_OOM;
@@ -278,22 +285,26 @@ Status transcribe_model_load_file(const char *path, const struct transcribe_mode
         if (HAS(params, metadata_only)) p.metadata_only = *(const unsigned char *)&params->metadata_only != 0;
     }
     if ((unsigned)p.backend > TRANSCRIBE_BACKEND_ROCM) return TRANSCRIBE_ERR_INVALID_ARG;
-    uint64_t began = now_ns();
     Model *m = calloc(1, sizeof *m);
     if (!m) return TRANSCRIBE_ERR_OOM;
-    m->lease = (pthread_mutex_t)PTHREAD_MUTEX_INITIALIZER;
-    if (blood_thread_enter()) {
-        pthread_mutex_destroy(&m->lease);
+    if (!tb_mutex_init(&m->lease)) {
         free(m);
         return TRANSCRIBE_ERR_BACKEND;
     }
+    if (blood_thread_enter()) {
+        tb_mutex_destroy(&m->lease);
+        free(m);
+        return TRANSCRIBE_ERR_BACKEND;
+    }
+    uint64_t began = tb_now_ns();
     Status status = load(m, path, &p);
+    uint64_t finished = tb_now_ns();
     blood_thread_leave();
     if (status != TRANSCRIBE_OK) {
         transcribe_model_free(m);
         return status;
     }
-    m->load_ms = elapsed_ms(began);
+    m->load_ms = (float)(finished - began) / 1.0e6f;
     *out = m;
     return TRANSCRIBE_OK;
 }

@@ -1,12 +1,11 @@
 #pragma once
 
 #include <transcribe/extensions.h>
+#include "platform.h"
 #include "runtime.h"
 
-#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 
 #if TRANSCRIBE_VERSION_NUMBER != 600
 #error "The native ABI requires the transcribe.cpp v0.6.0 headers"
@@ -36,14 +35,13 @@ static inline void copy_prefix(void *dst, const void *src, uint64_t size, size_t
     copy_prefix((out), &(value), (out)->struct_size, sizeof(value)); \
 } while (0)
 
-static inline uint64_t now_ns(void) {
-    struct timespec t;
-    clock_gettime(CLOCK_MONOTONIC_RAW, &t);
-    return (uint64_t)t.tv_sec * 1000000000 + (uint64_t)t.tv_nsec;
-}
-static inline float elapsed_ms(uint64_t began) { return (float)(now_ns() - began) / 1.0e6f; }
+#define TB_FN(fn) ((uint64_t)(uintptr_t)(fn))
 
 void emit(transcribe_log_level level, const char *message);
+void tb_log_error(const uint8_t *bytes, size_t size);
+void tb_log_warning(const uint8_t *bytes, size_t size);
+bool tb_aborted(void);
+transcribe_ffi_Callbacks result_callbacks(void);
 Status checked_call(int status);
 char *copy_text(const uint8_t *bytes, size_t size);
 
@@ -53,26 +51,14 @@ struct Metadata {
 
 enum Family { PARAKEET, QWEN, WHISPER, SILERO, TINYASR, COHERE };
 
-// Each build supports one kind of GPU.
-#ifdef __APPLE__
-#define GPU_BACKEND TRANSCRIBE_BACKEND_METAL
-#define GPU_MASK TRANSCRIBE_BACKEND_MASK_METAL
-#define GPU_NAME "MTL0"
-#define GPU_KIND "metal"
-#else
-#define GPU_BACKEND TRANSCRIBE_BACKEND_CUDA
-#define GPU_MASK TRANSCRIBE_BACKEND_MASK_CUDA
-#define GPU_NAME "CUDA0"
-#define GPU_KIND "cuda"
-#endif
-
-bool find_gpu(char *description, size_t size);
-void describe_gpu(struct transcribe_device_info *info);
 transcribe_device_t cpu_device(void);
+const char *device_backend_name(transcribe_device_t d);
+Status select_gpu_device(transcribe_backend_request backend, transcribe_device_t requested, transcribe_device_t *out);
 
 struct transcribe_model {
-    pthread_mutex_t lease;
+    tb_mutex_t lease;
     enum Family family;
+    transcribe_device_t device;
     uint64_t tokenizer;  // Only metadata-only loads need a separate BPE handle.
     uint64_t handle;  // Zero for a metadata-only load.
     struct transcribe_capabilities caps;
@@ -147,5 +133,4 @@ void end_stream(Stream *stream);
 Status validate_run(Session *s, const Run *params, Run *out);
 Status validate_stream_vocabulary(const Session *s, const Run *params);
 Status finish_result(Result *r, const Model *model, transcribe_timestamp_kind requested, int samples);
-void asr_set_abort_callback(transcribe_abort_callback cb, void *userdata);
 bool finite_pcm(const float *pcm, int n);

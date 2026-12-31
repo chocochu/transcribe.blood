@@ -85,15 +85,9 @@ priv fn Encoder.product(s: Encoder, e: compute.Enc, name: str, x: compute.View, 
     e.matmul(s.file.view(w.off), w.ggml_type, x, y, w.dims[0], w.dims[1], s.rows, packed)?
 }
 
-// Groups of 256 threads for one thread per value.
-priv fn each(e: compute.Enc, kernel: str, views: [compute.View], args: [u32], count: u32) needs { compute.Api } fails { transcribe.Error } {
-    e.dispatch(kernel, views, args, [(count + 255) / 256, 1, 1], [256, 1, 1])?
-}
-
 priv fn rms(e: compute.Enc, x: compute.View, residual: compute.View, weight: compute.View, out: compute.View, width: u32, eps: f32, rows: u32, add: bool)
     needs { compute.Api } fails { transcribe.Error } {
-    e.dispatch("dec_rms", [x, residual, weight, out], [width, eps.to_bits(), if add { 1u32 } else { 0u32 }],
-               [rows, 1, 1], [width / 4, 1, 1])?
+    e.rms_norm(x, residual, weight, out, rows, width, eps, add)?
 }
 
 priv fn Encoder.normalize(s: Encoder, e: compute.Enc, name: str) needs { compute.Api } fails { transcribe.Error } {
@@ -104,7 +98,7 @@ priv fn Encoder.normalize(s: Encoder, e: compute.Enc, name: str) needs { compute
 priv fn Encoder.residual(s: Encoder, e: compute.Enc, name: str, x: compute.View, scale: f32) needs { compute.Api } fails { transcribe.Error } {
     let d = s.model.hp.enc_d_model
     s.product(e, name, x, s.tmp.view())?
-    each(e, "pk_residual", [s.state.view(), s.tmp.view(), s.at("$name.bias")?], [s.rows * d, d, scale.to_bits()], s.rows * d)?
+    e.scaled_residual(s.state.view(), s.tmp.view(), s.at("$name.bias")?, s.rows * d, d, scale)?
 }
 
 priv fn Encoder.feed_forward(s: Encoder, e: compute.Enc, block: str, unit: str) needs { compute.Api } fails { transcribe.Error } {
@@ -115,7 +109,7 @@ priv fn Encoder.feed_forward(s: Encoder, e: compute.Enc, block: str, unit: str) 
     s.product(e, "$p.gate_proj", s.tmp.view(), s.gate.view(), packed)?
     e.independent()
     s.product(e, "$p.up_proj", s.tmp.view(), s.up.view(), packed)?
-    each(e, "co_swiglu", [s.gate.view(), s.up.view(), s.at("$p.gate_proj.bias")?, s.at("$p.up_proj.bias")?], [s.rows * f, f], s.rows * f)?
+    e.cohere_swiglu(s.gate.view(), s.up.view(), s.at("$p.gate_proj.bias")?, s.at("$p.up_proj.bias")?, s.rows * f, f)?
     s.residual(e, "$p.down_proj", s.gate.view(), 0.5)?
 }
 
@@ -134,15 +128,13 @@ priv fn Encoder.attention(s: Encoder, e: compute.Enc, block: str) needs { comput
     let half = padded.to_u64() * hp.enc_d_model.to_u64() * 2
     for i in 0..2 {
         if i != 0 { e.independent() }
-        e.dispatch("co_heads_half", [s.up.view(i * plane), s.at("$p.${names[i]}_norm.weight")?, s.qkv.view(i * half)],
-                   [hp.enc_head_dim, hp.enc_n_heads, s.rows, hp.enc_rms_eps.to_bits(), hp.enc_rope_theta.to_bits()],
-                   [hp.enc_n_heads, padded, 1], [32, 1, 1])?
+        e.cohere_heads(s.up.view(i * plane), s.at("$p.${names[i]}_norm.weight")?, s.qkv.view(i * half),
+                       hp.enc_head_dim, hp.enc_n_heads, s.rows, padded, hp.enc_rms_eps, hp.enc_rope_theta, true)?
     }
-    let quarter = hp.enc_d_model / 4
     e.independent()
-    each(e, "co_half", [s.up.view(2 * plane), s.qkv.view(2 * half)], [s.rows * quarter, padded * quarter], padded * quarter)?
-    e.dispatch("co_attention", [s.qkv.view(), s.qkv.view(half), s.qkv.view(2 * half), s.gate.view()],
-               [hp.enc_head_dim, hp.enc_n_heads, s.rows], [hp.enc_n_heads, padded / 8, 1], [128, 1, 1])?
+    e.to_half_padded(s.up.view(2 * plane), s.qkv.view(2 * half), s.rows * hp.enc_d_model, padded * hp.enc_d_model)?
+    e.cohere_attention(s.qkv.view(), s.qkv.view(half), s.qkv.view(2 * half), s.gate.view(),
+                       hp.enc_head_dim, hp.enc_n_heads, s.rows)?
     s.residual(e, "$p.linear_out", s.gate.view(), 1.0)?
 }
 
@@ -150,20 +142,19 @@ priv fn Encoder.convolution(s: Encoder, e: compute.Enc, block: str, layer: u32) 
     s.normalize(e, "$block.norm_conv")?
     let d = s.model.hp.enc_d_model
     let p = "$block.conv"
-    let groups = [(d + 127) / 128, s.rows, 1]
     s.product(e, "$p.pointwise1", s.tmp.view(), s.gate.view(), s.pack(e, s.tmp.view(), d)?)?
-    e.dispatch("pk_glu", [s.gate.view(), s.at("$p.pointwise1.bias")?, s.tmp.view()], [d, s.rows], groups, [128, 1, 1])?
+    e.conformer_glu(s.gate.view(), s.at("$p.pointwise1.bias")?, s.tmp.view(), d, s.rows, s.rows)?
     let off = layer.to_u64() * d.to_u64() * 8
-    e.dispatch("pk_temporal", [s.tmp.view(), s.at("$p.depthwise.weight")?, s.at("$p.depthwise.bias")?, s.norms.view(off), s.gate.view()],
-               [d, s.rows, s.model.hp.enc_conv_kernel], groups, [128, 1, 1])?
-    each(e, "pk_silu", [s.gate.view(), s.norms.view(off + d.to_u64() * 4)], [s.rows * d, d], s.rows * d)?
+    e.conformer_temporal(s.tmp.view(), s.at("$p.depthwise.weight")?, s.at("$p.depthwise.bias")?,
+                         s.norms.view(off), s.gate.view(), d, s.rows, s.model.hp.enc_conv_kernel)?
+    e.bias_silu(s.gate.view(), s.norms.view(off + d.to_u64() * 4), s.rows * d, d)?
     s.residual(e, "$p.pointwise2", s.gate.view(), 1.0)?
 }
 
 // The two pointwise projections and the first convolution are matrix products.
 priv fn spatial_product(e: compute.Enc, w: compute.View, x: compute.View, y: compute.View, k: u32, channels: u32, pixels: u32)
     needs { compute.Api } fails { transcribe.Error } {
-    e.dispatch("mm_f32", [w, x, y], [k, channels, pixels], [(channels + 63) / 64, (pixels + 31) / 32, 1], [128, 1, 1])?
+    e.matmul_tiled_f32(w, x, y, k, channels, pixels)?
 }
 
 priv fn subsample(s: Encoder, mel: compute.Buf, frames: u32, stop: Atomic<u32>) needs { compute.Api } fails { transcribe.Error } {
@@ -178,7 +169,6 @@ priv fn subsample(s: Encoder, mel: compute.Buf, frames: u32, stop: Atomic<u32>) 
     let scratch = allocate(s.gpu, mut owned, 4 * pixels * std.num.max(9, (c.to_u64() + 3) / 4))?
     let flat = allocate(s.gpu, mut owned, 4 * width.to_u64() * s.rows.to_u64())?
     let prefix = "enc.pre_encode.conv"
-    let groups = (c + 127) / 128
     let first: u32 = 0
     while first < s.rows {
         transcribe.check_cancelled(stop)?
@@ -189,18 +179,19 @@ priv fn subsample(s: Encoder, mel: compute.Buf, frames: u32, stop: Atomic<u32>) 
         let w = bins / 2
         let e = s.gpu.begin()?
         defer e.discard()
-        e.dispatch("pk_patch", [mel.view(), scratch.view()], [bins, tile, frames + 1, start], [(w + 63) / 64, h, 1], [64, 1, 1])?
+        e.conformer_patch(mel.view(), scratch.view(), bins, tile, frames + 1, start)?
         spatial_product(e, s.at("$prefix.0.weight")?, scratch.view(), image.view(), 9, c, h * w)?
         for layer in [2u32, 5] {
-            let shape = [c, w, h]
+            let in_w = w
+            let in_h = h
             w /= 2
             h = (h + 1) / 2
-            e.dispatch("co_spatial", [image.view(), s.at("$prefix.${layer - 2}.bias")?, s.at("$prefix.$layer.weight")?,
-                       s.at("$prefix.$layer.bias")?, scratch.view()], shape, [groups, w, h], [128, 1, 1])?
+            e.cohere_spatial(image.view(), s.at("$prefix.${layer - 2}.bias")?, s.at("$prefix.$layer.weight")?,
+                             s.at("$prefix.$layer.bias")?, scratch.view(), c, in_w, in_h)?
             spatial_product(e, s.at("$prefix.${layer + 1}.weight")?, scratch.view(), image.view(), c, c, h * w)?
         }
-        e.dispatch("co_flatten", [image.view(), s.at("$prefix.6.bias")?, flat.view(4 * first.to_u64() * width.to_u64())],
-                   [c, w, skip], [groups, w, h - skip], [128, 1, 1])?
+        e.cohere_flatten(image.view(), s.at("$prefix.6.bias")?, flat.view(4 * first.to_u64() * width.to_u64()),
+                         c, w, h, skip)?
         let _ = e.submit()?
         first += h - skip
     }
@@ -208,7 +199,7 @@ priv fn subsample(s: Encoder, mel: compute.Buf, frames: u32, stop: Atomic<u32>) 
     defer e.discard()
     s.product(e, "enc.pre_encode.out", flat.view(), s.state.view())?
     let d = s.model.hp.enc_d_model
-    each(e, "enc_bias", [s.state.view(), s.at("enc.pre_encode.out.bias")?], [s.rows * d, d, 0], s.rows * d)?
+    e.add_bias(s.state.view(), s.at("enc.pre_encode.out.bias")?, s.rows * d, d)?
     let _ = e.submit()?
 }
 

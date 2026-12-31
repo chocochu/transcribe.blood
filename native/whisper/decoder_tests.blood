@@ -120,3 +120,153 @@ test "Whisper gates silence only on low confidence, before retrying" {
     o.logprob_thold = std.f32.NEG_INFINITY
     assert decide(o, 0.0, 0.3, -2.0, 1.0) is .Accept
 }
+
+priv layer TestRandom: std.sys.Random {
+    fn bytes(_n: u64) -> Vec<u8> fails { std.os.Errno } { [0x78, 0x56, 0x34, 0x12] }
+}
+
+test "Whisper random_seed reads four little-endian bytes from std.sys.Random" {
+    provide { TestRandom } {
+        assert random_seed() == 0x1234_5678
+    }
+    provide { std.sys.Random.Fixed } {
+        assert random_seed() == random_seed()
+    }
+}
+
+priv fn gpu_pick_step(g: compute.Gpu, logits_buf: compute.Buf, mask_buf: compute.Buf, ts_state: compute.Buf,
+                      part: compute.Buf, next_id: compute.Buf, out: compute.Buf, scores: [f32], vocab: u32,
+                      start: u32, eos: u32, step: u32, timed: bool, initial: f32) -> (u32, f32, bool)
+    needs { compute.Api } fails { transcribe.Error } {
+    logits_buf.write_f32(0, scores)?
+    let cap = initial_ts_cap(vocab, start, initial)
+    let e = g.overlap()?
+    defer e.discard()
+    e.whisper_pick_part(logits_buf.view(), mask_buf.view(), ts_state.view(), part.view(),
+                        vocab, start, eos, step, timed, cap)?
+    e.whisper_pick_finish(part.view(), ts_state.view(), next_id.view(), out.view(),
+                          vocab, start, eos, step, timed, cap)?
+    let _ = e.submit()?
+    let raw: [u8; 16] = [0; 16]
+    out.read(0, mut raw)?
+    let id_raw: [u8; 4] = [0; 4]
+    next_id.read(0, mut id_raw)?
+    let id = std.bytes.load_u32_le(raw, 0)
+    assert id == std.bytes.load_u32_le(id_raw, 0)
+    let lp = std.f32.from_bits(std.bytes.load_u32_le(raw, 4))
+    let valid = std.bytes.load_u32_le(raw, 8) != 0
+    (id, lp, valid)
+}
+
+test "Whisper GPU wh_prob and wh_pick match CPU sampling and timestamp rules" {
+    provide { compute.Api } {
+        if compute.gpu_missing() { return }
+        let g = compute.Gpu.open()?
+        defer g.close()
+        let vocab: u32 = 16
+        let eos: u32 = 6
+        let no_ts: u32 = 8
+        let start: u32 = no_ts + 1
+        let logits_buf = g.buffer(vocab.to_u64() * 4)?
+        defer logits_buf.free()
+        let prob_out = g.buffer(4)?
+        defer prob_out.free()
+        let suppress = g.buffer(4)?
+        defer suppress.free()
+        let begin_suppress = g.buffer(4)?
+        defer begin_suppress.free()
+        let ts_state = g.buffer(16)?
+        defer ts_state.free()
+        let pick_part = g.buffer(32 * 32)?
+        defer pick_part.free()
+        let next_id = g.buffer(4)?
+        defer next_id.free()
+        let pick_out = g.buffer(16)?
+        defer pick_out.free()
+
+        // 1. wh_prob matches CPU probability()
+        let scores: Vec<f32> = [-1.5, 0.25, 2.0, -3.0, 1.0, 0.0, -0.5, 1.75,
+                                -2.0, 0.5, -0.25, 0.1, -1.0, 0.8, -0.9, 0.3]
+        logits_buf.write_f32(0, scores)?
+        let e = g.overlap()?
+        defer e.discard()
+        e.whisper_prob(logits_buf.view(), prob_out.view(), vocab, 7)?
+        let _ = e.submit()?
+        let got_prob: [f32; 1] = [0.0]
+        prob_out.read_f32(0, mut got_prob)?
+        let want_prob = probability(scores, 7)
+        assert (got_prob[0] - want_prob).abs() < 1e-6
+
+        // 2. Non-timed greedy with suppression, begin_suppress, and first-equal tie-breaking
+        suppress.write(0, bitset_bytes(vocab, [[2u32, 4u32]]))?
+        begin_suppress.write(0, bitset_bytes(vocab, [[2u32, 4u32], [7u32]]))?
+        let tie_scores = Vec.filled<f32>(vocab.to_u64(), -2.0)
+        tie_scores[2] = 5.0   // suppressed always
+        tie_scores[7] = 4.0   // suppressed on step 0 only
+        tie_scores[3] = 3.0   // first equal winner on step 0
+        tie_scores[5] = 3.0   // tie with 3
+        let (id0, lp0, v0) = gpu_pick_step(g, logits_buf, begin_suppress, ts_state, pick_part, next_id, pick_out,
+                                           tie_scores, vocab, start, eos, 0, false, 1.0)?
+        assert v0 && id0 == 3
+        let hp = whisperenc.Config {
+            enc_n_layers: 1, enc_d_model: 64, enc_n_heads: 1, enc_ffn_dim: 64,
+            enc_num_mel_bins: 80, enc_max_source_positions: 1500, enc_activation: "gelu",
+            dec_n_layers: 1, dec_d_model: 64, dec_n_heads: 1, dec_ffn_dim: 64,
+            dec_max_target_positions: 448, dec_vocab_size: vocab, dec_activation: "gelu",
+            dec_tie_word_embeddings: true, dec_scale_embedding: false,
+            bos_token_id: 0, eos_token_id: eos, pad_token_id: 0, decoder_start_token_id: 0,
+            no_timestamps_token_id: no_ts, sot_token_id: 0, transcribe_token_id: 0,
+            translate_token_id: 0, prev_sot_token_id: 0,
+            suppress_tokens: [2, 4], begin_suppress_tokens: [7],
+            fe_type: "whisper", fe_num_mels: 80, fe_sample_rate: 16000, fe_n_fft: 400,
+            fe_win_length: 400, fe_hop_length: 160, fe_window: "hann", fe_normalize: "none",
+            fe_dither: 0.0, fe_pre_emphasis: 0.0, fe_f_min: 0.0, fe_f_max: 8000.0,
+            fe_pad_mode: "reflect", fe_center: true, fe_mel_norm: "slaney",
+            fe_chunk_length: 30, fe_n_samples: 480000, fe_nb_max_frames: 3000,
+            cap_lang_detect: true, cap_translate: true, cap_timestamps: true
+        }
+        let rng = sampler(1)
+        let cpu_buf = tie_scores.clone()
+        let (cid0, clp0) = choose(mut cpu_buf, hp, [], Options { timestamps: false }, 0.0, mut rng)?
+        assert cid0 == id0 && (clp0 - lp0).abs() < 1e-5
+        // Step 1 allows token 7
+        let (id1, lp1, v1) = gpu_pick_step(g, logits_buf, suppress, ts_state, pick_part, next_id, pick_out,
+                                           tie_scores, vocab, start, eos, 1, false, 1.0)?
+        assert v1 && id1 == 7
+        cpu_buf = tie_scores.clone()
+        let (cid1, clp1) = choose(mut cpu_buf, hp, [id0], Options { timestamps: false }, 0.0, mut rng)?
+        assert cid1 == id1 && (clp1 - lp1).abs() < 1e-5
+
+        // 3. Timed sequence exercising initial cap, must_text, timestamp mass rule, close->ts pair, must_text
+        let opts = Options { timestamps: true, max_initial_timestamp: 0.04 }
+        let history: Vec<u32> = []
+        let step_scores: Vec<Vec<f32>> = [
+            // Step 0: initial cap allows [9, 10, 11]; token 12 is higher but capped out -> pick 10
+            [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 5.0, 1.0, 2.0, 1.5, 9.0, 0.0, 0.0, 0.0],
+            // Step 1 (after [10]): must_text -> timestamps masked, token 2 suppressed -> pick 1
+            [0.5, 1.5, 9.0, 0.0, 0.0, 0.0, 0.0, 0.0, 8.0, 9.0, 9.0, 9.0, 9.0, 9.0, 9.0, 9.0],
+            // Step 2 (after [10, 1]): mass rule forces timestamp > 10 -> pick 12
+            [0.0, 0.8, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 5.0, 5.0, 5.0, 0.2, 0.6, 0.5, 0.4, 0.3],
+            // Step 3 (after [10, 1, 12]): last was ts, prev was text -> allow eos..start-1 and >= 12 -> pick 12
+            [9.0, 9.0, 9.0, 9.0, 9.0, 9.0, 0.2, 0.1, 9.0, 9.0, 9.0, 9.0, 1.5, 1.0, 0.0, 0.0],
+            // Step 4 (after [10, 1, 12, 12]): two consecutive timestamps -> must_text -> pick 3
+            [0.1, 0.2, 9.0, 1.2, 9.0, 0.5, 0.3, 0.4, 9.0, 9.0, 9.0, 9.0, 9.0, 9.0, 9.0, 9.0],
+        ]
+        for s in 0..step_scores.len() {
+            let mask = if s == 0 { begin_suppress } else { suppress }
+            let (gid, glp, gv) = gpu_pick_step(g, logits_buf, mask, ts_state, pick_part, next_id, pick_out,
+                                               step_scores[s], vocab, start, eos, s.to_u32(), true, opts.max_initial_timestamp)?
+            cpu_buf = step_scores[s].clone()
+            let (cid, clp) = choose(mut cpu_buf, hp, history, opts, 0.0, mut rng)?
+            assert gv && gid == cid && (glp - clp).abs() < 1e-5
+            history.push(gid)
+        }
+        assert history == [10, 1, 12, 12, 3]
+
+        // 4. All-masked invalid case reports valid == false
+        let all_inf = Vec.filled<f32>(vocab.to_u64(), std.f32.NEG_INFINITY)
+        let (_, _, bad) = gpu_pick_step(g, logits_buf, suppress, ts_state, pick_part, next_id, pick_out,
+                                        all_inf, vocab, start, eos, 0, false, 1.0)?
+        assert !bad
+    }
+}

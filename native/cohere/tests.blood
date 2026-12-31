@@ -41,6 +41,7 @@ test "one row covers 80 ms of audio" {
 // 70 rows need two blocks of keys and leave the last eight-row tile partly filled.
 test "encoder attention matches a direct evaluation with 96-wide heads" {
     provide { compute.Api } {
+        if compute.gpu_missing() { return }
         let DIM: u64 = 96
         let HEADS: u64 = 2
         let ROWS: u64 = 70
@@ -70,12 +71,11 @@ test "encoder attention matches a direct evaluation with 96-wide heads" {
         let eps: f32 = 1.0e-9
         let theta: f32 = 10000.0
         for i in 0..2 {
-            e.dispatch("co_heads_half", [raw.view(i * ROWS * WIDTH * 4), scale.view(), packed.view(i * half)],
-                       [96, 2, 70, eps.to_bits(), theta.to_bits()], [2, 72, 1], [32, 1, 1])?
+            e.cohere_heads(raw.view(i * ROWS * WIDTH * 4), scale.view(), packed.view(i * half),
+                           96, 2, 70, 72, eps, theta, true)?
         }
-        each(e, "co_half", [raw.view(2 * ROWS * WIDTH * 4), packed.view(2 * half)], [70 * 48, 72 * 48], 72 * 48)?
-        e.dispatch("co_attention", [packed.view(), packed.view(half), packed.view(2 * half), out.view()],
-                   [96, 2, 70], [2, 9, 1], [128, 1, 1])?
+        e.to_half_padded(raw.view(2 * ROWS * WIDTH * 4), packed.view(2 * half), 70 * 192, 72 * 192)?
+        e.cohere_attention(packed.view(), packed.view(half), packed.view(2 * half), out.view(), 96, 2, 70)?
         let _ = e.submit()?
         let actual = Vec.filled<f32>(ROWS * WIDTH, 0.0)
         out.read_f32(0, mut actual)?

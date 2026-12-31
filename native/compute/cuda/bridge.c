@@ -6,7 +6,6 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
-#include <math.h>
 #include <pthread.h>
 #include <stdarg.h>
 #include <stdbool.h>
@@ -14,7 +13,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/random.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -112,19 +110,10 @@ uint64_t asr_last_error(uint8_t *dst, size_t cap, uint32_t *kind) {
 // The records in compute.blood.
 typedef struct { uint64_t raw, off; } View;
 typedef struct { uint64_t start_ns, end_ns; } Span;
-typedef struct { float sin, cos; } SinCos;
-
-SinCos asr_sincosf(float x) {
-    SinCos r;
-    sincosf(x, &r.sin, &r.cos);
-    return r;
-}
-
-uint32_t asr_random_seed(void) {
-    uint32_t seed;
-    if (getrandom(&seed, sizeof seed, 0) != sizeof seed) seed = (uint32_t)time(NULL) ^ (uint32_t)getpid();
-    return seed;
-}
+typedef struct {
+    uint64_t name_len, memory_total, memory_free;
+    bool unified_memory;
+} ASRDeviceInfo;
 
 // Every handle starts with this header. Batches retain what they use, so a
 // buffer can be freed as soon as its last use has been recorded.
@@ -333,29 +322,29 @@ static bool is_supported(CUdevice device) {
 }
 
 // Used by the C library to list the GPU without opening a model. Only lists one
-// that asr_open accepts. Leave out the name or both sizes with NULL.
-bool asr_gpu_info(char *name, size_t size, uint64_t *total, uint64_t *available) {
+// that asr_open accepts.
+int32_t asr_device_info(uint8_t *name, size_t cap, ASRDeviceInfo *info) {
     pthread_once(&driver_once, load_driver);
     int count = 0;
     CUdevice device;
+    CUcontext context;
+    char text[256];
     if (!KERNELS || driver_error[0] || cuInit(0) || cuDeviceGetCount(&count) || !count || cuDeviceGet(&device, 0) ||
-        !is_supported(device)) return false;
-    if (name && cuDeviceGetName(name, (int)size, device)) return false;
-    if (total) {
-        CUcontext context;
-        size_t unused = 0, all = 0;
-        if (cuDevicePrimaryCtxRetain(&context, device)) return false;
-        bool ok = !cuCtxPushCurrent_v2(context);
-        if (ok) {
-            ok = !cuMemGetInfo_v2(&unused, &all);
-            leave();
-        }
-        cuDevicePrimaryCtxRelease_v2(device);
-        if (!ok) return false;
-        *total = all;
-        *available = unused;
+        !is_supported(device) || cuDeviceGetName(text, sizeof text, device) ||
+        cuDevicePrimaryCtxRetain(&context, device)) return 0;
+    size_t unused = 0, all = 0;
+    bool ok = !cuCtxPushCurrent_v2(context);
+    if (ok) {
+        ok = !cuMemGetInfo_v2(&unused, &all);
+        leave();
     }
-    return true;
+    cuDevicePrimaryCtxRelease_v2(device);
+    if (!ok) return 0;
+    size_t n = strnlen(text, sizeof text);
+    if (n > cap) n = cap;
+    if (n) memcpy(name, text, n);
+    *info = (ASRDeviceInfo){.name_len = n, .memory_total = all, .memory_free = unused};
+    return 1;
 }
 
 uint64_t asr_open(void) {
@@ -714,7 +703,9 @@ static const struct { const char *name; uint32_t views, words; Grid grid; uint32
     {"co_spatial", 5, 3, SAME_GRID, 0}, {"co_flatten", 3, 3, SAME_GRID, 0}, {"co_swiglu", 4, 2, SAME_GRID, 0},
     {"co_heads_half", 3, 5, SAME_GRID, 0}, {"co_heads_float", 3, 5, SAME_GRID, 0}, {"co_half", 2, 2, SAME_GRID, 0},
     {"co_attention", 4, 3, COHERE_ATTENTION, 0},
-    {"whisper_im2col", 2, 3, SAME_GRID, 0}, {"wh_cache", 5, 2, SAME_GRID, 0}, {"wh_attention", 6, 4, WHISPER_ATTENTION, 0},
+    {"whisper_im2col", 2, 3, SAME_GRID, 0}, {"wh_norm", 6, 2, SAME_GRID, 0}, {"wh_cache", 5, 5, SAME_GRID, 0},
+    {"wh_attention", 6, 5, WHISPER_ATTENTION, 0}, {"wh_copy", 2, 1, SAME_GRID, 0}, {"wh_prob", 2, 2, SAME_GRID, 0},
+    {"wh_pick_part", 4, 6, SAME_GRID, 0}, {"wh_pick_finish", 4, 6, SAME_GRID, 0},
 };
 
 int32_t asr_dispatch(uint64_t enc, const uint8_t *name, size_t len, const View *views, size_t count,
@@ -775,7 +766,8 @@ int32_t asr_dispatch(uint64_t enc, const uint8_t *name, size_t len, const View *
             // The first row of a window reads the projections, not the cache.
             const char *kernel = args[2] == 0 && args[3] == 1 ? "wh_attention_float" : "wh_attention_half";
             uint32_t grid[] = {groups[0], groups[1], 1}, block[] = {256, 1, 1};
-            return record(b, kernel, views, 6, args, 3, grid, block);
+            uint32_t visible[] = {args[0], args[1], args[2], args[4]};
+            return record(b, kernel, views, 6, visible, 4, grid, block);
         }
         case COHERE_ATTENTION: {
             const char *kernel = args[0] == 96 ? "co_attention_96" : args[0] == 128 ? "co_attention_128" : "co_attention_160";

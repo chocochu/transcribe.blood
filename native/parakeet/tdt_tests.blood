@@ -15,6 +15,7 @@ priv fn open_fixture(path: str) -> Engine needs { compute.Api } fails { transcri
 // Optional real-model test. bench/tools/parity/tdt/fixtures.py --pcm-dir prepares the PCM.
 test "TDT v3 offline alignment survives an interrupted request" {
     provide { std.sys.SystemFs, compute.Api, std.tasks.PoolTasks } {
+        if compute.gpu_missing() { return }
         let path = ".bench/models/tdt.gguf"
         let input = ".bench/references/tdt/pcm/turn-complete-en.f32"
         if std.sys.Fs.exists(path)? && std.sys.Fs.exists(input)? {

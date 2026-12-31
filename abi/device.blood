@@ -1,0 +1,115 @@
+namespace transcribe_ffi
+
+// Backend request and mask values from transcribe.h.
+priv const BACKEND_METAL: u32 = 2
+priv const BACKEND_CUDA: u32 = 5
+priv const MASK_CPU: u32 = 0x0000_0001
+priv const MASK_METAL: u32 = 0x0000_0002
+priv const MASK_VULKAN: u32 = 0x0000_0004
+priv const MASK_CUDA: u32 = 0x0000_0008
+priv const MASK_ROCM: u32 = 0x0000_0010
+priv const MASK_OTHER: u32 = 0x8000_0000
+priv const MASK_ALL: u32 = 0xffff_ffff
+
+@repr(C) @derive(Copy)
+pub struct GpuDeviceInfo {
+    pub backend_request: u32
+    pub backend_mask: u32
+    pub name_len: u64
+    pub kind_len: u64
+    pub desc_len: u64
+    pub memory_total: u64
+    pub memory_free: u64
+    pub unified_memory: bool
+}
+
+priv fn eq_ascii_ci(tok: [u8], lower: str) -> bool {
+    if tok.len() != lower.len() { return false }
+    for i in 0..tok.len() {
+        let b = tok[i]
+        let folded = if b >= 'A' && b <= 'Z' { b + 32 } else { b }
+        if folded != lower.byte(i) { return false }
+    }
+    true
+}
+
+priv fn backend_bit(token: [u8]) -> u32 {
+    if eq_ascii_ci(token, "cpu") { return MASK_CPU }
+    if eq_ascii_ci(token, "metal") { return MASK_METAL }
+    if eq_ascii_ci(token, "vulkan") { return MASK_VULKAN }
+    if eq_ascii_ci(token, "cuda") { return MASK_CUDA }
+    if eq_ascii_ci(token, "rocm") { return MASK_ROCM }
+    if eq_ascii_ci(token, "other") { return MASK_OTHER }
+    if eq_ascii_ci(token, "all") { return MASK_ALL }
+    0
+}
+
+priv fn parse_backends_env(raw: [u8]) -> u32 {
+    if raw.is_empty() { return MASK_ALL }
+    let requested: u32 = 0
+    let i: u64 = 0
+    let n = raw.len()
+    while i < n {
+        while i < n && (raw[i] == ',' || raw[i] == ' ' || raw[i] == '\t') { i += 1 }
+        let start = i
+        while i < n && raw[i] != ',' && raw[i] != ' ' && raw[i] != '\t' { i += 1 }
+        if i > start { requested |= backend_bit(raw[start..i]) }
+    }
+    requested
+}
+
+priv fn copy_slice(src: str, mut dst: [u8]) -> u64 {
+    let n = std.num.min(src.len(), dst.len())
+    for i in 0..n { dst[i] = src.byte(i) }
+    n
+}
+
+@export("tb_backends_env_mask")
+pub fn backends_env_mask() -> u32 {
+    provide { std.sys.SystemEnv } {
+        // Read raw bytes so malformed non-UTF-8 entries still narrow instead of widening to ALL.
+        if std.sys.Env.var_bytes("TRANSCRIBE_BACKENDS") is .Some(raw) {
+            return parse_backends_env(raw.view_of())
+        }
+        MASK_ALL
+    }
+}
+
+@export("tb_supported_gpu_backends")
+pub fn supported_gpu_backends() -> u32 {
+    match std.os.target() {
+        .MacOs => MASK_METAL
+        .Linux => MASK_CUDA
+        _ => 0
+    }
+}
+
+@export("tb_is_dir")
+pub fn is_dir(path: [u8]) -> bool {
+    provide { std.sys.SystemFs } {
+        if (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_bytes(path))) is .Ok(st) {
+            return st.kind is .Dir
+        }
+        false
+    }
+}
+
+@export("tb_gpu_device")
+pub fn gpu_device(allowed: u32, mut name: [u8], mut kind: [u8], mut desc: [u8], mut out: GpuDeviceInfo) -> bool {
+    let mask = supported_gpu_backends()
+    if (allowed & mask) == 0 { return false }
+    provide { compute.Api } {
+        let .Some(info) = compute.probe_device() else { return false }
+        out = GpuDeviceInfo {
+            backend_request: if mask == MASK_CUDA { BACKEND_CUDA } else { BACKEND_METAL }
+            backend_mask: mask
+            name_len: copy_slice(info.name, mut name)
+            kind_len: copy_slice(info.kind, mut kind)
+            desc_len: copy_slice(info.description, mut desc)
+            memory_total: info.memory_total
+            memory_free: info.memory_free
+            unified_memory: info.unified_memory
+        }
+        true
+    }
+}

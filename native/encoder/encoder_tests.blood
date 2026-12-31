@@ -94,6 +94,7 @@ test "silence uses the absolute log floor and cancellation interrupts the fronte
 
 test "the first convolution pads each chunk independently on both axes" {
     provide { compute.Api } {
+        if compute.gpu_missing() { return }
         let g = compute.Gpu.open()?
         defer g.close()
         // Three mel bins, four frames in the first chunk, one in the last.
@@ -109,8 +110,7 @@ test "the first convolution pads each chunk independently on both axes" {
         defer out.free()
         let e = g.begin()?
         defer e.discard()
-        e.dispatch("enc_conv0", [mel.view(), kernel.view(), bias.view(), out.view()],
-                   [1, 4, 3, 5, 0], [1, 2, 4], [128, 1, 1])?
+        e.qwen_conv0(mel.view(), kernel.view(), bias.view(), out.view(), 1, 4, 3, 5, 0, 2)?
         let _ = e.submit()?
         let actual = floats(out, 0, 8)?
         assert actual.view_of().eq([160.0, 330.0, 360.0, 630.0, 150.0, 0.0, 250.0, 0.0])
@@ -119,6 +119,7 @@ test "the first convolution pads each chunk independently on both axes" {
 
 test "all queries attend to the last valid row across the short and tiled paths" {
     provide { compute.Api } {
+        if compute.gpu_missing() { return }
         let g = compute.Gpu.open()?
         defer g.close()
         for rows in [1u32, 19, 20, 64, 65] {
@@ -144,7 +145,7 @@ test "all queries attend to the last valid row across the short and tiled paths"
             defer out.free()
             let e = g.begin()?
             defer e.discard()
-            attention(e, [q.view(), k.view(), v.view(), out.view()], rows, 128, 2)?
+            e.encoder_attention(q.view(), k.view(), v.view(), out.view(), rows, 128, 2)?
             let _ = e.submit()?
             let actual = floats(out, 0, n)?
             for i in 0..n {

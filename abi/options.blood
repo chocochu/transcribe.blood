@@ -27,10 +27,6 @@ priv struct Request {
     options: whisper.Options
 }
 
-priv extern service Vocabulary {
-    fn term(address: u64, index: u32) -> std.ffi.CStr = "tb_vocabulary";
-}
-
 priv fn string(s: Option<std.ffi.CStr>) -> str fails { transcribe.Error } {
     if s is .Some(c) {
         if (try c.to_str()) is .Ok(text) { return text }
@@ -39,11 +35,11 @@ priv fn string(s: Option<std.ffi.CStr>) -> str fails { transcribe.Error } {
     ""
 }
 
-priv fn options(p: Parameters, words: u64, n: u32, prompt: Option<std.ffi.CStr>, prefix: Option<std.ffi.CStr>,
-                initial: Option<std.ffi.CStr>, tokens: [i32]) -> whisper.Options needs { Vocabulary } fails { transcribe.Error } {
+priv fn options(cb: Callbacks, p: Parameters, words: u64, n: u32, prompt: Option<std.ffi.CStr>, prefix: Option<std.ffi.CStr>,
+                initial: Option<std.ffi.CStr>, tokens: [i32]) -> whisper.Options needs { Indirect } fails { transcribe.Error } {
     let vocabulary: Vec<str> = []
     for i in 0..n {
-        let term = string(.Some(Vocabulary.term(words, i)))?
+        let term = string(.Some(Indirect.vocabulary(cb.vocabulary, words, i)))?
         if !term.is_empty() { vocabulary.push(move term) }
     }
     let ids: Vec<u32> = []
@@ -91,25 +87,27 @@ priv fn validate(model: engine.Checkpoint, o: whisper.Options, context: u32) fai
 }
 
 @export("tb_prepare")
-pub fn prepare(model: u64, p: Parameters, language: Option<std.ffi.CStr>, words: u64, n: u32,
+pub fn prepare(cb: Callbacks, model: u64, p: Parameters, language: Option<std.ffi.CStr>, words: u64, n: u32,
                prompt: Option<std.ffi.CStr>, prefix: Option<std.ffi.CStr>, initial: Option<std.ffi.CStr>,
                tokens: [i32], mut request: u64) -> i32 {
-    provide { Sink, Vocabulary } {
-        try {
-            let hint = string(language)?
-            let o = options(p, words, n, prompt, prefix, initial, tokens)?
-            std.hot.with_box<engine.Checkpoint, Result<(), transcribe.Error>>(model) { checkpoint =>
-                try validate(checkpoint, o, p.context)
-            }?
-            let value = Request { language: move hint, context: p.context, keep_tags: p.keep_tags, options: move o }
-            match std.hot.try_box_new_shared(move value) {
-                .Ok(id) => {
-                    request = id
-                    0
+    provide { std.Unsafe } {
+        provide { Indirect } {
+            try {
+                let hint = string(language)?
+                let o = options(cb, p, words, n, prompt, prefix, initial, tokens)?
+                std.hot.with_box<engine.Checkpoint, Result<(), transcribe.Error>>(model) { checkpoint =>
+                    try validate(checkpoint, o, p.context)
+                }?
+                let value = Request { language: move hint, context: p.context, keep_tags: p.keep_tags, options: move o }
+                match std.hot.try_box_new_shared(move value) {
+                    .Ok(id) => {
+                        request = id
+                        0
+                    }
+                    .Err(_) => OOM
                 }
-                .Err(_) => OOM
-            }
-        } catch { err => report(err, BAD_ARG) }
+            } catch { err => report(cb, err, BAD_ARG) }
+        }
     }
 }
 

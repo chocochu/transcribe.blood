@@ -427,7 +427,7 @@ extern "C" __global__ void enc_residual(float *x, const float *delta, const floa
 }
 
 // One block per row, with a second pass for the centered variance.
-extern "C" __global__ void enc_norm(const float4 *x, const float4 *weight, const float4 *bias, float4 *y, uint size) {
+__device__ __forceinline__ void layer_norm(const float4 *x, const float4 *weight, const float4 *bias, float4 *y, uint size) {
     __shared__ float partial[32];
     const uint width = size / 4;
     x += u64(blockIdx.x) * width;
@@ -446,6 +446,9 @@ extern "C" __global__ void enc_norm(const float4 *x, const float4 *weight, const
         y[j] = make_float4(fmaf((a.x - mean) * scale, w.x, b.x), fmaf((a.y - mean) * scale, w.y, b.y),
                            fmaf((a.z - mean) * scale, w.z, b.z), fmaf((a.w - mean) * scale, w.w, b.w));
     }
+}
+extern "C" __global__ void enc_norm(const float4 *x, const float4 *weight, const float4 *bias, float4 *y, uint size) {
+    layer_norm(x, weight, bias, y, size);
 }
 
 // Attention. Most kernels give a warp one query of one head and stream 32 keys
@@ -1038,34 +1041,161 @@ extern "C" __global__ void whisper_im2col(const float *x, float *patch, uint cha
     }
 }
 
-// Keys have no bias.
+// The same as enc_residual, if there is one to add, and then enc_norm.
+extern "C" __global__ void wh_norm(float4 *x, const float4 *delta, const float4 *delta_bias, const float4 *weight,
+                                   const float4 *bias, float4 *y, uint size, uint residual) {
+    const uint width = size / 4;
+    float4 *const row = x + u64(blockIdx.x) * width;
+    if (residual) {
+        delta += u64(blockIdx.x) * width;
+        for (uint j = threadIdx.x; j < width; j += blockDim.x) row[j] = add(row[j], add(delta[j], delta_bias[j]));
+    }
+    layer_norm(x, weight, bias, y, size);
+}
+
+// The cache is [head, capacity, 64], so the rows of a head are together. Keys
+// have no bias. A source row spans `stride` float4s, of which `width` are its own.
 extern "C" __global__ void wh_cache(const float4 *k, const float4 *v, const float4 *bias, Half4 *keys, Half4 *values,
-                                    uint n, uint period) {
+                                    uint n, uint width, uint stride, uint capacity, uint past) {
     const uint i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= n) return;
-    const float4 a = k[i], b = add(v[i], bias[i % period]);
-    keys[i] = {{float_to_half(a.x), float_to_half(a.y), float_to_half(a.z), float_to_half(a.w)}};
-    values[i] = {{float_to_half(b.x), float_to_half(b.y), float_to_half(b.z), float_to_half(b.w)}};
+    const uint row = i / width, col = i % width;
+    const u64 from = u64(row) * stride + col, to = (u64(col / 16) * capacity + past + row) * 16 + col % 16;
+    const float4 a = k[from], b = add(v[from], bias[col]);
+    keys[to] = {{float_to_half(a.x), float_to_half(a.y), float_to_half(a.z), float_to_half(a.w)}};
+    values[to] = {{float_to_half(b.x), float_to_half(b.y), float_to_half(b.z), float_to_half(b.w)}};
 }
 
 // 64-channel heads. A query sees `limit` rows of audio, or the text up to its
 // own row if that is zero. Values from the cache already include their bias.
 template <typename T>
-__device__ __forceinline__ void whisper_attention(const float *q, const float *bias, const T *keys, const T *values,
+__device__ __forceinline__ void whisper_attention(const float *q, const float *bias, const T *keys, const T *values, uint stride,
                                                   const float *value_bias, float *out, uint heads, uint limit, uint past) {
     const uint row = blockIdx.y, head = blockIdx.x * 64 + threadIdx.x % 32 * 2;
     const u64 at = u64(row) * heads * 64 + head;
     float query[2], acc[2];
     for (uint i = 0; i < 2; ++i) query[i] = to_half_and_back(q[at + i] + bias[head + i]);
-    if (!attend_split(query, keys + blockIdx.x * 32, values + blockIdx.x * 32, heads * 32, limit ? limit : past + row + 1,
+    if (!attend_split(query, keys, values, stride, limit ? limit : past + row + 1,
                       [](uint, float x) { return x * 0.125f; }, acc)) return;
     for (uint i = 0; i < 2; ++i) out[at + i] = value_bias ? acc[i] + value_bias[head + i] : acc[i];
 }
 extern "C" __global__ void wh_attention_half(const float *q, const float *bias, const Half2 *keys, const Half2 *values,
-                                             const float *, float *out, uint heads, uint limit, uint past) {
-    whisper_attention(q, bias, keys, values, nullptr, out, heads, limit, past);
+                                             const float *, float *out, uint heads, uint limit, uint past, uint capacity) {
+    const u64 head = u64(blockIdx.x) * capacity * 32;
+    whisper_attention(q, bias, keys + head, values + head, 32, nullptr, out, heads, limit, past);
 }
+// Projections that are not in the cache, with rows of `width` float4s.
 extern "C" __global__ void wh_attention_float(const float *q, const float *bias, const Float2 *keys, const Float2 *values,
-                                              const float *value_bias, float *out, uint heads, uint limit, uint past) {
-    whisper_attention(q, bias, keys, values, value_bias, out, heads, limit, past);
+                                              const float *value_bias, float *out, uint heads, uint limit, uint past, uint width) {
+    const uint head = blockIdx.x * 32;
+    whisper_attention(q, bias, keys + head, values + head, width * 2, value_bias, out, heads, limit, past);
+}
+
+extern "C" __global__ void wh_copy(const float *src, float *dst, uint n) {
+    const uint i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < n) dst[i] = src[i];
+}
+
+// Some tokens' largest logit, the first token that has it, and the sum of
+// their exponentials relative to it.
+struct Mass { float top; uint token; float sum; };
+__device__ __forceinline__ Mass no_mass() { return {-INFINITY, ~0u, 0.0f}; }
+__device__ __forceinline__ void include(Mass &m, float logit, uint token) {
+    if (!isfinite(logit)) return;
+    if (logit > m.top) m = {logit, token, m.sum * expf(m.top - logit) + 1.0f};
+    else m.sum += expf(logit - m.top);
+}
+__device__ __forceinline__ Mass warp_mass(Mass m) {
+    const float own = m.top;
+    warp_first_max(m.top, m.token);
+    m.sum = warp_sum(isfinite(own) ? m.sum * expf(own - m.top) : 0.0f);
+    return m;
+}
+// `shared` holds one per warp.
+__device__ __forceinline__ Mass block_mass(Mass m, Mass *shared) {
+    const uint lane = threadIdx.x % 32;
+    m = warp_mass(m);
+    __syncthreads();
+    if (lane == 0) shared[threadIdx.x / 32] = m;
+    __syncthreads();
+    return warp_mass(lane < blockDim.x / 32 ? shared[lane] : no_mass());
+}
+
+// The probability of one token.
+extern "C" __global__ void wh_prob(const float *logits, float *out, uint vocab, uint token) {
+    __shared__ Mass shared[32];
+    Mass m = no_mass();
+    for (uint i = threadIdx.x; i < vocab; i += blockDim.x) include(m, logits[i], i);
+    m = block_mass(m, shared);
+    if (threadIdx.x) return;
+    const float logit = token < vocab ? logits[token] : -INFINITY;
+    *out = isfinite(logit) ? expf(logit - m.top) / m.sum : 0.0f;
+}
+
+// Greedy choice of the next token, under the timestamp rules in sampling.blood.
+// Whether the last two tokens were timestamps, and the latest timestamp.
+struct Times { uint last, previous, latest; };
+__device__ __forceinline__ Times times_before(const Times *times, uint step, uint timed) {
+    return timed && step ? *times : Times{0, 0, 0};
+}
+// A pair of timestamps, or the one that opens the window, must precede text.
+__device__ __forceinline__ bool needs_text(Times t, uint step) { return t.last && (step < 2 || t.previous); }
+
+// First, each of 32 blocks scans its part of the vocabulary for text and for
+// timestamps, which begin at `first`. `cap` ends those that can open a window.
+extern "C" __global__ void wh_pick_part(const float *logits, const uint *suppress, const Times *times, Mass *part,
+                                        uint vocab, uint first, uint eos, uint step, uint timed, uint cap) {
+    __shared__ Mass shared[32];
+    const Times before = times_before(times, step, timed);
+    uint text = 0, text_end = first, time = first, time_end = vocab;
+    if (timed && !step) {
+        text_end = 0;
+        time_end = min(cap, vocab);
+    } else if (timed) {
+        text_end = first - 1; // Leaves out the token that turns timestamps off.
+        if (needs_text(before, step)) {
+            time_end = first;
+        } else {
+            if (before.last) text = eos;
+            if (before.latest >= first) time = min(before.last ? before.latest : before.latest + 1, vocab);
+        }
+    }
+    const uint size = (vocab + 31) / 32, start = blockIdx.x * size, end = min(start + size, vocab);
+    Mass texts = no_mass(), stamps = no_mass();
+    for (uint i = start + threadIdx.x; i < end; i += blockDim.x) {
+        const bool is_text = i >= text && i < text_end, is_time = i >= time && i < time_end;
+        if ((!is_text && !is_time) || (suppress[i / 32] >> (i % 32) & 1)) continue;
+        include(is_text ? texts : stamps, logits[i], i);
+    }
+    texts = block_mass(texts, shared);
+    stamps = block_mass(stamps, shared);
+    if (threadIdx.x) return;
+    part[blockIdx.x * 2] = texts;
+    part[blockIdx.x * 2 + 1] = stamps;
+}
+
+// Then one warp merges those parts. The next step reads `next` as its input.
+extern "C" __global__ void wh_pick_finish(const Mass *part, Times *times, uint *next, uint4 *out,
+                                          uint vocab, uint first, uint, uint step, uint timed, uint) {
+    const uint lane = threadIdx.x;
+    const Times before = times_before(times, step, timed);
+    const Mass text = warp_mass(part[lane * 2]), stamp = warp_mass(part[lane * 2 + 1]);
+    if (lane) return;
+    // Timestamps win if they are likelier together than any single text token.
+    const bool must_time = timed && step && !needs_text(before, step) && isfinite(stamp.top) &&
+                           stamp.top + logf(stamp.sum) > text.top;
+    const bool is_text = !must_time && text.top >= stamp.top;
+    const Mass best = is_text ? text : stamp, other = is_text ? stamp : text;
+    const bool valid = isfinite(best.top) && best.token < vocab;
+    float total = best.sum;
+    if (!must_time && isfinite(other.top)) total += other.sum * expf(other.top - best.top);
+    // Rounded like the scores of sampled tokens.
+    const float logprob = valid ? best.top - (best.top + logf(total)) : 0.0f;
+    const uint token = valid ? best.token : 0;
+    *next = token;
+    *out = make_uint4(token, __float_as_uint(logprob), valid, 0);
+    if (timed) {
+        const bool is_time = valid && token >= first;
+        *times = {is_time, before.last, is_time ? token : before.latest};
+    }
 }

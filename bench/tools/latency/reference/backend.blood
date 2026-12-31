@@ -64,6 +64,8 @@ pub layer Live: transcribe.Backend needs { Api } {
             .Periodic
         } else if arch == "parakeet" && variant == "unified-en-0.6b" && info.streaming {
             .Buffered
+        } else if arch == "whisper" || arch == "cohere_v2" || arch == "parakeet" {
+            .Disabled
         } else {
             fail transcribe.Error { message: "unsupported model $arch / $variant" }
         }

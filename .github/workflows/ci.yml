@@ -1,0 +1,253 @@
+name: CI
+
+on:
+  push:
+    branches: ['main']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runs_on }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS arm64
+            os: macos
+            runs_on: macos-26
+            blood_archive: blood-0.0.28-macos-arm64.tar.gz
+            blood_sha256: 67037f4b13d6e8eacfd9f320dac2a02f9f6fe393263bed06d02ba281db2d9ee1
+            python: python3
+            cli_out: .native/bin/transcribe
+            abi_out: .native/bin/libtranscribe.dylib
+          - name: Linux x86_64
+            os: linux
+            runs_on: ubuntu-24.04
+            blood_archive: blood-0.0.28-linux-x86_64.tar.gz
+            blood_sha256: 6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b
+            python: python3
+            cli_out: .native/bin/transcribe
+            abi_out: .native/bin/libtranscribe.so
+          - name: Windows x86_64
+            os: windows
+            runs_on: windows-2025
+            blood_archive: blood-0.0.28-windows-x86_64.zip
+            blood_sha256: 096ab95093b94792736121437f43f5eed7a240d14030196c126db79dd1f6aa0b
+            python: python
+            cli_out: .native/bin/transcribe.exe
+            abi_out: .native/bin/transcribe.dll
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install pinned Blood compiler
+        shell: bash
+        env:
+          BLOOD_ARCHIVE: ${{ matrix.blood_archive }}
+          BLOOD_SHA256: ${{ matrix.blood_sha256 }}
+          TARGET_OS: ${{ matrix.os }}
+        run: |
+          version=$(sed -n 's/.*toolchain: "\([0-9.]*\)".*/\1/p' workspace.blood)
+          expected="blood-$version-"
+          if [[ "$BLOOD_ARCHIVE" != "$expected"* ]]; then
+            echo "CI archive $BLOOD_ARCHIVE does not match workspace.blood toolchain $version" >&2
+            exit 1
+          fi
+          tools="$RUNNER_TEMP/blood-v$version"
+          mkdir -p "$tools"
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 "https://github.com/anomalyco/blood/releases/download/v$version/$BLOOD_ARCHIVE" -o "$BLOOD_ARCHIVE"
+          if command -v sha256sum >/dev/null 2>&1; then
+            echo "$BLOOD_SHA256  $BLOOD_ARCHIVE" | sha256sum -c -
+          else
+            echo "$BLOOD_SHA256  $BLOOD_ARCHIVE" | shasum -a 256 -c -
+          fi
+          if [[ "$BLOOD_ARCHIVE" == *.zip ]]; then
+            unzip -q "$BLOOD_ARCHIVE" -d "$tools"
+          else
+            tar -xzf "$BLOOD_ARCHIVE" -C "$tools"
+          fi
+          # Windows zip places blood.exe under bin/; POSIX tarballs place blood at the archive root.
+          if [[ "$TARGET_OS" == "windows" ]]; then
+            test -f "$tools/bin/blood.exe"
+            cygpath -w "$tools/bin" >> "$GITHUB_PATH"
+          else
+            test -x "$tools/blood"
+            echo "$tools" >> "$GITHUB_PATH"
+          fi
+
+      - name: Fetch locked Blood dependencies and v0.6.0 C headers
+        shell: bash
+        run: |
+          blood --version
+          blood pkg fetch
+          mkdir -p .bench/cpp
+          git clone --depth 1 --branch v0.6.0 https://github.com/handy-computer/transcribe.cpp.git .bench/cpp/source
+          ref=fcdf11ce393741db1bf7a84c9d3b6d74c6684866
+          if [[ "$(git -C .bench/cpp/source rev-parse HEAD)" != "$ref" ]]; then
+            echo "Expected transcribe.cpp v0.6.0 at $ref" >&2
+            exit 1
+          fi
+
+      - name: Check, lint, and run Blood tests
+        shell: bash
+        env:
+          TARGET_OS: ${{ matrix.os }}
+        run: |
+          blood --frozen check
+          blood --frozen lint
+          if [[ "$TARGET_OS" == "macos" ]]; then
+            # Hosted macOS runners expose paravirtual Metal GPUs that do not match Apple Silicon compute.
+            blood --frozen test src cmd abi native/weights native/silero native/tiny native/engine
+          else
+            # GPU tests return early on these runners, which have no GPU.
+            blood --frozen test
+          fi
+
+      - name: Build CLI and C ABI library with native ABI tests
+        shell: bash
+        env:
+          TARGET_OS: ${{ matrix.os }}
+          PYTHON: ${{ matrix.python }}
+          CLI_OUT: ${{ matrix.cli_out }}
+          ABI_OUT: ${{ matrix.abi_out }}
+          MACOSX_DEPLOYMENT_TARGET: '15.0'
+        run: |
+          mkdir -p .native/bin
+          BLOOD_CPU=generic blood --frozen build asr.main --release --offline -o "$CLI_OUT"
+          BLOOD_CPU=generic TRANSCRIBE_ABI_TESTS=1 "$PYTHON" -B abi/build.py "$ABI_OUT"
+
+          # Every target must declare zero Blood .Net capabilities.
+          if grep -nE '\.Net\b' src/package.blood cmd/package.blood abi/package.blood native/*/package.blood; then
+            echo "Unexpected .Net capability declared" >&2
+            exit 1
+          fi
+
+          if [[ "$TARGET_OS" == "macos" ]]; then
+            bash packaging/check_seal.sh "$CLI_OUT" "$ABI_OUT"
+            # Also exercise the two-library --emit cdylib path used on Windows.
+            BLOOD_CPU=generic TRANSCRIBE_ABI_TESTS=1 "$PYTHON" -B abi/build.py --runtime cdylib .native/cdylib/libtranscribe.dylib
+          elif [[ "$TARGET_OS" == "linux" ]]; then
+            count=$(nm -D --defined-only "$ABI_OUT" | awk '$2 == "T" && $3 ~ /^transcribe_/ { n++ } END { print n + 0 }')
+            leaked=$(nm -D --defined-only "$ABI_OUT" | awk '$2 == "T" && $3 ~ /^(tb_|blood_)/ { print $3 }')
+            echo "Linux exported transcribe_* symbols: $count"
+            [[ "$count" -eq 171 ]]
+            [[ -z "$leaked" ]]
+            readelf -d "$ABI_OUT" | grep -F 'libtranscribe.so.0.6'
+            test -L .native/bin/libtranscribe.so.0.6
+
+            # Verify zero network symbol imports in both CLI and shared library.
+            bad='^(socket|socketpair|connect|bind|listen|accept|getaddrinfo|gethostbyname|send|sendto|sendmsg|recv|recvfrom|recvmsg)(@.*)?$'
+            for bin in "$CLI_OUT" "$ABI_OUT"; do
+              hits=$(nm -D -u "$bin" | awk '{ print $NF }' | grep -E "$bad" || true)
+              if [[ -n "$hits" ]]; then
+                echo "Unexpected network symbols in $bin:" >&2
+                echo "$hits" >&2
+                exit 1
+              fi
+            done
+
+            # Verify a dynamically linked client resolves SONAME libtranscribe.so.0.6 from an isolated directory.
+            rm -rf .native/smoke && mkdir -p .native/smoke
+            cp -a .native/bin/libtranscribe.so .native/bin/libtranscribe.so.0.6 .native/smoke/
+            cat > .native/smoke/client.c <<'EOF'
+          #include <assert.h>
+          #include <string.h>
+          #include <transcribe.h>
+          int main(void) {
+              assert(strcmp(transcribe_version(), TRANSCRIBE_VERSION) == 0);
+              assert(transcribe_device_count() == 1);
+              return 0;
+          }
+          EOF
+            clang -std=c11 -O2 -I.bench/cpp/source/include .native/smoke/client.c \
+              -L.native/smoke -ltranscribe -Wl,-rpath,'$ORIGIN' -o .native/smoke/client
+            ./.native/smoke/client
+            rm -rf .native/smoke
+
+            # Also exercise the two-library --emit cdylib path on Linux.
+            BLOOD_CPU=generic TRANSCRIBE_ABI_TESTS=1 "$PYTHON" -B abi/build.py --runtime cdylib .native/cdylib/libtranscribe.so
+          else
+            test -f .native/bin/transcribe.dll
+            test -f .native/bin/transcribe.lib
+            test -f .native/bin/transcribe_runtime.dll
+            command -v llvm-readobj >/dev/null 2>&1 || { echo "llvm-readobj is required on Windows CI" >&2; exit 1; }
+
+            # Audit exact PE exports on transcribe.dll and PE imports across all three Windows binaries.
+            # Note: Blood 0.0.28's PoolTasks scheduler pulls WS2_32.dll loopback-waker imports into
+            # transcribe.exe and transcribe_runtime.dll despite zero .Net capabilities; forbid all
+            # HTTP/DNS DLLs everywhere, forbid WS2_32.dll in the C facade, and forbid DNS calls in WS2_32.dll.
+            "$PYTHON" - <<'PY'
+          import re, subprocess
+
+          exports_out = subprocess.check_output(
+              ["llvm-readobj", "--coff-exports", ".native/bin/transcribe.dll"], text=True
+          )
+          exports = re.findall(r"^\s*Name:\s+(\S+)", exports_out, re.M)
+          extra = [s for s in exports if not s.startswith("transcribe_")]
+          print(f"Windows exported transcribe_* symbols: {len(exports)}")
+          assert len(exports) == 171 and not extra, f"unexpected exports: count={len(exports)}, extra={extra}"
+
+          def coff_imports(path):
+              out = subprocess.check_output(["llvm-readobj", "--coff-imports", path], text=True)
+              imports = {}
+              cur = None
+              for line in out.splitlines():
+                  m = re.match(r"^\s*Name:\s+(\S+)", line)
+                  if m:
+                      cur = m.group(1).lower()
+                      imports.setdefault(cur, [])
+                      continue
+                  m = re.match(r"^\s*Symbol:\s+(\S+)", line)
+                  if m and cur is not None:
+                      imports[cur].append(m.group(1))
+              return imports
+
+          banned_dlls = {"winhttp.dll", "wininet.dll", "dnsapi.dll"}
+          banned_dns = {"getaddrinfo", "getaddrinfow", "getaddrinfoexw", "gethostbyname", "getnameinfo"}
+          for path, allow_ws2_waker in (
+              (".native/bin/transcribe.dll", False),
+              (".native/bin/transcribe_runtime.dll", True),
+              (".native/bin/transcribe.exe", True),
+          ):
+              imps = coff_imports(path)
+              bad_dlls = sorted(banned_dlls & set(imps))
+              assert not bad_dlls, f"{path}: forbidden network DLL imports: {bad_dlls}"
+              ws2 = imps.get("ws2_32.dll", [])
+              if not allow_ws2_waker:
+                  assert not ws2, f"{path}: unexpected ws2_32.dll imports: {ws2}"
+              elif ws2:
+                  dns_hits = [s for s in ws2 if s.lower() in banned_dns]
+                  assert not dns_hits, f"{path}: forbidden DNS imports in ws2_32.dll: {dns_hits}"
+                  print(f"Note: {path} inherits {len(ws2)} ws2_32.dll imports from Blood 0.0.28 PoolTasks waker: {sorted(ws2)}")
+          PY
+
+            # Verify a dynamically linked Windows client loads transcribe.dll + transcribe_runtime.dll from an isolated directory.
+            rm -rf .native/smoke && mkdir -p .native/smoke
+            cp .native/bin/transcribe.dll .native/bin/transcribe_runtime.dll .native/smoke/
+            cat > .native/smoke/client.c <<'EOF'
+          #include <assert.h>
+          #include <string.h>
+          #include <transcribe.h>
+          int main(void) {
+              assert(strcmp(transcribe_version(), TRANSCRIBE_VERSION) == 0);
+              assert(transcribe_device_count() == 1);
+              return 0;
+          }
+          EOF
+            clang -std=c11 -O2 -I.bench/cpp/source/include .native/smoke/client.c .native/bin/transcribe.lib -o .native/smoke/client.exe
+            ./.native/smoke/client.exe
+            rm -rf .native/smoke
+          fi

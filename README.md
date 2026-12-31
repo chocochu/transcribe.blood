@@ -37,7 +37,7 @@ Live dictation and file transcription · transcribe.cpp v0.6.0 C API · Offline 
 | **Models** | Unmodified `transcribe.cpp` GGUFs — **Qwen3-ASR**, **Parakeet**, **Whisper**, **Cohere Transcribe 2**, and CPU **Silero VAD** — plus **TinyASR** packs on the CPU (no `ggml`, no `transcribe.cpp`, no Python) |
 | **C ABI** | Drop-in `transcribe.cpp` v0.6.0 (`171` exported symbols) for C, Python, Swift, TypeScript, and Rust apps |
 | **Parity** | Identical transcripts across [41,260 recordings in eight datasets](bench/results/README.md#public-accuracy) and all paired live trials |
-| **Offline seal** | Engine & `libtranscribe.dylib` declare only `.Scheduler`, for CPU threads (zero `.Net`, zero `.Process`); **0 network symbols** verified by [check_seal.sh](packaging/check_seal.sh) |
+| **Offline seal** | Engine declares only `.Scheduler` and `libtranscribe.dylib` declares only `.Env`, `.Fs`, `.Scheduler`, `.Random` (zero `.Net`, zero `.Process`); **0 network symbols** verified by [check_seal.sh](packaging/check_seal.sh) |
 | **vs. [`whisper.blood`](https://github.com/Heman10x-NGU/whisper.blood)** | `whisper.blood` is an English-only offline Whisper CLI (`base.en`/`small.en`); `transcribe.blood` is a multi-architecture engine + `transcribe.cpp` v0.6 C library built for sub-100 ms live dictation |
 
 ## Transcribe a WAV
@@ -114,42 +114,46 @@ afconvert -f WAVE -d LEI16@16000 -c 1 site/public/voices/english.mp3 english.wav
   <img src="assets/readme/benchmarks.webp" width="100%" alt="Apple M4 Pro vs. transcribe.cpp v0.6.0: 93 ms live wait (3.8× faster than 350 ms), 121× real-time file speed on Parakeet, and 1.16 MB C library (89% smaller than 10.51 MB).">
 </p>
 
-We ran transcribe.blood 0.1.0 alpha (with updated Parakeet timings from `57fe6d9`) and transcribe.cpp v0.6.0 on the same 48 GB Mac with Metal, Q8_0 weights in memory and voice detection off.
+We ran transcribe.blood 0.1.0 alpha (with updated Parakeet timings from `57fe6d9`, Cohere file timings from `8fb9f66`, and Whisper timings from `0eb0d1e`) and transcribe.cpp v0.6.0 on the same 48 GB Mac with Metal, Q8_0 weights in memory and voice detection off.
 
 ### Live dictation
 
 We replayed audio at speaking speed and timed the wait from the last audio sample to final text.
 
-| Workload (median / p95 wait) | transcribe.blood | transcribe.cpp v0.6.0 | Win vs. C++ |
+| Workload (median / p95 wait) | transcribe.blood | transcribe.cpp v0.6.0 | vs. C++ |
 | --- | ---: | ---: | ---: |
-| Qwen3-ASR · base · 35 English clips (auto) | **93 / 202 ms** | 350 / 1,136 ms | **73% shorter (3.8×)** · p95 **82% (5.6×)** |
-| Qwen3-ASR · base · 33 unseen speakers (`test-other`) | **77 / 129 ms** | 354 / 724 ms | **78% shorter (4.6×)** |
-| Qwen3-ASR · base · 18 earnings-call excerpts (12–30 s) | **293 / 601 ms** | 1,265 / 2,190 ms | **77% shorter (4.3×)** |
-| Qwen3-ASR · Koelony HK · 69 Cantonese–English clips | **79 / 137 ms** | 234 / 505 ms | **66% shorter (3.0×)** · p95 **73% (3.7×)** |
-| Parakeet Unified · 35 English clips | **54 / 97 ms** | 62 / 147 ms | **13% shorter (1.15×)** · p95 **34% (1.5×)** |
+| Qwen3-ASR · base · 35 English clips (auto) | **93 / 202 ms** | 350 / 1,136 ms | **−73%** · p95 **−82%** |
+| Qwen3-ASR · base · 33 unseen speakers (`test-other`) | **77 / 129 ms** | 354 / 724 ms | **−78%** |
+| Qwen3-ASR · base · 18 earnings-call excerpts (12–30 s) | **293 / 601 ms** | 1,265 / 2,190 ms | **−77%** |
+| Qwen3-ASR · Koelony HK · 69 Cantonese–English clips | **79 / 137 ms** | 234 / 505 ms | **−66%** · p95 **−73%** |
+| Parakeet Unified · 35 English clips | **54 / 97 ms** | 62 / 147 ms | **−13%** · p95 **−34%** |
 
 Both engines returned the same text and language in all 172 paired trials with base Qwen3-ASR and all 105 paired Parakeet trials. [Qwen method and trials](bench/tools/latency/dictation/README.md#multilingual-qwen3-asr) · [Parakeet results](bench/results/README.md#parakeet-after-010)
 
 ### File transcription
 
-| Collection (speed vs. real time, weights & audio in memory) | Files | transcribe.blood | transcribe.cpp | Win vs. C++ | Parity / error rate |
+| Collection (speed vs. real time) | Files | transcribe.blood | transcribe.cpp | vs. C++ | Parity / error |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Qwen HK · Common Voice 16.1 Cantonese | 17,400 | **28.2×** | 22.9× | **23% faster** | identical · 3.84% CER |
-| Qwen3-ASR · base · English dictation | 35 | **21.2×** | 17.9× | **18% faster** | identical transcripts |
-| Parakeet Unified · English dictation | 35 | **109.6×** | 80.2× | **37% faster** | identical transcripts |
-| Parakeet Unified · LibriSpeech `test-clean` | 2,620 | **121.1×** | 117.3× | **3% faster** | identical · 1.62% WER |
+| Qwen HK · Common Voice 16.1 Cantonese | 17,400 | **28.2×** | 22.9× | **+23%** | identical · 3.84% CER |
+| Qwen3-ASR · base · English dictation | 35 | **21.2×** | 17.9× | **+18%** | identical |
+| Parakeet Unified · English dictation | 35 | **109.6×** | 80.2× | **+37%** | identical |
+| Parakeet Unified · LibriSpeech `test-clean` | 2,620 | **121.1×** | 117.3× | **+3%** | identical · 1.62% WER |
+| Cohere Transcribe 2 Nano · English dictation | 35 | **163.0×** | 108.9× | **+50%** | identical · 1.58% WER |
+| Cohere Transcribe 2 · English dictation | 35 | **54.1×** | 38.9× | **+39%** | identical · 2.25% WER |
+| Whisper base · English dictation (`en`) | 35 | **99.8×** | 78.6× | **+27%** | identical · 4.50% WER |
+| Whisper base · English dictation (`auto`) | 35 | **104.8×** | 76.6× | **+37%** | identical · 4.50% WER |
 
-C++ was faster on [LibriSpeech files of nine seconds or more](bench/results/README.md#librispeech-test-clean).
+C++ was faster on [LibriSpeech files of nine seconds or more](bench/results/README.md#librispeech-test-clean). [Cohere files](bench/results/README.md#cohere-and-whisper-files) · [Whisper after 0.2.0](bench/results/README.md#whisper-after-020)
 
 ### Download and binary sizes
 
 Homebrew ships the CLI. The transcribe.cpp Metal archive contains five libraries and no CLI. The builds from source include required libraries and embedded Metal shaders. All sizes exclude model weights and macOS system libraries. New models make the [0.2.0 download](https://github.com/chocochu/homebrew-tap/releases/tag/transcribe-blood-0.2.0) 1.15 MB.
 
-| Apple Silicon | transcribe.blood | transcribe.cpp v0.6.0 | Size reduction |
+| Apple Silicon | transcribe.blood | transcribe.cpp v0.6.0 | vs. C++ |
 | --- | ---: | ---: | ---: |
-| Download (`.tar.gz`) | **[799 KB](https://github.com/chocochu/homebrew-tap/releases/tag/transcribe-blood-0.1.0)** (`798,544` B · Homebrew CLI) | [2.82 MB](https://github.com/handy-computer/transcribe.cpp/releases/tag/v0.6.0) (`2,823,711` B · Metal libraries) | **71.7%** (2.03 MB) |
-| CLI from source | **1.67 MB** (`1,668,583` B · 1 binary) | 10.67 MB (`10,674,104` B · CLI + 5 dylibs) | **84.4%** (9.01 MB) |
-| C library from source | **1.16 MB** (`1,164,376` B · 1 file) | 10.51 MB (`10,509,448` B · 5 dylibs) | **88.9%** (9.35 MB) |
+| Download (`.tar.gz`) | **[799 KB](https://github.com/chocochu/homebrew-tap/releases/tag/transcribe-blood-0.1.0)** (`798,544` B · Homebrew CLI) | [2.82 MB](https://github.com/handy-computer/transcribe.cpp/releases/tag/v0.6.0) (`2,823,711` B · Metal libraries) | **−71.7%** (2.03 MB) |
+| CLI from source | **1.67 MB** (`1,668,583` B · 1 binary) | 10.67 MB (`10,674,104` B · CLI + 5 dylibs) | **−84.4%** (9.01 MB) |
+| C library from source | **1.16 MB** (`1,164,376` B · 1 file) | 10.51 MB (`10,509,448` B · 5 dylibs) | **−88.9%** (9.35 MB) |
 
 transcribe.cpp bundles ggml for additional model families and hardware backends. transcribe.blood links only to Apple system frameworks.
 
@@ -199,7 +203,7 @@ TRANSCRIBE_LIBRARY="$lib" python3 app.py
 | --- | --- |
 | **Compiled apps** | Create `ln -s libtranscribe.dylib lib/libtranscribe.0.6.dylib` and match `@rpath/libtranscribe.0.6.dylib` ([switch & rollback guide](packaging/INSTALL.md#switch-an-existing-v060-app-and-roll-back)); static clients need rebuilding |
 | **Bindings tested** | [C & Python](bench/tools/compatibility/swap/README.md), [Swift, TypeScript & Rust](bench/tools/compatibility/bindings/README.md) |
-| **Backend & threading** | Metal required, though TinyASR and Parakeet's predictor run on up to 4 CPU threads; batches run serially; Qwen rejects `TRANSCRIBE_KV_TYPE_F32` |
+| **Backend & threading** | Metal required for GPU checkpoints; Silero VAD and TinyASR run on the CPU without Metal; TinyASR and Parakeet's predictor use up to 4 CPU threads; batches run serially; Qwen rejects `TRANSCRIBE_KV_TYPE_F32` |
 | **Streaming & timestamps** | Buffered C API streaming on Unified only; Parakeet token times, TinyASR word times, Whisper & Cohere segment times in C API |
 
 ## Embed in Blood
@@ -229,18 +233,21 @@ Call `session.begin("auto", .Live)?` → `session.feed(frame)?` → `session.pol
 
 ## Offline inference
 
-The engine and C library use local files. Only the CLI downloads models, on first use of a model name or when you run `models pull`. It uses the system `curl` for downloads and `openssl` for verification. Neither tool receives your recording.
+The engine and C library use local files. Only the CLI downloads models, on first use of a model name or when you run `models pull`. It uses the system `curl` for downloads and verifies SHA-256 digests in process. `curl` never receives your recording.
 
 | Layer | Blood caps | Compiled symbols (`nm -u`) | Linked libraries (`otool -L`) |
 | --- | --- | --- | --- |
-| Engine & C library (`src/`, `native/`, `abi/`, `libtranscribe.dylib`) | `.Scheduler` for CPU threads (no `.Net`, no `.Process`) | **0** network symbols | Apple system frameworks only |
-| CLI (`cmd/`, `./transcribe`) | No `.Net`, uses `.Process` for model downloads and verification | **0** network symbols | Apple system frameworks only |
+| Engine (`src/`, `native/`) | `.Scheduler` for CPU threads (no `.Net`, no `.Process`) | **0** network symbols | Apple system frameworks only |
+| C library (`abi/`, `libtranscribe.dylib`) | `.Env`, `.Fs`, `.Scheduler`, `.Random` (no `.Net`, no `.Process`) | **0** network symbols | Apple system frameworks only |
+| CLI (`cmd/`, `./transcribe`) | No `.Net`, uses `.Process` for model downloads | **0** network symbols | Apple system frameworks only |
 
 Verify both compiled Mach-O binaries (covering the Objective-C Metal bridge and C ABI wrapper outside Blood’s capability checker):
 
 ```sh
 bash packaging/check_seal.sh ./transcribe lib/libtranscribe.dylib
 ```
+
+*(Note: on Windows, Blood `0.0.28`’s `PoolTasks` scheduler currently pulls `WS2_32.dll` loopback-waker imports into `transcribe.exe` and `transcribe_runtime.dll` despite zero `.Net` capabilities; Windows release seal guarantees remain gated on an upstream Blood fix.)*
 
 ## Verify and benchmark
 

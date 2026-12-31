@@ -2,7 +2,7 @@
 #include <limits.h>
 #include <stdio.h>
 
-void tb_text(uint64_t address, const uint8_t *text, size_t nt, const uint8_t *raw, size_t nr,
+static void tb_text(uint64_t address, const uint8_t *text, size_t nt, const uint8_t *raw, size_t nr,
              const uint8_t *language, size_t nl) {
     Result *r = (Result *)address;
     r->text = copy_text(text, nt);
@@ -11,7 +11,7 @@ void tb_text(uint64_t address, const uint8_t *text, size_t nt, const uint8_t *ra
     if (!r->text || !r->raw || !r->language) r->status = TRANSCRIBE_ERR_OOM;
 }
 
-void tb_timings(uint64_t address, uint64_t mel, uint64_t encode, uint64_t decode) {
+static void tb_timings(uint64_t address, uint64_t mel, uint64_t encode, uint64_t decode) {
     Result *r = (Result *)address;
     r->timings.mel_ms = mel / 1.0e6f;
     r->timings.encode_ms = encode / 1.0e6f;
@@ -28,7 +28,7 @@ static void *rows(Result *r, void *storage, int used, uint64_t count, size_t wid
     return storage;
 }
 
-void tb_segment(uint64_t address, uint64_t count, int64_t t0, int64_t t1, const uint8_t *text, size_t n) {
+static void tb_segment(uint64_t address, uint64_t count, int64_t t0, int64_t t1, const uint8_t *text, size_t n) {
     Result *r = (Result *)address;
     r->segments = rows(r, r->segments, r->n_segments, count, sizeof *r->segments);
     if (r->status) return;
@@ -39,7 +39,7 @@ void tb_segment(uint64_t address, uint64_t count, int64_t t0, int64_t t1, const 
     if (!segment->text) r->status = TRANSCRIBE_ERR_OOM;
 }
 
-void tb_word(uint64_t address, uint64_t count, int64_t t0, int64_t t1, uint32_t segment, const uint8_t *text, size_t n) {
+static void tb_word(uint64_t address, uint64_t count, int64_t t0, int64_t t1, uint32_t segment, const uint8_t *text, size_t n) {
     Result *r = (Result *)address;
     r->words = rows(r, r->words, r->n_words, count, sizeof *r->words);
     if (r->status) return;
@@ -52,7 +52,7 @@ void tb_word(uint64_t address, uint64_t count, int64_t t0, int64_t t1, uint32_t 
     if (!seg->n_words++) seg->first_word = i;
 }
 
-void tb_chunk(uint64_t address, uint64_t count, int64_t t0, int64_t t1, float temperature, float compression,
+static void tb_chunk(uint64_t address, uint64_t count, int64_t t0, int64_t t1, float temperature, float compression,
               float avg_logprob, float no_speech_prob, bool no_speech, int32_t fallbacks) {
     Result *r = (Result *)address;
     Chunks *c = &r->chunks;
@@ -67,8 +67,8 @@ void tb_chunk(uint64_t address, uint64_t count, int64_t t0, int64_t t1, float te
 
 // Preserve point tokens (duration zero) and independent per-token confidence.
 // The first token of a long recording's next piece always starts a word.
-void tb_token(uint64_t address, uint64_t capacity, uint32_t id, float p, int64_t t0, int64_t t1,
-              uint32_t segment, bool starts, const uint8_t *piece, size_t length) {
+static void tb_token(uint64_t address, uint64_t capacity, uint32_t id, float p, int64_t t0, int64_t t1,
+                     uint32_t segment, bool starts, const uint8_t *piece, size_t length) {
     Result *r = (Result *)address;
     r->tokens = rows(r, r->tokens, r->n_tokens, capacity, sizeof *r->tokens);
     if (r->status) return;
@@ -80,6 +80,20 @@ void tb_token(uint64_t address, uint64_t capacity, uint32_t id, float p, int64_t
         .text = copy_text(piece, length),
     };
     if (!r->tokens[i].text) r->status = TRANSCRIBE_ERR_OOM;
+}
+
+transcribe_ffi_Callbacks result_callbacks(void) {
+    return (transcribe_ffi_Callbacks){
+        .log_error = TB_FN(tb_log_error),
+        .log_warning = TB_FN(tb_log_warning),
+        .aborted = TB_FN(tb_aborted),
+        .text = TB_FN(tb_text),
+        .timings = TB_FN(tb_timings),
+        .segment = TB_FN(tb_segment),
+        .word = TB_FN(tb_word),
+        .chunk = TB_FN(tb_chunk),
+        .token = TB_FN(tb_token),
+    };
 }
 
 static void free_tokens(Result *r) {

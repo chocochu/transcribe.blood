@@ -1,6 +1,6 @@
 Package {
     name: "transcribe_ffi"
-    caps: [.Scheduler]
+    caps: [.Env, .Fs, .Scheduler, .Random]
     deps: [
         Dep { name: "transcribe" }
         Dep { name: "engine", allow_ffi: true, caps: [.Scheduler] }
@@ -16,5 +16,5 @@ Package {
         Dep { name: "whisper", allow_ffi: true }
         Dep { name: "whisperenc", allow_ffi: true }
     ]
-    ffi: Ffi { symbols: ["tb_*"] }
+    ffi: Ffi { symbols: ["tb_*", "@indirect"] }
 }
