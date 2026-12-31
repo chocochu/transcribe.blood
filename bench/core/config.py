@@ -74,7 +74,7 @@ def load(file=FILE):
 def path(text):
     if LINUX:
         # Where the command-line tool keeps its models there.
-        text = text.replace("~/Library/Application Support/", "~/.local/share/")
+        text = str(text).replace("~/Library/Application Support/", "~/.local/share/")
     p = Path(text).expanduser()
     if p.suffix == ".dylib":
         p = p.with_suffix(SUFFIX)
