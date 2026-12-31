@@ -138,8 +138,8 @@ def verify_checksum_file(path, root):
 
 def find_blood_toolchain(version):
     candidates = []
-    if os.environ.get("BLOOD_TOOLCHAIN"):
-        candidates.append(Path(os.environ["BLOOD_TOOLCHAIN"]))
+    if os.environ.get("TRANSCRIBE_BLOOD_DIR"):
+        candidates.append(Path(os.environ["TRANSCRIBE_BLOOD_DIR"]))
     candidates.append(Path.home() / ".blood/toolchains" / f"v{version}")
     found = shutil.which(os.environ.get("BLOOD", "blood"))
     if found:
@@ -149,7 +149,9 @@ def find_blood_toolchain(version):
     for base in candidates:
         if base.is_dir() and find_blood_binary(base):
             return base
-    raise SystemExit(f"Missing Blood v{version} toolchain (set BLOOD_TOOLCHAIN or install under ~/.blood/toolchains/v{version})")
+    raise SystemExit(
+        f"Missing Blood v{version} toolchain (set TRANSCRIBE_BLOOD_DIR or install under ~/.blood/toolchains/v{version})"
+    )
 
 
 def find_blood_binary(toolchain):

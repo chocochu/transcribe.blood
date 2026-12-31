@@ -43,7 +43,7 @@ jobs:
           mkdir -p "$tools"
           tar -xzf "$archive" -C "$tools"
           echo "$tools" >> "$GITHUB_PATH"
-          echo "BLOOD_TOOLCHAIN=$tools" >> "$GITHUB_ENV"
+          echo "TRANSCRIBE_BLOOD_DIR=$tools" >> "$GITHUB_ENV"
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
@@ -86,6 +86,9 @@ jobs:
     if: (github.event_name == 'push' && github.event.created && !github.event.deleted) || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     container: ubuntu:22.04
+    defaults:
+      run:
+        shell: bash
     timeout-minutes: 30
     outputs:
       commit: ${{ steps.package.outputs.commit }}
@@ -123,7 +126,7 @@ jobs:
           echo "$BLOOD_SHA256  $archive" | sha256sum -c -
           tar -xzf "$archive" -C "$tools"
           echo "$tools" >> "$GITHUB_PATH"
-          echo "BLOOD_TOOLCHAIN=$tools" >> "$GITHUB_ENV"
+          echo "TRANSCRIBE_BLOOD_DIR=$tools" >> "$GITHUB_ENV"
 
           nvidia=https://developer.download.nvidia.com/compute/cuda/redist
           curl -fsSL --retry 4 "$nvidia/cuda_nvcc/linux-x86_64/cuda_nvcc-linux-x86_64-12.9.86-archive.tar.xz" -o nvcc.tar.xz
@@ -202,7 +205,7 @@ jobs:
           python -m zipfile -e "$archive" "$tools"
           test -f "$tools/bin/blood.exe"
           cygpath -w "$tools/bin" >> "$GITHUB_PATH"
-          echo "BLOOD_TOOLCHAIN=$(cygpath -w "$tools")" >> "$GITHUB_ENV"
+          echo "TRANSCRIBE_BLOOD_DIR=$(cygpath -w "$tools")" >> "$GITHUB_ENV"
 
       - name: Fetch locked dependencies and v0.6.0 headers
         shell: bash
