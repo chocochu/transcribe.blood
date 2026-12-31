@@ -145,10 +145,14 @@ test "offline windows prefer pauses and cover all samples within the encoder lim
     assert (try windows(pcm, stop)) is .Err(e) && e.kind is .Cancelled
 }
 
-test "a high score cannot hide a premature end to a long window" {
-    let h = Hypothesis { ended: true, ids: [i for i in 0..50u32] }
-    assert !retry(h, 20 * RATE)
-    assert retry(h, 22 * RATE)
+test "file retries catch early stops and repeated tails without replacing slow speech" {
+    let h = Hypothesis { ended: true, ids: [i for i in 0..28u32] }
+    assert !retry(h, 13 * RATE, false) && retry(h, 13 * RATE, true)
+    h.ids = [i for i in 0..32u32]
+    assert !retry(h, 16 * RATE, true)
+    assert retry(h, 22 * RATE, true)
+    for i in 0..8u32 { h.ids.push(i) }
+    assert retry(h, 8 * RATE, false)
     h.ended = false
-    assert retry(h, 18 * RATE)
+    assert retry(h, 18 * RATE, true)
 }

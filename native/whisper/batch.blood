@@ -193,12 +193,24 @@ priv fn Batch.generate(b: Batch, engine: Engine, spans: [Window], stop: Atomic<u
     result
 }
 
-// A repeated phrase, a low score, or a very early EOS can mean the short
-// context missed speech. Below 2.5 tokens per second, check the window
-// with the full timestamped decoder even when its confidence was high.
-priv fn retry(h: Hypothesis, samples: u64) -> bool {
-    !h.ended || 2 * h.ids.len() * RATE < 5 * samples ||
-        h.score < -(h.ids.len() + 1).to_f32() || compression_ratio(h.ids) > 2.4
+// A high score can hide an early stop, particularly at a cut. Be more
+// conservative about replacing a complete answer: the timestamp decoder
+// can skip quieter speakers, even on an otherwise confident window.
+priv fn retry(h: Hypothesis, samples: u64, split: bool) -> bool {
+    let n = h.ids.len()
+    if !h.ended || h.score < -(n + 1).to_f32() { return true }
+    // Minimum token rate, in half-tokens per second. Very short answers
+    // on a split are at the greatest risk of lost speech.
+    let rate: u64 = if !split { 2 } else if n < 30 { 5 } else { 3 }
+    if 2 * n * RATE < rate * samples || compression_ratio(h.ids) > 2.4 { return true }
+    // A single repeated sentence need not compress well.
+    if n >= 16 && n * RATE > 4 * samples {
+        let tail = h.ids[n - 8..]
+        for i in 0..=n - 16 {
+            if h.ids[i..i + 8].eq(tail) { return true }
+        }
+    }
+    false
 }
 
 priv fn original(e: Engine, pcm: [f32], language: str, stop: Atomic<u32>)
@@ -231,7 +243,7 @@ priv fn batched(e: Engine, pcm: [f32], language: str, stop: Atomic<u32>, limit: 
             transcribe.check_cancelled(stop)?
             let w = group[i]
             let h = results[i]
-            let part = if retry(h, w.end - w.start) {
+            let part = if retry(h, w.end - w.start, spans.len() > 1) {
                 let louder = transcribe.pcm.adjusted(pcm[w.start..w.end])
                 let input = if louder.is_empty() { pcm[w.start..w.end] } else { louder.view_of() }
                 original(e, input, language, stop)?.text
