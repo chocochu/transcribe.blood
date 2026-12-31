@@ -33,10 +33,15 @@ priv fn frontend(pcm: [f32], window: [f32], bank: [f32], hop: u64, samples: u64,
 /// measured in 10 ms frames and can advance by less than one window.
 pub fn mel(file: compute.Buf, model: Model, pcm: [f32], stop: Atomic<u32>)
     -> Vec<f32> needs { compute.Api } fails { transcribe.Error } {
+    spectrogram(file, model, pcm, model.hp.fe_n_samples.to_u64(), stop)?
+}
+
+priv fn spectrogram(file: compute.Buf, model: Model, pcm: [f32], samples: u64, stop: Atomic<u32>)
+    -> Vec<f32> needs { compute.Api } fails { transcribe.Error } {
     let w = model.tensor("frontend.window")?
     let b = model.tensor("frontend.mel_filterbank")?
     frontend(pcm, floats(file, w.off, w.byte_len / 4)?, floats(file, b.off, b.byte_len / 4)?,
-             model.hp.fe_hop_length.to_u64(), model.hp.fe_n_samples.to_u64(), stop)?
+             model.hp.fe_hop_length.to_u64(), samples, stop)?
 }
 
 priv fn capture(mut trace: weights.Trace, name: str, b: compute.Buf, count: u32)
@@ -46,6 +51,27 @@ priv fn capture(mut trace: weights.Trace, name: str, b: compute.Buf, count: u32)
 
 // Both convolutions produce time-major rows. The sampled taps use the
 // checkpoint's contiguous [input channel, kernel tap] reduction order.
+priv fn convolution(e: compute.Enc, model: Model, s: encoder.Transformer, i: u32, input: compute.View,
+                    output: compute.Buf, available: u32) needs { compute.Api } fails { transcribe.Error } {
+    let w = model.tensor("enc.conv.$i.weight")?
+    let b = model.tensor("enc.conv.$i.bias")?
+    let channels = w.dims[1]
+    let stride = i + 1
+    let rows = 2 * s.rows / stride
+    e.whisper_im2col(input, s.work.view(), channels, available, stride, rows)?
+    e.matmul(s.file.view(w.off), w.ggml_type, s.work.view(), output.view(), 3 * channels, s.width, rows)?
+    encoder.bias(e, output.view(), s.file.view(b.off), rows * s.width, s.width, true)?
+}
+
+priv fn embed(e: compute.Enc, model: Model, s: encoder.Transformer, first: compute.Buf, input: compute.View, frames: u32)
+    needs { compute.Api } fails { transcribe.Error } {
+    convolution(e, model, s, 0, input, first, frames)?
+    convolution(e, model, s, 1, first.view(), s.state, s.rows * 2)?
+    let pos = model.tensor("enc.pos_emb.weight")?
+    let n = s.rows * s.width
+    encoder.bias(e, s.state.view(), s.file.view(pos.off), n, n)?
+}
+
 priv fn stem(g: compute.Gpu, model: Model, s: encoder.Transformer, first: compute.Buf, window: [f32],
              stop: Atomic<u32>, mut pipeline: compute.Pipeline, mut trace: weights.Trace)
     needs { compute.Api } fails { transcribe.Error } {
@@ -59,23 +85,16 @@ priv fn stem(g: compute.Gpu, model: Model, s: encoder.Transformer, first: comput
         let padded = Vec.filled<f32>((frames * bins).to_u64(), 0.0)
         padded.items.copy_from_slice(0, window, 0, window.len())
         trace.add("enc.mel.in", move padded)
-        for i in 0..2 {
+        for i in 0u32..2 {
             transcribe.check_cancelled(stop)?
-            let w = model.tensor("enc.conv.$i.weight")?
-            let b = model.tensor("enc.conv.$i.bias")?
-            let channels = w.dims[1]
             let input = if i == 0 { s.norm } else { first }
             let output = if i == 0 { first } else { s.state }
             let available = if i == 0 { window.len().to_u32() / bins } else { frames }
-            let stride: u32 = if i == 0 { 1 } else { 2 }
-            let rows = frames / stride
             let e = g.overlap()?
             defer e.discard()
-            e.whisper_im2col(input.view(), s.work.view(), channels, available, stride, rows)?
-            e.matmul(s.file.view(w.off), w.ggml_type, s.work.view(), output.view(), 3 * channels, s.width, rows)?
-            encoder.bias(e, output.view(), s.file.view(b.off), rows * s.width, s.width, true)?
+            convolution(e, model, s, i, input.view(), output, available)?
             let _ = pipeline.submit(e, true)?
-            capture(mut trace, "enc.conv${i + 1}.out", output, rows * s.width)?
+            capture(mut trace, "enc.conv${i + 1}.out", output, frames / (i + 1) * s.width)?
         }
         let pos = model.tensor("enc.pos_emb.weight")?
         trace.add("enc.pos_emb", floats(s.file, pos.off, n.to_u64())?)
@@ -89,22 +108,14 @@ priv fn stem(g: compute.Gpu, model: Model, s: encoder.Transformer, first: comput
     transcribe.check_cancelled(stop)?
     let e = g.overlap()?
     defer e.discard()
-    for i in 0..2 {
-        let w = model.tensor("enc.conv.$i.weight")?
-        let b = model.tensor("enc.conv.$i.bias")?
-        let channels = w.dims[1]
-        let input = if i == 0 { s.norm } else { first }
-        let output = if i == 0 { first } else { s.state }
-        let available = if i == 0 { window.len().to_u32() / bins } else { frames }
-        let stride: u32 = if i == 0 { 1 } else { 2 }
-        let rows = frames / stride
-        e.whisper_im2col(input.view(), s.work.view(), channels, available, stride, rows)?
-        e.matmul(s.file.view(w.off), w.ggml_type, s.work.view(), output.view(), 3 * channels, s.width, rows)?
-        encoder.bias(e, output.view(), s.file.view(b.off), rows * s.width, s.width, true)?
-    }
-    let pos = model.tensor("enc.pos_emb.weight")?
-    encoder.bias(e, s.state.view(), s.file.view(pos.off), n, n)?
+    embed(e, model, s, first, s.norm.view(), window.len().to_u32() / bins)?
     let _ = pipeline.submit(e, false)?
+}
+
+// The same storage holds the convolution patches, Q/K/V and expanded FFN.
+priv fn scratch_bytes(hp: Config) -> u64 {
+    let channels = std.num.max(6 * hp.fe_num_mels.to_u64(), 3 * hp.enc_d_model.to_u64())
+    hp.enc_max_source_positions.to_u64() * std.num.max(channels, hp.enc_ffn_dim.to_u64()) * 4
 }
 
 /// Return a shared Metal buffer of contiguous [1500, 512] f32 rows. The
@@ -128,11 +139,7 @@ pub fn encode_traced(g: compute.Gpu, file: compute.Buf, model: Model, window: [f
     let rows = hp.enc_max_source_positions
     let width = hp.enc_d_model
     let n = rows * width
-    // Size scratch to fit the FFN expansion, Q/K/V planes, and both im2col stems
-    // across 80-bin and 128-bin Whisper variants.
-    let im2col = std.num.max(frames.to_u64() * 3 * bins.to_u64(), rows.to_u64() * 3 * width.to_u64())
-    let work_elems = std.num.max(rows.to_u64() * hp.enc_ffn_dim.to_u64(), im2col)
-    let work = g.scratch(work_elems * 4)?
+    let work = g.scratch(scratch_bytes(hp))?
     defer work.free()
     let state = g.buffer(n.to_u64() * 4)?
     defer state.free()
@@ -156,4 +163,63 @@ pub fn encode_traced(g: compute.Gpu, file: compute.Buf, model: Model, window: [f
     transcribe.check_cancelled(stop)?
     capture(mut trace, "enc.final", norm, n)?
     norm
+}
+
+/// The CPU writes the next mel input while Metal handles the previous
+/// window. All other buffers are GPU-only and reused in submission order.
+pub struct BatchEncoder {
+    priv input: compute.Buf
+    priv first: compute.Buf
+    priv state: compute.Buf
+    priv norm: compute.Buf
+    priv work: compute.Buf
+}
+
+pub fn BatchEncoder.new(g: compute.Gpu, hp: Config) -> BatchEncoder needs { compute.Api } fails { transcribe.Error } {
+    let size = hp.enc_max_source_positions.to_u64() * hp.enc_d_model.to_u64() * 4
+    let first = g.buffer(2 * size)?
+    errdefer first.free()
+    let state = g.buffer(size)?
+    errdefer state.free()
+    let norm = g.buffer(size)?
+    errdefer norm.free()
+    let work = g.scratch(scratch_bytes(hp))?
+    errdefer work.free()
+    let input = g.buffer(2 * hp.fe_nb_max_frames.to_u64() * hp.fe_num_mels.to_u64() * 4)?
+    BatchEncoder { first, state, norm, work, input }
+}
+
+pub fn BatchEncoder.close(b: BatchEncoder) needs { compute.Api } {
+    b.work.free()
+    b.norm.free()
+    b.state.free()
+    b.first.free()
+    b.input.free()
+}
+
+/// Record a whole window in the caller's command buffer. Consume the
+/// borrowed output before the next window, e.g. to cache cross-attention.
+/// Submit with compute.Pipeline so the upload two iterations back is idle.
+pub fn BatchEncoder.encode(b: BatchEncoder, e: compute.Enc, file: compute.Buf, model: Model, pcm: [f32],
+                           rows: u32, index: u64, stop: Atomic<u32>) -> compute.Buf
+    needs { compute.Api } fails { transcribe.Error } {
+    let hp = model.hp
+    let count = rows.to_u64() * 2 * hp.fe_hop_length.to_u64()
+    if rows == 0 || rows > hp.enc_max_source_positions || pcm.len() > count {
+        fail transcribe.Error { message: "invalid Whisper batch window" }
+    }
+    let values = spectrogram(file, model, pcm, count, stop)?
+    let offset = index % 2 * hp.fe_nb_max_frames.to_u64() * hp.fe_num_mels.to_u64() * 4
+    b.input.write_f32(offset, values)?
+    let s = encoder.Transformer {
+        file, rows, width: hp.enc_d_model, heads: hp.enc_n_heads
+        state: b.state, norm: b.norm, work: b.work, fast_attention: true
+    }
+    embed(e, model, s, b.first, b.input.view(offset), 2 * rows)?
+    for i in 0..hp.enc_n_layers {
+        transcribe.check_cancelled(stop)?
+        s.block(e, model.tensors, i)?
+    }
+    s.normalize(e, model.tensors, "enc.final_norm")?
+    b.norm
 }
