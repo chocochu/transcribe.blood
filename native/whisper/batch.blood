@@ -102,7 +102,7 @@ priv fn Batch.listen(b: Batch, engine: Engine, encoder: whisperenc.BatchEncoder,
 // Rows are different windows at one position, so every row gets the same
 // positional embedding. Forced prompt tokens go through this path too.
 priv fn Batch.step(b: Batch, cmd: compute.Enc, n: Network, width: u64, rows: u32,
-                   past: u32, slot: u32, output: bool = true)
+                   past: u32, slot: u32, output_rows: u32)
     needs { compute.Api } fails { transcribe.Error } {
     let s = b.graph
     let ids = s.ids.view(slot.to_u64() * rows.to_u64() * 4)
@@ -133,10 +133,7 @@ priv fn Batch.step(b: Batch, cmd: compute.Enc, n: Network, width: u64, rows: u32
         project(n, cmd, block.down.weight, s.hidden.view(), s.delta.view(), rows)?
         pending = .Some(block.down.bias)
     }
-    if output {
-        norm_step(s, cmd, n, n.norm, rows, pending)?
-        project(n, cmd, n.embedding, s.norm.view(), s.logits.view(), rows)?
-    }
+    if output_rows > 0 { norm_step(s, cmd, n, n.norm, output_rows, pending)? }
 }
 
 priv struct Hypothesis {
@@ -146,7 +143,7 @@ priv struct Hypothesis {
 }
 
 // Write the forced prefix in time-major order. For automatic language
-// detection, run the start token once with the full vocabulary. The first
+// detection, only score the language tokens in the first row. The first
 // audible window chooses the language for the file. All rows can keep the
 // start token in their caches, so return the next position to evaluate.
 priv fn Batch.prompt(b: Batch, e: Engine, count: u64, mut lang: u32, mut detected: str)
@@ -160,7 +157,15 @@ priv fn Batch.prompt(b: Batch, e: Engine, count: u64, mut lang: u32, mut detecte
             b.graph.ids.write(0, ids)?
             let cmd = e.gpu.begin()?
             defer cmd.discard()
-            b.step(cmd, e.net, count, count.to_u32(), 0, 0)?
+            let n = e.net
+            n.batched = true
+            b.step(cmd, n, count, count.to_u32(), 0, 0, 1)?
+            // Keep logits at their vocabulary offsets for language_result.
+            let w = n.embedding
+            let lo = e.lang_lo.to_u64()
+            w.off += lo * (w.byte_len / w.dims[1].to_u64())
+            w.dims[1] = e.lang_hi - e.lang_lo + 1
+            project(n, cmd, w, b.graph.norm.view(), b.graph.logits.view(4 * lo), 1)?
             let _ = cmd.submit()?
             let (id, code) = language_result(e, b.graph)?
             lang = id
@@ -214,10 +219,11 @@ priv fn Batch.generate(b: Batch, engine: Engine, spans: [Window], stop: Atomic<u
         s.ids.write(offset, input)?
         let cmd = engine.gpu.begin()?
         defer cmd.discard()
-        for i in first..prefix { b.step(cmd, n, count, rows, i, i, false)? }
+        for i in first..prefix { b.step(cmd, n, count, rows, i, i, 0)? }
         for j in 0..4u32 {
             let past = prefix + turn * 4 + j
-            b.step(cmd, n, count, rows, past, j + prefix)?
+            b.step(cmd, n, count, rows, past, j + prefix, rows)?
+            project(n, cmd, n.embedding, s.norm.view(), s.logits.view(), rows)?
             let mask = if past == prefix { s.begin_suppress } else { s.suppress }
             let row = j.to_u64() * stride
             cmd.whisper_batch_pick(s.logits.view(), mask.view(), s.ids.view(offset + stride + row), b.scores.view(row),

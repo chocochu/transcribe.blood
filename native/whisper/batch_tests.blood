@@ -236,5 +236,7 @@ test "Whisper limits cache memory and reuses the detected language across batche
         while repeated.len() <= TARGET { repeated.append_copy(pcm) }
         let output = batched(e, repeated, "", stop, 1)?
         assert output.language == "es" && output.text.len() > auto.text.len()
+        let parallel = batched(e, repeated, "", stop, 2)?
+        assert parallel.language == "es" && parallel.text.len() > auto.text.len()
     }
 }
