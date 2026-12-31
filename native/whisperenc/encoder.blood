@@ -167,7 +167,7 @@ pub fn encode_traced(g: compute.Gpu, file: compute.Buf, model: Model, window: [f
 
 /// The CPU writes the next mel input while Metal handles the previous
 /// window. All other buffers are GPU-only and reused in submission order.
-pub struct BatchEncoder {
+pub linear struct BatchEncoder {
     priv input: compute.Buf
     priv first: compute.Buf
     priv state: compute.Buf
@@ -189,12 +189,22 @@ pub fn BatchEncoder.new(g: compute.Gpu, hp: Config) -> BatchEncoder needs { comp
     BatchEncoder { first, state, norm, work, input }
 }
 
-pub fn BatchEncoder.close(b: BatchEncoder) needs { compute.Api } {
-    b.work.free()
-    b.norm.free()
-    b.state.free()
-    b.first.free()
-    b.input.free()
+pub fn BatchEncoder.close(move b: BatchEncoder) needs { compute.Api } {
+    let BatchEncoder { input, first, state, norm, work } = move b
+    work.free()
+    norm.free()
+    state.free()
+    first.free()
+    input.free()
+}
+
+priv fn window_samples(rows: u32, maximum: u32, hop: u64, samples: u64, lead: u64)
+    -> u64 fails { transcribe.Error } {
+    let count = rows.to_u64() * 2 * hop
+    if rows == 0 || rows > maximum || samples > count || lead > count - samples {
+        fail transcribe.Error { message: "invalid Whisper batch window" }
+    }
+    count
 }
 
 /// Record a whole window in the caller's command buffer. Consume the
@@ -204,11 +214,7 @@ pub fn BatchEncoder.encode(b: BatchEncoder, e: compute.Enc, file: compute.Buf, m
                            rows: u32, index: u64, stop: Atomic<u32>, lead: u64 = 0) -> compute.Buf
     needs { compute.Api } fails { transcribe.Error } {
     let hp = model.hp
-    let hop = hp.fe_hop_length.to_u64()
-    let count = rows.to_u64() * 2 * hop
-    if rows == 0 || rows > hp.enc_max_source_positions || pcm.len() > count || lead > count - pcm.len() {
-        fail transcribe.Error { message: "invalid Whisper batch window" }
-    }
+    let count = window_samples(rows, hp.enc_max_source_positions, hp.fe_hop_length.to_u64(), pcm.len(), lead)?
     let values = spectrogram(file, model, pcm, count, stop, lead)?
     let offset = index % 2 * hp.fe_nb_max_frames.to_u64() * hp.fe_num_mels.to_u64() * 4
     b.input.write_f32(offset, values)?

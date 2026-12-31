@@ -73,7 +73,11 @@ test "Whisper packs channel-major triples and zeros taps outside the supplied wi
     }
 }
 
-test "Whisper batch alternates uploads and reuses shorter encoder storage" {
+test "Whisper batch validates padding and alternates uploads into reusable storage" {
+    assert window_samples(64, 1500, 160, 64 * 320 - 1, 1)? == 64 * 320
+    assert (try window_samples(0, 1500, 160, 0, 0)).is_err()
+    assert (try window_samples(1501, 1500, 160, 1, 0)).is_err()
+    assert (try window_samples(64, 1500, 160, 1, 64 * 320)).is_err()
     provide { compute.Api, std.sys.Host } {
         if !(std.os.target() is .MacOs) { return }
         let .Some(path) = std.sys.Env.var("WHISPER_GGUF") else { return }
@@ -84,7 +88,7 @@ test "Whisper batch alternates uploads and reuses shorter encoder storage" {
         defer file.free()
         let m = open(g, file, len)?
         let b = BatchEncoder.new(g, m.hp)?
-        defer b.close()
+        defer BatchEncoder.close(move b)
         let pipeline = compute.Pipeline.new()
         defer compute.Pipeline.close(move pipeline)
         let stop = Atomic.new(0u32)
@@ -105,8 +109,6 @@ test "Whisper batch alternates uploads and reuses shorter encoder storage" {
         assert a.view_of().eq(again) && !a.view_of().eq(other)
         let e = g.begin()?
         defer e.discard()
-        assert (try b.encode(e, file, m, [0.0], 1501, 0, stop)).is_err()
-        assert (try b.encode(e, file, m, [0.0], 64, 0, stop, 64 * 320)).is_err()
         stop.store(1, .Release)
         let cancelled = try b.encode(e, file, m, [0.0], 64, 0, stop)
         assert cancelled is .Err(err) && err.kind is .Cancelled

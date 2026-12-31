@@ -271,7 +271,7 @@ priv fn batched(e: Engine, pcm: [f32], language: str, stop: Atomic<u32>, limit: 
     defer release(owned)
     let b = batch(e, width, capacity, mut owned)?
     let encoder = whisperenc.BatchEncoder.new(e.gpu, e.model.hp)?
-    defer encoder.close()
+    defer whisperenc.BatchEncoder.close(move encoder)
     let text = ""
     let base: u64 = 0
     while base < spans.len() {
