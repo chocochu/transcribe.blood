@@ -38,8 +38,10 @@ priv fn step_title(mut v: web.View<()>, number: str, title: str) {
 priv fn setup(mut v: web.View<()>) {
     v.section(web.Attrs { id: "setup" }) { v =>
         step_title(mut v, "1", "Get the CLI")
-        para(mut v, "Install the CLI on macOS (Apple Silicon) or Linux (`x86_64`) with [Homebrew](https://brew.sh/). The [0.3.0 macOS download]($CLI_RELEASE) (${size_text(CLI_DOWNLOAD_BYTES)}, signed and notarized) and Linux CUDA + CPU download (2.85 MB) exclude models.")
-        shell(mut v, BREW_CMD)
+        para(mut v, "On macOS or Linux, choose curl or [Homebrew](https://brew.sh/). Both install the same CLI. The [0.3.0 macOS download]($CLI_RELEASE) (${size_text(CLI_DOWNLOAD_BYTES)}, signed and notarized) and Linux CUDA + CPU download (2.85 MB) exclude models.")
+        code(mut v, "curl", CURL_CMD, "")
+        note(mut v, "The [installer]($INSTALL_URL) verifies the release checksum and installs `transcribe` in `~/.local/bin`. Follow the printed `PATH` instructions if needed. Run it again to update.")
+        code(mut v, "Homebrew", BREW_CMD, "")
         note(mut v, "For Windows or the C library, expand a method below or download from [GitHub Releases]($CLI_RELEASE).")
         v.div(web.Attrs { class: "methods" }) { v =>
             v.el("details") { v =>
@@ -258,6 +260,8 @@ blood pkg fetch &&
   transcribe --help
 """
 
+priv const INSTALL_URL: str = "https://transcribe-blood.chocology.dev/install.sh"
+priv const CURL_CMD: str = "curl -fsSL $INSTALL_URL | sh"
 priv const BREW_CMD: str = "brew install chocochu/tap/transcribe-blood"
 priv const WINDOWS_CMD: str = """
 scoop bucket add transcribe-blood https://github.com/chocochu/transcribe.blood

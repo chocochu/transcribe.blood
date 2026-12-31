@@ -30,6 +30,7 @@ const MIME = {
   ".mp3": "audio/mpeg",
   ".xml": "application/xml; charset=utf-8",
   ".txt": "text/plain; charset=utf-8",
+  ".sh": "text/plain; charset=utf-8",
   ".tsv": "text/tab-separated-values; charset=utf-8",
 };
 

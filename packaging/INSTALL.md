@@ -10,7 +10,25 @@ Start with a **16 kHz mono WAV**.
 
 ## Install the CLI
 
-**macOS & Linux ([Homebrew](https://brew.sh/)):**
+**macOS & Linux**
+
+Install the latest CLI with curl. The [shell script](https://transcribe-blood.chocology.dev/install.sh) verifies the archive against the GitHub release’s `SHA256SUMS` before unpacking it.
+
+```sh
+curl -fsSL https://transcribe-blood.chocology.dev/install.sh | sh
+```
+
+The script installs `~/.local/bin/transcribe` without sudo or changes to your shell profile. If needed, run `export PATH="$HOME/.local/bin:$PATH"` and add that line to your shell profile for future sessions. Run the installer again to update.
+
+Use `--version` to pin a release or `--prefix` to choose an absolute install path. This example installs `$HOME/tools/bin/transcribe`.
+
+```sh
+curl -fsSL https://transcribe-blood.chocology.dev/install.sh | sh -s -- --version 0.3.0 --prefix "$HOME/tools"
+```
+
+To uninstall, remove `~/.local/bin/transcribe` and `~/.local/share/doc/transcribe-blood` under the default prefix. [Cached models](#manage-downloaded-models) are separate.
+
+Alternatively, install the CLI with [Homebrew](https://brew.sh/).
 
 ```sh
 brew install chocochu/tap/transcribe-blood

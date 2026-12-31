@@ -100,6 +100,6 @@ priv fn usage(mut v: web.View<()>, links: Links) {
         panel(mut v, "swap", false, "[Check the v0.6.0 Python binding](${links.install}#swap), switch for one run, then [roll back](${links.install}#rollback).", SWAP_CMD, "")
         panel(mut v, "embed", false, "Feed frames to a [Blood session](${links.install}#embed). Each update replaces the last.", EMBED, "")
         note(mut v, "The first run downloads and verifies your model. Later runs work offline. Try [qwen](${links.install}#qwen) for multilingual audio, [qwen-hk](${links.install}#cantonese) for Cantonese and English, [another model](${links.cli}#models), or read the [CLI guide](${links.cli}).")
-        v.link(links.install, web.Attrs { class: "next" }) { v => v.text("Installation guide →") }
+        v.link(links.install, web.Attrs { class: "next" }) { v => v.text("Install with curl or another method →") }
     }
 }
