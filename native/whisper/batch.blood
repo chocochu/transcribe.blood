@@ -1,7 +1,7 @@
 namespace whisper
 
-// The offline path assigns independent windows to the GPU. Keep every
-// sample, including quiet speech. An exact tie favors the intended split.
+// The offline path assigns independent windows to the GPU. An exact
+// tie in energy favors the intended split.
 priv const RATE: u64 = transcribe.SAMPLE_RATE
 priv const HOP: u64 = 320
 priv const TARGET: u64 = 24 * RATE
@@ -13,6 +13,66 @@ priv struct Window {
     start: u64
     end: u64
     rows: u32
+}
+
+// Reject silence and steady noise at the 16-bit quantization floor. If
+// even one sample crosses that floor, leave the decision to the model.
+priv fn audible(pcm: [f32]) -> bool {
+    let low = std.f32.MAX
+    let high: f32 = 0.0
+    for i in 0..(pcm.len() + HOP - 1) / HOP {
+        let start = i * HOP
+        let end = std.num.min(start + HOP, pcm.len())
+        let energy: f32 = 0.0
+        for x in pcm[start..end] {
+            if x.abs() > 4.0 / 32768.0 { return true }
+            energy += x * x
+        }
+        if end - start == HOP {
+            low = std.num.min(low, energy)
+            high = std.num.max(high, energy)
+        }
+    }
+    high > 0.0 && high >= 4.0 * low
+}
+
+// Bring up sustained quiet speakers before log-mel flooring loses them.
+// Limit each half-second boundary by both neighboring peaks. Interpolating
+// between those gains cannot clip a sample. Normal speech needs no copy.
+priv fn adjusted(pcm: [f32]) -> Vec<f32> {
+    let step = RATE / 2
+    let gains: Vec<f32> = []
+    let prev: f32 = 0.0
+    let count = (pcm.len() + step - 1) / step
+    for i in 0..count + 1 {
+        let start = std.num.min(i * step, pcm.len())
+        let end = std.num.min(start + step, pcm.len())
+        let peak: f32 = 0.0
+        for x in pcm[start..end] {
+            peak = std.num.max(peak, x.abs())
+            if peak >= 0.0625 { break }
+        }
+        let level = std.num.max(peak, prev)
+        gains.push(if level >= 0.0625 { 1.0 } else { 0.25 / std.num.max(level, 1.0 / 1024.0) })
+        prev = peak
+    }
+    // Leave a single quiet gap between loud words alone.
+    for i in 0..gains.len() {
+        if (i == 0 || gains[i - 1] == 1.0) && (i + 1 == gains.len() || gains[i + 1] == 1.0) {
+            gains[i] = 1.0
+        }
+    }
+    let out: Vec<f32> = []
+    for i in 0..count {
+        if gains[i] == 1.0 && gains[i + 1] == 1.0 { continue }
+        if out.is_empty() { out = pcm.to_vec() }
+        let slope = (gains[i + 1] - gains[i]) / step.to_f32()
+        let offset = i * step
+        for j in 0..std.num.min(step, pcm.len() - offset) {
+            out[offset + j] *= gains[i] + slope * j.to_f32()
+        }
+    }
+    out
 }
 
 priv fn quiet_cut(pcm: [f32], center: u64) -> u64 {
@@ -54,7 +114,7 @@ priv fn windows(pcm: [f32], stop: Atomic<u32>) -> Vec<Window> fails { transcribe
         // Add one second of context and round up to whole attention tiles.
         // Adjacent cuts can move four seconds apart, so this still fits 30 s.
         let rows = (end - start + RATE + 16 * HOP - 1) / (16 * HOP) * 16
-        result.push(Window { start, end, rows: rows.to_u32() })
+        if audible(pcm[start..end]) { result.push(Window { start, end, rows: rows.to_u32() }) }
         start = end
     }
     result
@@ -101,7 +161,9 @@ priv fn Batch.listen(b: Batch, engine: Engine, encoder: whisperenc.BatchEncoder,
         let w = spans[lane]
         let cmd = engine.gpu.overlap()?
         defer cmd.discard()
-        let audio = encoder.encode(cmd, engine.file, engine.model, pcm[w.start..w.end], w.rows, lane, stop)?
+        let louder = adjusted(pcm[w.start..w.end])
+        let input = if louder.is_empty() { pcm[w.start..w.end] } else { louder.view_of() }
+        let audio = encoder.encode(cmd, engine.file, engine.model, input, w.rows, lane, stop)?
         for i in 0..n.blocks.len() {
             let cross = n.blocks[i].cross
             project_kv(s, cmd, n, cross, audio.view(), w.rows, false)?
@@ -240,6 +302,7 @@ priv fn original(e: Engine, pcm: [f32], language: str, stop: Atomic<u32>)
 priv fn batched(e: Engine, pcm: [f32], language: str, stop: Atomic<u32>, limit: u64)
     -> transcribe.Transcript needs { compute.Api, std.sys.Random } fails { transcribe.Error } {
     let spans = windows(pcm, stop)?
+    if spans.is_empty() { return transcribe.Transcript { text: "", language: "" } }
     let width = std.num.min(spans.len(), limit)
     let capacity: u32 = 0
     for w in spans { capacity = std.num.max(capacity, w.rows) }
@@ -260,7 +323,9 @@ priv fn batched(e: Engine, pcm: [f32], language: str, stop: Atomic<u32>, limit: 
             let w = group[i]
             let h = results[i]
             let part = if retry(h, w.end - w.start) {
-                original(e, pcm[w.start..w.end], language, stop)?.text
+                let louder = adjusted(pcm[w.start..w.end])
+                let input = if louder.is_empty() { pcm[w.start..w.end] } else { louder.view_of() }
+                original(e, input, language, stop)?.text
             } else {
                 trim(decode(e.model.tokens, h.ids, e.model.hp.eos_token_id))
             }

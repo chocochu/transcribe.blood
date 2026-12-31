@@ -123,7 +123,7 @@ test "batched text attention keeps separate histories and selects only unsuppres
 
 test "offline windows prefer pauses and cover all samples within the encoder limit" {
     let stop: Atomic<u32> = Atomic.new(0)
-    let pcm = Vec.filled<f32>(72 * RATE, 0.0001)
+    let pcm = Vec.filled<f32>(72 * RATE, 0.001)
     let pause = TARGET + RATE
     for i in pause - 6 * HOP..pause + 6 * HOP { pcm[i] = 0.0 }
     let spans = windows(pcm, stop)?
@@ -140,4 +140,25 @@ test "offline windows prefer pauses and cover all samples within the encoder lim
     }
     stop.store(1, .Release)
     assert (try windows(pcm, stop)) is .Err(e) && e.kind is .Cancelled
+}
+
+test "offline decoding distinguishes the noise floor from quiet speech" {
+    let pcm = Vec.filled<f32>(2 * HOP, 0.0)
+    assert !audible(pcm)
+    for i in 0..pcm.len() { pcm[i] = (i % 4).to_f32() / 32768.0 }
+    assert !audible(pcm)
+    for i in 0..HOP { pcm[i] = 0.0 }
+    assert audible(pcm)
+    pcm[0] = -0.1
+    assert audible(pcm) && adjusted(pcm).is_empty()
+}
+
+test "local gain lifts sustained quiet speech without clipping a neighboring voice" {
+    let pcm = Vec.filled<f32>(4 * RATE, 0.5)
+    assert adjusted(pcm).is_empty()
+    for i in RATE..3 * RATE { pcm[i] = -0.001 }
+    let louder = adjusted(pcm)
+    assert louder.len() == pcm.len()
+    assert louder[2 * RATE] < -0.2 && louder[2 * RATE] >= -0.25
+    assert louder[RATE - 1] == 0.5 && louder[3 * RATE] == 0.5
 }
