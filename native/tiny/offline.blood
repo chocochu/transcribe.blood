@@ -1,0 +1,43 @@
+namespace tiny
+
+// A complete recording needs just one forward pass per piece. The
+// sentence decoder also checks for an endpoint after each pause.
+priv fn Recognizer.text(r: Recognizer, pcm: [f32], lang: u64) -> str needs { std.tasks.Tasks } {
+    let boosted = transcribe.pcm.adjusted(pcm)
+    let input = if boosted.is_empty() { pcm } else { boosted.view_of() }
+    let tokens = r.model.full(input, lang, BEAM)
+    let words = tiny.text.words(r.model.pieces, tokens, 0.0)
+    let l = r.model.langs[lang]
+    let out = ""
+    for w in tiny.text.units(tiny.text.balance_quotes(words), l.units) {
+        if !out.is_empty() && !w.join { out.push(" ") }
+        out.push(tiny.text.show_quotes(w.w, l))
+    }
+    out
+}
+
+/// Keep up to four pieces busy on a minute of speech. Aim for 10–20
+/// seconds per piece before moving the cuts to quiet points.
+pub fn Engine.offline(e: Engine, pcm: [f32], language: str, stop: std.sync.Atomic<u32>)
+    -> transcribe.Transcript needs { std.tasks.Tasks } fails { transcribe.Error } {
+    let lang = resolve_language(e, language)?
+    let target = FRAME * LONGEST
+    let parallel = std.num.min(THREADS, pcm.len() / (target / 2))
+    let count = std.num.max((pcm.len() + target - 1) / target, parallel)
+    let spans = transcribe.pcm.split(pcm, count, stop)?
+    let parts = provide { tiny.par.Few(THREADS) } {
+        std.tasks.par_map_dynamic(spans, 1) { span =>
+            if stop.load(.Acquire) != 0 { "" } else {
+                e.recognizer.text(pcm[span.0..span.1], lang)
+            }
+        }
+    }
+    transcribe.check_cancelled(stop)?
+    let text = ""
+    for part in parts {
+        if part.is_empty() { continue }
+        if !text.is_empty() { text.push(" ") }
+        text.push(part)
+    }
+    transcribe.Transcript { text, language: e.recognizer.model.langs[lang].code.clone() }
+}

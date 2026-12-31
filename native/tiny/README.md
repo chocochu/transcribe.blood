@@ -1,10 +1,10 @@
 # TinyASR
 
-Runs [TinyASR](https://github.com/dkaraush/tinyasr) packs (`.tzf` or `.tzf.gz`) on up to four CPU threads. [Silero VAD](../silero/README.md) finds the pauses, so `silero-vad.gguf` has to be in the same folder as the pack.
+Runs [TinyASR](https://github.com/dkaraush/tinyasr) packs (`.tzf` or `.tzf.gz`) on the CPU. The model also loads [Silero VAD](../silero/README.md) for live transcription and sentence timing, so `silero-vad.gguf` has to be in the same folder as the pack.
 
 - A pack with several languages needs one of them named (`-l en`). It cannot detect the language.
-- A recording is heard in pieces of at most 20 seconds, cut at pauses. Each piece is a segment with word times in the C API.
-- A sentence the speaker seems not to have finished ends in `...`, as in the original.
+- For files, the CLI and Blood session decode up to four pieces in parallel. Each can use up to four workers from the same CPU pool. The decoder cuts near pauses and raises the volume of sustained quiet speech.
+- `--parity`, live previews and the C API use the sequential sentence decoder. It checks for an endpoint at pauses, limits pieces to 20 seconds and marks unfinished sentences with `...`. The C API reports a segment and word times for each piece.
 - Vocabulary hints and native streaming are unsupported. `--live` transcribes the whole recording again for each preview.
 
 ## Against the original

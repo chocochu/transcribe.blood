@@ -1,7 +1,6 @@
 namespace whisper
 
-// The offline path assigns independent windows to the GPU. An exact
-// tie in energy favors the intended split.
+// The offline path assigns independent windows to the GPU.
 priv const RATE: u64 = transcribe.SAMPLE_RATE
 priv const HOP: u64 = 320
 priv const TARGET: u64 = 24 * RATE
@@ -15,109 +14,16 @@ priv struct Window {
     rows: u32
 }
 
-// Reject silence and steady noise at the 16-bit quantization floor. If
-// even one sample crosses that floor, leave the decision to the model.
-priv fn audible(pcm: [f32]) -> bool {
-    let low = std.f32.MAX
-    let high: f32 = 0.0
-    for i in 0..(pcm.len() + HOP - 1) / HOP {
-        let start = i * HOP
-        let end = std.num.min(start + HOP, pcm.len())
-        let energy: f32 = 0.0
-        for x in pcm[start..end] {
-            if x.abs() > 4.0 / 32768.0 { return true }
-            energy += x * x
-        }
-        if end - start == HOP {
-            low = std.num.min(low, energy)
-            high = std.num.max(high, energy)
-        }
-    }
-    high > 0.0 && high >= 4.0 * low
-}
-
-// Bring up sustained quiet speakers before log-mel flooring loses them.
-// Limit each half-second boundary by both neighboring peaks. Interpolating
-// between those gains cannot clip a sample. Normal speech needs no copy.
-priv fn adjusted(pcm: [f32]) -> Vec<f32> {
-    let step = RATE / 2
-    let gains: Vec<f32> = []
-    let prev: f32 = 0.0
-    let count = (pcm.len() + step - 1) / step
-    for i in 0..count + 1 {
-        let start = std.num.min(i * step, pcm.len())
-        let end = std.num.min(start + step, pcm.len())
-        let peak: f32 = 0.0
-        for x in pcm[start..end] {
-            peak = std.num.max(peak, x.abs())
-            if peak >= 0.0625 { break }
-        }
-        let level = std.num.max(peak, prev)
-        gains.push(if level >= 0.0625 { 1.0 } else { 0.25 / std.num.max(level, 1.0 / 1024.0) })
-        prev = peak
-    }
-    // Leave a single quiet gap between loud words alone.
-    for i in 0..gains.len() {
-        if (i == 0 || gains[i - 1] == 1.0) && (i + 1 == gains.len() || gains[i + 1] == 1.0) {
-            gains[i] = 1.0
-        }
-    }
-    let out: Vec<f32> = []
-    for i in 0..count {
-        if gains[i] == 1.0 && gains[i + 1] == 1.0 { continue }
-        if out.is_empty() { out = pcm.to_vec() }
-        let slope = (gains[i + 1] - gains[i]) / step.to_f32()
-        let offset = i * step
-        for j in 0..std.num.min(step, pcm.len() - offset) {
-            out[offset + j] *= gains[i] + slope * j.to_f32()
-        }
-    }
-    out
-}
-
-priv fn quiet_cut(pcm: [f32], center: u64) -> u64 {
-    // Minimize energy in a 240 ms interval within two seconds of center.
-    // Each 20 ms block contributes to twelve consecutive candidates.
-    let radius = 2 * RATE
-    let first = center - radius - 6 * HOP
-    let ring: [f64; 12] = [0.0; 12]
-    let sum: f64 = 0.0
-    let best = std.f64.MAX
-    let cut = center
-    for block in 0..(2 * radius / HOP + 12) {
-        let start = first + block * HOP
-        let energy: f64 = 0.0
-        for sample in pcm[start..start + HOP] {
-            let x = sample.to_f64()
-            energy += x * x
-        }
-        let slot = block % 12
-        sum += energy - ring[slot]
-        ring[slot] = energy
-        if block < 11 { continue }
-        let point = start - 5 * HOP
-        let closer = (point.to_i64() - center.to_i64()).abs() < (cut.to_i64() - center.to_i64()).abs()
-        if sum < best || (sum == best && closer) { best = sum; cut = point }
-    }
-    cut
-}
-
 priv fn windows(pcm: [f32], stop: Atomic<u32>) -> Vec<Window> fails { transcribe.Error } {
     let result: Vec<Window> = []
     let count = (pcm.len() + TARGET - 1) / TARGET
-    let start: u64 = 0
-    for i in 0..count {
-        transcribe.check_cancelled(stop)?
-        let end = if i + 1 == count { pcm.len() } else {
-            quiet_cut(pcm, (i + 1) * pcm.len() / count / HOP * HOP)
-        }
+    for (start, end) in transcribe.pcm.split(pcm, count, stop)? {
         // Add one second of context and round up to whole attention tiles.
         // Adjacent cuts can move four seconds apart, so this still fits 30 s.
         // Keep at least 19.2 s (60 tiles) of encoder context. Shorter
         // contexts can make the decoder repeat a complete sentence.
         let tiles = std.num.max(60, (end - start + RATE + 16 * HOP - 1) / (16 * HOP))
-        if audible(pcm[start..end]) { result.push(Window { start, end, rows: tiles.to_u32() * 16 }) }
-        start = end
+        result.push(Window { start, end, rows: tiles.to_u32() * 16 })
     }
     result
 }
@@ -163,7 +69,7 @@ priv fn Batch.listen(b: Batch, engine: Engine, encoder: whisperenc.BatchEncoder,
         let w = spans[lane]
         let cmd = engine.gpu.overlap()?
         defer cmd.discard()
-        let louder = adjusted(pcm[w.start..w.end])
+        let louder = transcribe.pcm.adjusted(pcm[w.start..w.end])
         let input = if louder.is_empty() { pcm[w.start..w.end] } else { louder.view_of() }
         let audio = encoder.encode(cmd, engine.file, engine.model, input, w.rows, lane, stop)?
         for i in 0..n.blocks.len() {
@@ -326,7 +232,7 @@ priv fn batched(e: Engine, pcm: [f32], language: str, stop: Atomic<u32>, limit: 
             let w = group[i]
             let h = results[i]
             let part = if retry(h, w.end - w.start) {
-                let louder = adjusted(pcm[w.start..w.end])
+                let louder = transcribe.pcm.adjusted(pcm[w.start..w.end])
                 let input = if louder.is_empty() { pcm[w.start..w.end] } else { louder.view_of() }
                 original(e, input, language, stop)?.text
             } else {

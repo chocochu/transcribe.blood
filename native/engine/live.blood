@@ -40,7 +40,11 @@ priv fn run(mut r: Resident, d: transcribe.Decoder, pcm: [f32], language: str, o
             }
             result.transcript
         }
-        .Tiny(e) => e.run(pcm, language) { d.stop.load(.Acquire) != 0 }?.transcript
+        .Tiny(e) => if offline {
+            e.offline(pcm, language, d.stop)?
+        } else {
+            e.run(pcm, language) { d.stop.load(.Acquire) != 0 }?.transcript
+        }
     }
 }
 

@@ -130,7 +130,7 @@ priv fn resolve(c: Capabilities, language: str) -> str fails { Error } {
 
 /// A single worker owns the model's mutable decoder state. Supplying a
 /// Silero GGUF enables silence filtering for Live dictation only.
-/// Set parity to keep sequential Whisper decoding for offline files.
+/// Set parity to keep the sequential Whisper and TinyASR file decoders.
 pub fn Model.session(mut m: Model, vad: Option<[u8]> = .None, parity: bool = false)
     -> Session needs { Backend, std.sys.Threads } fails { Error } {
     if m.weights.strong_count() != 1 {

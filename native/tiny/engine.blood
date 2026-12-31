@@ -21,7 +21,7 @@ priv fn unpacked(move file: Vec<u8>) -> Vec<u8> fails { transcribe.Error } {
     std.compress.gzip.decompress(file, 256 << 20) catch { _ => fail transcribe.Error { message: "model file: damaged gzip" } }
 }
 
-/// Four threads: more add handover time to steps this short.
+/// Limit parallelism within one layer. Longer files also schedule independent pieces.
 priv const THREADS: u64 = 4
 
 pub fn Engine.new(move pack: Vec<u8>, vad: [u8]) -> Engine needs { std.tasks.Tasks } fails { transcribe.Error } {
@@ -52,6 +52,17 @@ pub fn Engine.capabilities(e: Engine) -> transcribe.Capabilities {
     }
 }
 
+priv fn resolve_language(e: Engine, language: str) -> u64 fails { transcribe.Error } {
+    let r = e.recognizer
+    if language.is_empty() && r.model.langs.len() == 1 { return 0 }
+    if r.language(language) is .Some(lang) { return lang }
+    let known = std.text.join(e.languages(), ", ")
+    let message = if language.is_empty() { "this model needs a language: $known" } else {
+        "unsupported language '$language' for TinyASR ($known)"
+    }
+    fail transcribe.Error { kind: .UnsupportedLanguage, message }
+}
+
 /// `language` may be empty when the pack has only one. Cancelling takes effect between sentences.
 pub fn Engine.run(e: Engine, pcm: [f32], language: str, abort: () -> bool) -> Output needs { std.tasks.Tasks } fails { transcribe.Error } {
     let out = Output {}
@@ -62,17 +73,7 @@ pub fn Engine.run(e: Engine, pcm: [f32], language: str, abort: () -> bool) -> Ou
 /// Keeps the finished sentences in out if cancelled.
 pub fn Engine.run_into(e: Engine, pcm: [f32], language: str, mut out: Output, abort: () -> bool) needs { std.tasks.Tasks } fails { transcribe.Error } {
     let r = e.recognizer
-    let known = std.text.join(e.languages(), ", ")
-    let lang: u64 = 0
-    if language.is_empty() {
-        if r.model.langs.len() > 1 {
-            fail transcribe.Error { kind: .UnsupportedLanguage, message: "this model needs a language: $known" }
-        }
-    } else {
-        lang = r.language(language) ?? fail transcribe.Error {
-            kind: .UnsupportedLanguage, message: "unsupported language '$language' for TinyASR ($known)"
-        }
-    }
+    let lang = resolve_language(e, language)?
     out.transcript.language = r.model.langs[lang].code.clone()
     provide { tiny.par.Few(THREADS) } {
         let s = r.recording(pcm, lang, abort)?

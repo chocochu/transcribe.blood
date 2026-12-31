@@ -69,3 +69,20 @@ test "integer attention stays close to the exact one" {
         for i in 0..t * d { assert (out[i] - want[i]).abs() < 0.03 }
     }
 }
+
+test "offline TinyASR validates language, skips silence and checks cancellation" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let .Some(path) = std.sys.Env.var("TINYASR_PACK") else { return }
+        let .Some(vad) = std.sys.Env.var("SILERO_GGUF") else { return }
+        let bytes = std.sys.Fs.read(path)?
+        let engine = Engine.new(move bytes, std.sys.Fs.read(vad)?)?
+        let stop = std.sync.Atomic.new<u32>(0)
+        let x = Vec.filled<f32>(42 * RATE, 0.0)
+        let lang = engine.languages()[0]
+        let result = engine.offline(x, lang, stop)?
+        assert result.text.is_empty() && result.language == lang
+        assert (try engine.offline(x, "invalid", stop)) is .Err(e) && e.kind == .UnsupportedLanguage
+        stop.store(1, .Release)
+        assert (try engine.offline(x, lang, stop)) is .Err(e) && e.kind == .Cancelled
+    }
+}

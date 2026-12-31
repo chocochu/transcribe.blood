@@ -10,7 +10,7 @@ pub struct Transcribe {
     language: str
     @cli.Command(help: "Replay in real time and print replaceable previews to stderr")
     live: bool
-    @cli.Command(help: "Use the original sequential Whisper decoder for transcribe.cpp parity")
+    @cli.Command(help: "Use sequential decoding for Whisper or sentence detection for TinyASR")
     parity: bool
     @cli.Command(help: "Silero VAD GGUF for --live. Skip recognition if no speech is detected")
     vad: Option<str>
