@@ -131,11 +131,11 @@ struct Piece {
     done: bool
     /// Frames of silence at the end.
     quiet: u64
-    /// When the end was found by listening to all of it: the encoder's rows, how many, the frames
-    /// heard, and where they stop.
+    /// Encoder rows, their count and the original frame indices.
     rows: Vec<f32> = Vec.new()
     n: u64 = 0
     kept: Vec<u64> = Vec.new()
+    /// End of the sound used by the turn detector, or zero for a padded piece.
     heard: u64 = 0
 }
 
@@ -169,7 +169,7 @@ fn Recognizer.piece(r: Recognizer, s: Recording, first: u64) -> Piece needs { st
 }
 
 /// The next sentence or sentences; None at the end.
-pub fn Recognizer.next(r: Recognizer, mut s: Recording) -> Option<Vec<Word>> needs { std.tasks.Tasks } {
+pub fn Recognizer.next(r: Recognizer, mut s: Recording, live: bool = false) -> Option<Vec<Word>> needs { std.tasks.Tasks } {
     let n = s.voiced.len()
     let l = r.model.langs[s.lang]
     loop {
@@ -179,21 +179,24 @@ pub fn Recognizer.next(r: Recognizer, mut s: Recording) -> Option<Vec<Word>> nee
         let p = r.piece(s, first)
         let b = p.end
         let a = if s.cursor.open > s.cursor.before { s.cursor.open - s.cursor.before } else { 0 }
-        let kept = p.kept.clone()
-        let toks = if p.n > 0 { r.model.written(p.rows, p.n, s.lang, BEAM) } else {
+        if p.n == 0 {
             let (x, k) = s.heard(a, b)
-            for _ in 0..20 * FRAME { x.push(0.0) }
-            kept = k
-            r.model.full(x, s.lang, BEAM)
+            let tail = if live { 10u64 } else { 20u64 }
+            for _ in 0..tail * FRAME { x.push(0.0) }
+            p.kept = move k
+            if r.model.encode(x, s.lang) is .Some((rows, count)) {
+                p.rows = move rows
+                p.n = count
+            }
         }
-        if kept.len() == 0 { toks.clear() }
-        for i in 0..toks.len() { toks[i].frame = kept[std.num.min(toks[i].frame, kept.len() - 1)] }
+        let toks = if p.n > 0 && !p.kept.is_empty() { r.model.written(p.rows, p.n, s.lang, BEAM) } else { [] }
+        for i in 0..toks.len() { toks[i].frame = p.kept[std.num.min(toks[i].frame, p.kept.len() - 1)] }
         // words of the part heard before are out already
         let from = s.position() - 0.02
         let ws = Vec.new<tiny.text.Word>()
         for w in tiny.text.words(r.model.pieces, toks, 0.0) { if w.t >= from { ws.push(w.clone()) } }
         let last = ws.len() - (if ws.len() > 0 { 1u64 } else { 0 })
-        if p.n > 0 && ws.len() > 0 { tiny.text.heard_until(mut ws[last], (p.heard * FRAME).to_f64() / RATE.to_f64()) }
+        if p.heard > 0 && ws.len() > 0 { tiny.text.heard_until(mut ws[last], (p.heard * FRAME).to_f64() / RATE.to_f64()) }
         let keep = ws.len()
         let next = b
         let before: u64 = 0
@@ -205,10 +208,16 @@ pub fn Recognizer.next(r: Recognizer, mut s: Recording) -> Option<Vec<Word>> nee
         } else if ws.len() > 0 && p.done {
             if !tiny.text.is_end(ws[last].w, l) { ws[last].w = "${tiny.text.trim_trail(ws[last].w, l)}${l.full_stop}" }
         } else if ws.len() > 0 && b >= n && tiny.text.open_end(ws[last].w, l) {
-            // the sound ends inside the sentence: had the speaker finished?
-            let turn = s.pcm[std.num.max(s.cursor.open, if b > 750 { b - 750 } else { 0 }) * FRAME..b * FRAME].to_vec()
-            for _ in 0..(PAUSE - std.num.min(p.quiet, PAUSE)) * FRAME { turn.push(0.0) }
-            if r.model.finished(turn, s.lang) is .Some(y) { ws[last].w = tiny.text.close(ws[last].w, y > 0.5, l) }
+            // Live dictation already has the padded encoder rows and the text
+            // they produced. The original decoder scores a separate turn.
+            let score = if live {
+                r.model.finished_after(p.rows, p.n, toks)
+            } else {
+                let turn = s.pcm[std.num.max(s.cursor.open, if b > 750 { b - 750 } else { 0 }) * FRAME..b * FRAME].to_vec()
+                for _ in 0..(PAUSE - std.num.min(p.quiet, PAUSE)) * FRAME { turn.push(0.0) }
+                r.model.finished(turn, s.lang)
+            }
+            if score is .Some(y) { ws[last].w = tiny.text.close(ws[last].w, y > 0.5, l) }
         }
         s.cursor.open = std.num.max(next, s.cursor.open + 1)
         s.cursor.before = before
