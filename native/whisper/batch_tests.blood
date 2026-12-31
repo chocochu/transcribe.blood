@@ -171,6 +171,19 @@ test "offline windows prefer pauses and cover all samples within the encoder lim
     assert (try windows(pcm, stop)) is .Err(e) && e.kind is .Cancelled
 }
 
+test "Whisper window joins follow the detected or requested language" {
+    for code in ["zh", "ja", "yue", "th", "lo", "km", "my"] {
+        let out = ""
+        for part in ["", "你好", "世界", "", "New", "York", "。"] { append_window(mut out, part, code) }
+        assert out == "你好世界New York。"
+    }
+    for code in ["", "en", "fr", "ko"] {
+        let out = ""
+        for part in ["déjà", "", "vu"] { append_window(mut out, part, code) }
+        assert out == "déjà vu"
+    }
+}
+
 test "file retries catch early stops and repeated tails without replacing slow speech" {
     let h = Hypothesis { ended: true, ids: [i for i in 0..28u32] }
     assert !retry(h, 13 * RATE, false) && retry(h, 13 * RATE, true)

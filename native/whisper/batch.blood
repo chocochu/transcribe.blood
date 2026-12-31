@@ -268,6 +268,20 @@ priv fn original(e: Engine, pcm: [f32], language: str, stop: Atomic<u32>)
     e.run(pcm, language, stop, mut trace, opts)?.transcript
 }
 
+// A cut is not a word boundary in every language. Keep spaces already
+// emitted within a window, and separate consecutive ASCII words.
+priv fn append_window(mut text: str, part: str, language: str) {
+    if part.is_empty() { return }
+    if !text.is_empty() {
+        let space = match language {
+            "zh" | "yue" | "ja" | "th" | "lo" | "km" | "my" => text.byte(text.len() - 1) < 128 && part.byte(0) < 128
+            _ => true
+        }
+        if space { text.push(" ") }
+    }
+    text.push(part)
+}
+
 priv fn batched(e: Engine, pcm: [f32], language: str, stop: Atomic<u32>, limit: u64)
     -> transcribe.Transcript needs { compute.Api, std.sys.Random } fails { transcribe.Error } {
     let lang = hint(e, language)?
@@ -289,6 +303,7 @@ priv fn batched(e: Engine, pcm: [f32], language: str, stop: Atomic<u32>, limit: 
         let group = spans[base..end]
         b.listen(e, encoder, pcm, group, stop)?
         let results = b.generate(e, group, stop, mut lang, mut detected)?
+        let code = if detected.is_empty() { language } else { detected }
         for i in 0..group.len() {
             transcribe.check_cancelled(stop)?
             let w = group[i]
@@ -296,15 +311,11 @@ priv fn batched(e: Engine, pcm: [f32], language: str, stop: Atomic<u32>, limit: 
             let part = if retry(h, w.end - w.start, spans.len() > 1) {
                 let louder = transcribe.pcm.adjusted(pcm[w.start..w.end])
                 let input = if louder.is_empty() { pcm[w.start..w.end] } else { louder.view_of() }
-                let code = if detected.is_empty() { language } else { detected }
                 original(e, input, code, stop)?.text
             } else {
                 trim(decode(e.model.tokens, h.ids, e.model.hp.eos_token_id))
             }
-            if !part.is_empty() {
-                if !text.is_empty() { text.push(" ") }
-                text.push(part)
-            }
+            append_window(mut text, part, code)
         }
         base = end
     }
