@@ -200,7 +200,7 @@ TRANSCRIBE_LIBRARY="$lib" python3 app.py
 | **Compiled apps** | Create `ln -s libtranscribe.dylib lib/libtranscribe.0.6.dylib` and match `@rpath/libtranscribe.0.6.dylib` ([switch & rollback guide](packaging/INSTALL.md#switch-an-existing-v060-app-and-roll-back)); static clients need rebuilding |
 | **Bindings tested** | [C & Python](bench/tools/compatibility/swap/README.md), [Swift, TypeScript & Rust](bench/tools/compatibility/bindings/README.md) |
 | **Backend & threading** | Metal required, though TinyASR and Parakeet's predictor run on up to 4 CPU threads; batches run serially; Qwen rejects `TRANSCRIBE_KV_TYPE_F32` |
-| **Streaming & timestamps** | Buffered C API streaming on Unified only; Parakeet token times, TinyASR word times, Whisper & Cohere segment times in C API (use `TRANSCRIBE_TIMESTAMPS_NONE` for CLI parity) |
+| **Streaming & timestamps** | Buffered C API streaming on Unified only; Parakeet token times, TinyASR word times, Whisper & Cohere segment times in C API |
 
 ## Embed in Blood
 

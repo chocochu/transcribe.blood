@@ -198,7 +198,7 @@ priv fn swap(mut v: web.View<()>) {
             v.el("tbody") { v =>
                 fact_row(mut v, "Backend", "Local Blood + Metal (no `transcribe.cpp` or `ggml`); TinyASR runs on up to 4 CPU threads; batches run serially")
                 fact_row(mut v, "KV cache & streaming", "Qwen requires default or F16 KV cache; only Unified streams through the C API")
-                fact_row(mut v, "Timestamps", "Parakeet token times, TinyASR word times, Whisper & Cohere segment times (`TRANSCRIBE_TIMESTAMPS_NONE` for CLI parity)")
+                fact_row(mut v, "Timestamps", "Parakeet token times, TinyASR word times, Whisper & Cohere segment times")
                 fact_row(mut v, "Client checks", "33 swap/rollback cases across C, Python, TypeScript, Rust & Swift; upstream Python suite 187 pass / 47 skip / 25 fail (CPU-only or unsupported models), run with 0.1.0")
             }
         }
