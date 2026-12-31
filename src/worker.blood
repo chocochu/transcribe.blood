@@ -23,6 +23,7 @@ priv struct Job {
     pcm: Vec<f32>
     listening: bool
     stream: bool
+    offline: bool
     first: bool
     is_final: bool
 }
@@ -47,7 +48,7 @@ priv fn take_job(mut st: State) -> Option<Job> {
     st.sent = samples
     st.busy = true
     .Some(Job { id: st.id, queued, samples, language: st.language.clone(), pcm, listening: st.listening,
-                stream, first, is_final })
+                stream, offline: st.mode == .Offline, first, is_final })
 }
 
 priv fn signal(decoder: std.sync.Shared<Decoder>, stop: bool) needs { Backend } {
@@ -60,6 +61,8 @@ priv fn signal(decoder: std.sync.Shared<Decoder>, stop: bool) needs { Backend } 
 priv fn infer(decoder: Decoder, job: Job) -> Transcript needs { Backend } fails { Error } {
     if job.stream {
         Backend.stream(decoder, job.pcm, job.language, job.first, job.is_final)?
+    } else if job.offline && !decoder.parity {
+        Backend.offline(decoder, job.pcm, job.language)?
     } else {
         Backend.run(decoder, job.pcm, job.language, job.first, job.is_final)?
     }

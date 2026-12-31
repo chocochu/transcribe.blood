@@ -585,3 +585,25 @@ test "an added sample, a new utterance or a different backend needs a normal fin
         }
     }
 }
+
+priv layer Backend.Files: Backend needs { Backend } {
+    fn offline(_d: Decoder, _pcm: [f32], _language: str) -> Transcript fails { Error } {
+        Transcript { text: "file", language: "" }
+    }
+    ..
+}
+
+test "a one-shot live final and a parity session both use the original decoder" {
+    provide { Backend.Fake, Backend.Files, std.sys.Threads.Live } {
+        let m = Model.open("mix")?
+        defer Model.close(move m)
+        for parity in [false, true] {
+            let s = m.session(.None, parity)?
+            defer Session.close(move s)
+            let _ = s.begin("en", .Live)?
+            assert s.finish([0.2])?.text == "en/1"
+            let text = s.transcribe([0.2])?.text
+            assert text == (if parity { "/1" } else { "file" })
+        }
+    }
+}
