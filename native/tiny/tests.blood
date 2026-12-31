@@ -130,6 +130,21 @@ test "a quiet speaker reaches the live detector across packet boundaries" {
     assert all[all.len() - 1] == x[x.len() - 1] * 32.0 && x[x.len() - 1] == -0.001
 }
 
+test "only quiet live pieces use one bounded gain without changing the recording" {
+    let s = Recording { lang: 0, pcm: Vec.filled<f32>(2 * FRAME, 0.001), voiced: [true, true] }
+    let (old, _) = s.heard(0, 2)
+    assert old.view_of().eq(s.pcm)
+    s.live = true
+    let (faint, _) = s.heard(0, 2)
+    assert faint[0] == 32.0 * s.pcm[0] && s.pcm[0] == 0.001
+    s.pcm[FRAME] = -0.03125
+    let (quiet, _) = s.heard(0, 2)
+    assert quiet[0] == 8.0 * s.pcm[0] && quiet[FRAME] == -0.25
+    s.pcm[FRAME] = -0.0625
+    let (normal, _) = s.heard(0, 2)
+    assert normal.view_of().eq(s.pcm)
+}
+
 test "TinyASR live keeps the final text across pauses, irregular packets and a partial last frame" {
     assert refresh_at(0, 40, 0, true) is .None
     assert refresh_at(4, 4, 0, false) is .None

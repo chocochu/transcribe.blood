@@ -16,6 +16,9 @@ const SILENCE: u64 = 75
 const PAUSE: u64 = 6
 /// Texts the search keeps at once, as the authors set it.
 const BEAM: u64 = 4
+/// Below this peak, bring up quiet live speech by at most 32 times.
+const QUIET_PEAK: f32 = 0.0625
+const MAX_GAIN: f32 = 32.0
 
 pub struct Word {
     pub text: str
@@ -73,16 +76,16 @@ pub fn Recognizer.recording(r: Recognizer, pcm: [f32], lang: u64, abort: () -> b
 
 // The detector can miss a quiet speaker after a loud one. Follow the
 // peak in 40 ms frames so packet boundaries never affect the gain.
-// The previous peak halves in about 160 ms. Keep the original PCM for ASR.
+// The previous peak halves in about 160 ms. Keep the original PCM intact.
 priv fn detector_input(pcm: [f32], mut peak: f32) -> Vec<f32> {
     let out: Vec<f32> = []
     for i in 0..pcm.len() / FRAME {
         let at = i * FRAME
         peak *= 0.84
         for x in pcm[at..at + FRAME] { peak = std.num.max(peak, x.abs()) }
-        if peak == 0.0 || peak >= 0.0625 { continue }
+        if peak == 0.0 || peak >= QUIET_PEAK { continue }
         if out.is_empty() { out = pcm.to_vec() }
-        let gain = 0.0625 / std.num.max(peak, 1.0 / 512.0)
+        let gain = QUIET_PEAK / std.num.max(peak, QUIET_PEAK / MAX_GAIN)
         for j in at..at + FRAME { out[j] *= gain }
     }
     out
@@ -120,6 +123,19 @@ fn Recording.label(mut s: Recording, r: Recognizer, mut detector: silero.Stream,
 /// Seconds of the recording that are done.
 pub fn Recording.position(s: Recording) -> f64 { (s.cursor.open * FRAME).to_f64() / RATE.to_f64() }
 
+// The encoder needs one level for the whole piece. Frame-by-frame
+// gain can make a soft consonant as loud as the following vowel.
+priv fn lift_quiet(mut x: [f32]) {
+    let peak: f32 = 0.0
+    for v in x {
+        peak = std.num.max(peak, v.abs())
+        if peak >= QUIET_PEAK { return }
+    }
+    if peak == 0.0 { return }
+    let gain = 0.25 / std.num.max(peak, 0.25 / MAX_GAIN)
+    for i in 0..x.len() { x[i] *= gain }
+}
+
 /// Frames `a..b` as the model hears them: silence before the first speech cut to a second, longer
 /// pauses to 0.8 s on each side. Returns the sound and which frames were kept.
 fn Recording.heard(s: Recording, a: u64, b: u64) -> (Vec<f32>, Vec<u64>) {
@@ -143,6 +159,7 @@ fn Recording.heard(s: Recording, a: u64, b: u64) -> (Vec<f32>, Vec<u64>) {
     }
     let x = Vec.with_capacity<f32>(kept.len() * FRAME + 20 * FRAME)
     for k in kept { tiny.num.append(mut x, s.pcm[k * FRAME..(k + 1) * FRAME]) }
+    if s.live { lift_quiet(mut x) }
     (x, kept)
 }
 
