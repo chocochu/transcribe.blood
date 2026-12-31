@@ -117,6 +117,19 @@ test "live previews wait for agreement and never split a UTF-8 character" {
     assert text == "明天"
 }
 
+test "a quiet speaker reaches the live detector across packet boundaries" {
+    let x = Vec.filled<f32>(32 * FRAME, -0.001)
+    x[0] = 0.25
+    let peak: f32 = 0.0
+    let all = detector_input(x, mut peak)
+    let split: f32 = 0.0
+    assert detector_input(x[..FRAME], mut split).is_empty()
+    let rest = detector_input(x[FRAME..], mut split)
+    assert rest.view_of().eq(all[FRAME..]) && peak == split
+    assert all[0] == 0.25 && all[FRAME] == x[FRAME]
+    assert all[all.len() - 1] == x[x.len() - 1] * 32.0 && x[x.len() - 1] == -0.001
+}
+
 test "TinyASR live keeps the final text across pauses, irregular packets and a partial last frame" {
     assert refresh_at(0, 40, 0, true) is .None
     assert refresh_at(4, 4, 0, false) is .None
@@ -139,6 +152,10 @@ test "TinyASR live keeps the final text across pauses, irregular packets and a p
         let whole = e.start_live("en")?
         let expected = e.feed(mut whole, file, true, stop)?
         assert !expected.text.is_empty()
+        let faint = [v / 500.0 for v in pcm]
+        let soft = e.start_live("en")?
+        assert !e.feed(mut soft, faint, true, stop)?.text.is_empty()
+        assert soft.recording.pcm[..faint.len()].eq(faint)
         let s = e.start_live("en")?
         let start: u64 = 0
         for end in [37u64, FRAME + 17, stride + 73, file.len() - 37] {

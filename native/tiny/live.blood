@@ -13,7 +13,7 @@ pub struct Live {
 }
 
 pub fn Engine.start_live(e: Engine, language: str) -> Live fails { transcribe.Error } {
-    Live { recording: Recording { lang: resolve_language(e, language)?, pcm: [], voiced: [] } }
+    Live { recording: Recording { lang: resolve_language(e, language)?, pcm: [], voiced: [], live: true } }
 }
 
 // Read through the latest speech plus at most two quiet frames. If a
@@ -26,7 +26,7 @@ priv fn Recording.refresh(mut s: Recording, r: Recognizer, end: u64, mut prefix:
     let text = prefix.clone()
     loop {
         transcribe.check_cancelled(stop)?
-        let words = r.next(mut s, true) ?? break
+        let words = r.next(mut s) ?? break
         if !text.is_empty() { text.push(" ") }
         text.push(joined(words))
         if s.cursor.open + PAUSE < end {

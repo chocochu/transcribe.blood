@@ -49,6 +49,8 @@ pub struct Recording {
     pcm: Vec<f32>
     voiced: Vec<bool>
     cursor: Cursor = Cursor {}
+    live: bool = false
+    peak: f32 = 0.0
 }
 
 // Live decoding can revisit an unfinished sentence while keeping the
@@ -69,6 +71,23 @@ pub fn Recognizer.recording(r: Recognizer, pcm: [f32], lang: u64, abort: () -> b
     s
 }
 
+// The detector can miss a quiet speaker after a loud one. Follow the
+// peak in 40 ms frames so packet boundaries never affect the gain.
+// The previous peak halves in about 160 ms. Keep the original PCM for ASR.
+priv fn detector_input(pcm: [f32], mut peak: f32) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for i in 0..pcm.len() / FRAME {
+        let at = i * FRAME
+        peak *= 0.84
+        for x in pcm[at..at + FRAME] { peak = std.num.max(peak, x.abs()) }
+        if peak == 0.0 || peak >= 0.0625 { continue }
+        if out.is_empty() { out = pcm.to_vec() }
+        let gain = 0.0625 / std.num.max(peak, 1.0 / 512.0)
+        for j in at..at + FRAME { out[j] *= gain }
+    }
+    out
+}
+
 // A complete 40 ms label depends only on 32 ms Silero frames that
 // have ended by that point. Pad a partial frame only at release.
 fn Recording.label(mut s: Recording, r: Recognizer, mut detector: silero.Stream, final: bool, abort: () -> bool)
@@ -79,7 +98,10 @@ fn Recording.label(mut s: Recording, r: Recognizer, mut detector: silero.Stream,
     }
     let start = s.voiced.len()
     let end = s.pcm.len() / FRAME
-    let data = detector.process(r.vad, s.pcm[start * FRAME..end * FRAME], .Feed, abort)?
+    let raw = s.pcm[start * FRAME..end * FRAME]
+    let boosted = if s.live { detector_input(raw, mut s.peak) } else { [] }
+    let input = if boosted.is_empty() { raw } else { boosted.view_of() }
+    let data = detector.process(r.vad, input, .Feed, abort)?
     let on = start > 0 && s.voiced[start - 1]
     let next: u64 = 0
     let last: u64 = 0
@@ -169,7 +191,7 @@ fn Recognizer.piece(r: Recognizer, s: Recording, first: u64) -> Piece needs { st
 }
 
 /// The next sentence or sentences; None at the end.
-pub fn Recognizer.next(r: Recognizer, mut s: Recording, live: bool = false) -> Option<Vec<Word>> needs { std.tasks.Tasks } {
+pub fn Recognizer.next(r: Recognizer, mut s: Recording) -> Option<Vec<Word>> needs { std.tasks.Tasks } {
     let n = s.voiced.len()
     let l = r.model.langs[s.lang]
     loop {
@@ -181,7 +203,7 @@ pub fn Recognizer.next(r: Recognizer, mut s: Recording, live: bool = false) -> O
         let a = if s.cursor.open > s.cursor.before { s.cursor.open - s.cursor.before } else { 0 }
         if p.n == 0 {
             let (x, k) = s.heard(a, b)
-            let tail = if live { 10u64 } else { 20u64 }
+            let tail = if s.live { 10u64 } else { 20u64 }
             for _ in 0..tail * FRAME { x.push(0.0) }
             p.kept = move k
             if r.model.encode(x, s.lang) is .Some((rows, count)) {
@@ -210,7 +232,7 @@ pub fn Recognizer.next(r: Recognizer, mut s: Recording, live: bool = false) -> O
         } else if ws.len() > 0 && b >= n && tiny.text.open_end(ws[last].w, l) {
             // Live dictation already has the padded encoder rows and the text
             // they produced. The original decoder scores a separate turn.
-            let score = if live {
+            let score = if s.live {
                 r.model.finished_after(p.rows, p.n, toks)
             } else {
                 let turn = s.pcm[std.num.max(s.cursor.open, if b > 750 { b - 750 } else { 0 }) * FRAME..b * FRAME].to_vec()
