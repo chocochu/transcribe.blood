@@ -17,6 +17,10 @@ priv fn hint(e: Engine, language: str) -> u32 fails { transcribe.Error } {
 priv fn detect(e: Engine, s: Graph, audio: compute.Buf, stop: Atomic<u32>) -> (u32, str)
     needs { compute.Api } fails { transcribe.Error } {
     let _ = forward(s, e.net, [e.model.hp.decoder_start_token_id], 0, 0, stop, false, .Some(audio))?
+    language_result(e, s)?
+}
+
+priv fn language_result(e: Engine, s: Graph) -> (u32, str) needs { compute.Api } fails { transcribe.Error } {
     if e.language_ids.is_empty() { fail transcribe.Error { message: "Whisper language detection failed" } }
     let lo = e.lang_lo
     let logits = Vec.filled<f32>((e.lang_hi - lo + 1).to_u64(), 0.0)

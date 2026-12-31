@@ -5,7 +5,10 @@ priv const RATE: u64 = transcribe.SAMPLE_RATE
 priv const HOP: u64 = 320
 priv const TARGET: u64 = 24 * RATE
 priv const BATCH: u64 = 24
-priv const HISTORY: u32 = 257
+// Up to three forced tokens precede the no-timestamps token. Each of
+// 256 predictions consumes one input position, starting with that token.
+priv const PREDICTIONS: u32 = 256
+priv const HISTORY: u32 = 3 + PREDICTIONS
 
 @derive(Copy)
 priv struct Window {
@@ -87,8 +90,9 @@ priv fn Batch.listen(b: Batch, engine: Engine, encoder: whisperenc.BatchEncoder,
 }
 
 // Rows are different windows at one position, so every row gets the same
-// positional embedding. The two forced prompt tokens go through this path too.
-priv fn Batch.step(b: Batch, cmd: compute.Enc, n: Network, width: u64, rows: u32, past: u32, slot: u32)
+// positional embedding. Forced prompt tokens go through this path too.
+priv fn Batch.step(b: Batch, cmd: compute.Enc, n: Network, width: u64, rows: u32,
+                   past: u32, slot: u32, output: bool = true)
     needs { compute.Api } fails { transcribe.Error } {
     let s = b.graph
     let ids = s.ids.view(slot.to_u64() * rows.to_u64() * 4)
@@ -119,7 +123,7 @@ priv fn Batch.step(b: Batch, cmd: compute.Enc, n: Network, width: u64, rows: u32
         project(n, cmd, block.down.weight, s.hidden.view(), s.delta.view(), rows)?
         pending = .Some(block.down.bias)
     }
-    if past > 0 {
+    if output {
         norm_step(s, cmd, n, n.norm, rows, pending)?
         project(n, cmd, n.embedding, s.norm.view(), s.logits.view(), rows)?
     }
@@ -131,7 +135,37 @@ priv struct Hypothesis {
     ended: bool = false
 }
 
-priv fn Batch.generate(b: Batch, engine: Engine, spans: [Window], stop: Atomic<u32>)
+// Write the forced prefix in time-major order. For automatic language
+// detection, run the start token once with the full vocabulary. The first
+// audible window chooses the language for the file. All rows can keep the
+// start token in their caches, so return the next position to evaluate.
+priv fn Batch.prompt(b: Batch, e: Engine, count: u64, mut lang: u32, mut detected: str)
+    -> u32 needs { compute.Api } fails { transcribe.Error } {
+    let hp = e.model.hp
+    let ids = std.bytes.Bytes.with_capacity(12 * count)
+    for _ in 0..count { ids.push_u32_le(hp.decoder_start_token_id) }
+    let first: u32 = 0
+    if hp.cap_lang_detect {
+        if lang == std.u32.MAX {
+            b.graph.ids.write(0, ids)?
+            let cmd = e.gpu.begin()?
+            defer cmd.discard()
+            b.step(cmd, e.net, count, count.to_u32(), 0, 0)?
+            let _ = cmd.submit()?
+            let (id, code) = language_result(e, b.graph)?
+            lang = id
+            detected = move code
+            first = 1
+        }
+        for _ in 0..count { ids.push_u32_le(lang) }
+        for _ in 0..count { ids.push_u32_le(hp.transcribe_token_id) }
+    }
+    b.graph.ids.write(0, ids)?
+    first
+}
+
+priv fn Batch.generate(b: Batch, engine: Engine, spans: [Window], stop: Atomic<u32>,
+                       mut lang: u32, mut detected: str)
     -> Vec<Hypothesis> needs { compute.Api } fails { transcribe.Error } {
     let hp = engine.model.hp
     let n = engine.net
@@ -141,19 +175,17 @@ priv fn Batch.generate(b: Batch, engine: Engine, spans: [Window], stop: Atomic<u
     n.embedding.dims[1] = hp.eos_token_id + 1
     let s = b.graph
     let count = spans.len()
+    let prefix: u32 = if hp.cap_lang_detect { 3 } else { 1 }
     let result: Vec<Hypothesis> = [Hypothesis {} for _ in 0..count]
     let tokens = Vec.filled<u8>(16 * count, 0)
     let scores = Vec.filled<f32>(4 * count, 0.0)
     // Compact the inputs after EOS without moving a window's attention
-    // cache. The first two rows and four generated rows fit the prompt buffer.
-    for turn in 0..64u32 {
+    // cache. The longest prompt and four generated rows fit the ID buffer.
+    for turn in 0..PREDICTIONS / 4 {
         transcribe.check_cancelled(stop)?
         let live: Vec<u64> = []
         let map = std.bytes.Bytes.with_capacity(8 * count)
-        let input = std.bytes.Bytes.with_capacity(8 * count)
-        if turn == 0 {
-            for _ in 0..count { input.push_u32_le(hp.decoder_start_token_id) }
-        }
+        let input = std.bytes.Bytes.with_capacity(4 * count)
         for i in 0..count {
             if result[i].ended { continue }
             map.push_u32_le(i.to_u32())
@@ -167,20 +199,22 @@ priv fn Batch.generate(b: Batch, engine: Engine, spans: [Window], stop: Atomic<u
         let rows = size.to_u32()
         let stride = 4 * size
         b.lanes.write(0, map)?
-        s.ids.write(if turn == 0 { 0 } else { stride }, input)?
+        let offset = prefix.to_u64() * stride
+        let first = if turn == 0 { b.prompt(engine, count, mut lang, mut detected)? } else { prefix }
+        s.ids.write(offset, input)?
         let cmd = engine.gpu.begin()?
         defer cmd.discard()
-        if turn == 0 { b.step(cmd, n, count, rows, 0, 0)? }
+        for i in first..prefix { b.step(cmd, n, count, rows, i, i, false)? }
         for j in 0..4u32 {
-            let past = 1 + turn * 4 + j
-            b.step(cmd, n, count, rows, past, j + 1)?
-            let mask = if past == 1 { s.begin_suppress } else { s.suppress }
+            let past = prefix + turn * 4 + j
+            b.step(cmd, n, count, rows, past, j + prefix)?
+            let mask = if past == prefix { s.begin_suppress } else { s.suppress }
             let row = j.to_u64() * stride
-            cmd.whisper_batch_pick(s.logits.view(), mask.view(), s.ids.view(2 * stride + row), b.scores.view(row),
+            cmd.whisper_batch_pick(s.logits.view(), mask.view(), s.ids.view(offset + stride + row), b.scores.view(row),
                                    n.embedding.dims[1], hp.eos_token_id, rows)?
         }
         let _ = cmd.submit()?
-        s.ids.read(2 * stride, mut tokens[..4 * stride])?
+        s.ids.read(offset + stride, mut tokens[..4 * stride])?
         b.scores.read_f32(0, mut scores[..4 * size])?
         for k in 0..4 * size {
             let lane = live[k % size]
@@ -226,6 +260,8 @@ priv fn original(e: Engine, pcm: [f32], language: str, stop: Atomic<u32>)
 
 priv fn batched(e: Engine, pcm: [f32], language: str, stop: Atomic<u32>, limit: u64)
     -> transcribe.Transcript needs { compute.Api, std.sys.Random } fails { transcribe.Error } {
+    let lang = hint(e, language)?
+    let detected = ""
     let spans = windows(pcm, stop)?
     if spans.is_empty() { return transcribe.Transcript { text: "", language: "" } }
     let width = std.num.min(spans.len(), limit)
@@ -242,7 +278,7 @@ priv fn batched(e: Engine, pcm: [f32], language: str, stop: Atomic<u32>, limit: 
         let end = std.num.min(base + width, spans.len())
         let group = spans[base..end]
         b.listen(e, encoder, pcm, group, stop)?
-        let results = b.generate(e, group, stop)?
+        let results = b.generate(e, group, stop, mut lang, mut detected)?
         for i in 0..group.len() {
             transcribe.check_cancelled(stop)?
             let w = group[i]
@@ -250,7 +286,8 @@ priv fn batched(e: Engine, pcm: [f32], language: str, stop: Atomic<u32>, limit: 
             let part = if retry(h, w.end - w.start, spans.len() > 1) {
                 let louder = transcribe.pcm.adjusted(pcm[w.start..w.end])
                 let input = if louder.is_empty() { pcm[w.start..w.end] } else { louder.view_of() }
-                original(e, input, language, stop)?.text
+                let code = if detected.is_empty() { language } else { detected }
+                original(e, input, code, stop)?.text
             } else {
                 trim(decode(e.model.tokens, h.ids, e.model.hp.eos_token_id))
             }
@@ -261,19 +298,18 @@ priv fn batched(e: Engine, pcm: [f32], language: str, stop: Atomic<u32>, limit: 
         }
         base = end
     }
-    transcribe.Transcript { text, language: "" }
+    transcribe.Transcript { text, language: move detected }
 }
 
-/// Text-only file decoding. The timestamped and multilingual APIs keep the
-/// sequential path, as do checkpoints without F16 weights.
+/// Text-only file decoding. Timestamped requests use the sequential
+/// path, as do models outside the supported Metal layouts.
 pub fn Engine.offline(e: Engine, pcm: [f32], language: str, stop: Atomic<u32>, parity: bool = false)
     -> transcribe.Transcript needs { compute.Api, std.sys.Random } fails { transcribe.Error } {
     let n = e.net
     let hp = e.model.hp
-    if !parity && std.os.target() is .MacOs && !pcm.is_empty() && !hp.cap_lang_detect &&
-        hp.cap_timestamps && n.window >= HISTORY && n.frames == 1500 && n.embedding.ggml_type == 1 {
+    if !parity && std.os.target() is .MacOs && !pcm.is_empty() &&
+        hp.cap_timestamps && n.window >= HISTORY && n.frames == 1500 && (n.embedding.ggml_type == 1 || n.embedding.ggml_type == 8) {
         transcribe.check_cancelled(stop)?
-        let _ = hint(e, language)?
         let bytes = n.width.to_u64() * (4 * HISTORY.to_u64() + 68 * n.frames.to_u64() / 64) * n.blocks.len()
         let width = std.num.min(BATCH, 640 * 1024 * 1024 / bytes)
         if width >= 2 {

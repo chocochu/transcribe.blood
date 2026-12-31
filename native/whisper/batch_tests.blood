@@ -163,3 +163,37 @@ test "file retries catch early stops and repeated tails without replacing slow s
     h.ended = false
     assert retry(h, 18 * RATE, true)
 }
+
+priv fn open_multilingual(path: str) -> Engine needs { compute.Api } fails { transcribe.Error } {
+    let g = compute.Gpu.open()?
+    errdefer g.close()
+    let size: u64 = 0
+    let file = g.map_file(path, mut size)?
+    errdefer file.free()
+    Engine.init(g, file, whisperenc.open(g, file, size)?)?
+}
+
+// Optional pinned multilingual model and FLEURS recording from the parity fixtures.
+test "a Whisper file detects language once and reuses the prompt across batches" {
+    provide { compute.Api, std.sys.SystemFs, std.sys.SystemEnv, std.sys.Random.Fixed } {
+        if !(std.os.target() is .MacOs) { return }
+        let .Some(path) = std.sys.Env.var("WHISPER_GGUF") else { return }
+        let clip = ".bench/references/tdt/pcm/fleurs-es.f32"
+        if !std.sys.Fs.exists(clip)? { return }
+        let e = open_multilingual(path)?
+        defer Engine.close(move e)
+        let bytes = std.sys.Fs.read(clip)?
+        let pcm = [std.f32.from_bits(std.bytes.load_u32_le(bytes, 4 * i)) for i in 0..bytes.len() / 4]
+        let stop = Atomic.new(0u32)
+        let auto = e.offline(pcm, "", stop)?
+        let fixed = e.offline(pcm, "es", stop)?
+        assert auto.language == "es" && !auto.text.is_empty()
+        assert fixed.text == auto.text && fixed.language.is_empty()
+        assert (try e.offline(pcm, "invalid", stop)) is .Err(err) && err.kind == .UnsupportedLanguage
+        assert !pcm.is_empty()
+        let repeated = pcm.clone()
+        while repeated.len() <= TARGET { repeated.append_copy(pcm) }
+        let output = batched(e, repeated, "", stop, 1)?
+        assert output.language == "es" && output.text.len() > auto.text.len()
+    }
+}
