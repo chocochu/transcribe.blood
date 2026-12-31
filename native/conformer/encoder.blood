@@ -112,6 +112,7 @@ pub struct Tables {
     priv bn: compute.Buf
     // Every shorter table is the middle of this one.
     priv positions: compute.Buf
+    priv bank: Option<compute.Buf>
     priv radius: u32
 }
 
@@ -121,12 +122,42 @@ pub fn Tables.init(g: compute.Gpu, file: compute.Buf, model: weights.Parakeet) -
     errdefer bn.free()
     let radius = std.num.min(TABLE_RADIUS, std.num.min(model.hp.enc_pos_emb_max_len, MAX_ROWS) - 1)
     let table = positions(radius + 1, model.hp.enc_d_model, Atomic.new(0u32))?
-    Tables { bn, positions: upload(g, table)?, radius }
+    let input = upload(g, table)?
+    errdefer input.free()
+    let bank = project_positions(g, file, model, input, 2 * radius + 1)?
+    Tables { bn, positions: input, radius, bank }
 }
 
 pub fn Tables.free(t: Tables) needs { compute.Api } {
+    if t.bank is .Some(b) { b.free() }
     t.positions.free()
     t.bn.free()
+}
+
+// Every TDT window uses the same relative positions and projection
+// weights. Project once per layer, then select centered rows at inference.
+priv fn project_positions(g: compute.Gpu, file: compute.Buf, model: weights.Parakeet, input: compute.Buf, count: u32)
+    -> Option<compute.Buf> needs { compute.Api } fails { transcribe.Error } {
+    if !(std.os.target() is .MacOs) || !model.is_tdt() || count <= 16 { return .None }
+    let layers = model.hp.enc_n_layers
+    let stride = 4 * count.to_u64() * model.hp.enc_d_model.to_u64()
+    if stride > (64 * 1024 * 1024) / layers.to_u64() { return .None }
+    let bank = g.buffer(stride * layers.to_u64()) catch {
+        err => {
+            if err.kind == .OutOfMemory { return .None }
+            fail err
+        }
+    }
+    errdefer bank.free()
+    let e = g.overlap()?
+    defer e.discard()
+    for i in 0..layers {
+        let w = model.tensor("enc.blocks.$i.attn.linear_pos.weight")?
+        if i != 0 { e.independent() }
+        product(e, file, w, input.view(), bank.view(i.to_u64() * stride), count)?
+    }
+    let _ = e.submit()?
+    .Some(bank)
 }
 
 // Compute the two float coefficients per channel with the same rounding as
@@ -170,6 +201,8 @@ priv struct Encoder {
     priv work: compute.Buf
     priv positions: compute.View
     priv projected: compute.Buf
+    priv projection_stride: u64
+    priv projection_offset: u64
     priv qkv: compute.Buf
     priv scores: compute.Buf
     priv head_batch: u32
@@ -230,7 +263,7 @@ priv fn Encoder.convolution(s: Encoder, e: compute.Enc, model: weights.Parakeet,
 
 // Project the two query biases independently. The content branch attends
 // to K/V, the position branch to the visible relative offsets per head.
-priv fn Encoder.attention(s: Encoder, e: compute.Enc, model: weights.Parakeet, prefix: str)
+priv fn Encoder.attention(s: Encoder, e: compute.Enc, model: weights.Parakeet, prefix: str, layer: u32)
     needs { compute.Api } fails { transcribe.Error } {
     s.norm(e, model, "$prefix.norm_attn")?
     let p = "$prefix.attn"
@@ -245,8 +278,11 @@ priv fn Encoder.attention(s: Encoder, e: compute.Enc, model: weights.Parakeet, p
         if i != 0 { e.independent() }
         product(e, s.file, w, s.tmp.view(), s.work.view(i * plane), rows)?
     }
-    e.independent()
-    product(e, s.file, model.tensor("$p.linear_pos.weight")?, s.positions, s.projected.view(), count)?
+    let projected = s.projected.view(s.projection_offset + layer.to_u64() * s.projection_stride)
+    if s.projection_stride == 0 {
+        e.independent()
+        product(e, s.file, model.tensor("$p.linear_pos.weight")?, s.positions, projected, count)?
+    }
     let padded = (rows + 7) / 8 * 8
     let kv_kind = model.tensor("$p.linear_k.weight")?.ggml_type
     e.conformer_qkv(s.work.view(), s.block_bias(model, "$p.linear_q")?,
@@ -256,7 +292,7 @@ priv fn Encoder.attention(s: Encoder, e: compute.Enc, model: weights.Parakeet, p
     let small = rows <= 16 || count < 16
     if small {
         // The first plane receives attention results.
-        e.conformer_positions(s.projected.view(), s.work.view(2 * plane), heads, count)?
+        e.conformer_positions(projected, s.work.view(2 * plane), heads, count)?
     }
     let start: u32 = 0
     while start < heads {
@@ -271,7 +307,7 @@ priv fn Encoder.attention(s: Encoder, e: compute.Enc, model: weights.Parakeet, p
                 e.matmul(r, 0, q, y, 128, count, rows)?
             }
         } else {
-            e.conformer_relative(s.projected.view(), s.tmp.view(), s.scores.view(), rows, d, start, batch, count)?
+            e.conformer_relative(projected, s.tmp.view(), s.scores.view(), rows, d, start, batch, count)?
         }
         e.conformer_attention(s.qkv.view(), s.scores.view(), s.work.view(), s.t.rows, d, start, batch,
                               s.t.valid, s.window.left, s.window.chunk, s.window.right, s.t.radius)?
@@ -309,7 +345,7 @@ priv fn Encoder.run(mut s: Encoder, g: compute.Gpu, model: weights.Parakeet, sto
                     }
                     s.feed_forward(e, model, p, "ff1")?
                 }
-                if !inspect || part == 1 { s.attention(e, model, p)? }
+                if !inspect || part == 1 { s.attention(e, model, p, i)? }
                 if !inspect || part == 2 { s.convolution(e, model, p, i)? }
                 if !inspect || part == 3 { s.feed_forward(e, model, p, "ff2")? }
                 if !inspect || part == 4 {
@@ -385,15 +421,24 @@ pub fn encode(g: compute.Gpu, file: compute.Buf, model: weights.Parakeet, tables
     defer work.free()
     let qkv = g.buffer(3 * 4 * ((t.rows + 7) / 8 * 8).to_u64() * d.to_u64())?
     defer qkv.free()
-    let projected = g.buffer(4 * count.to_u64() * d.to_u64())?
-    defer projected.free()
+    // The short matrix-vector kernel rounds differently from a long
+    // projection. Keep its original reduction order on tiny tables.
+    let (projected, stride, offset) = if tables.bank is .Some(bank) && count > 16 && t.radius <= tables.radius {
+        (bank, 4 * (2 * tables.radius + 1).to_u64() * d.to_u64(), at)
+    } else {
+        (g.buffer(4 * count.to_u64() * d.to_u64())?, 0u64, 0u64)
+    }
+    defer { if stride == 0 { projected.free() } }
     // Keep small requests together. For long requests reuse the relative
     // score buffer across heads instead of materializing all of them.
     let per_head = t.rows.to_u64() * (2 * t.radius + 1).to_u64() * 4
     let batch = std.num.min(hp.enc_n_heads, std.num.max(1, (64 * 1024 * 1024 / per_head).to_u32()))
     let scores = g.buffer(batch.to_u64() * per_head)?
     defer scores.free()
-    let encoder = Encoder { file, t, window, state, tmp, work, positions: table.view(at), projected, qkv, scores, head_batch: batch, bn: tables.bn }
+    let encoder = Encoder {
+        file, t, window, state, tmp, work, positions: table.view(at), projected
+        projection_stride: stride, projection_offset: offset, qkv, scores, head_batch: batch, bn: tables.bn
+    }
     encoder.run(g, model, stop, mut trace)?
     transcribe.check_cancelled(stop)?
     let result = read(encoder.state, n)?
