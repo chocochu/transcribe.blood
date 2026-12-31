@@ -56,7 +56,9 @@ priv fn positions(rows: u32, width: u32, stop: Atomic<u32>) -> Vec<f32>
     for p in 0..=zero {
         transcribe.check_cancelled(stop)?
         for k in 0..d / 2 {
-            let (sin, cos) = std.f32.sin_cos(p.to_f32() * rates[k])
+            let angle = p.to_f32() * rates[k]
+            let sin = compute.Api.sinf(angle)
+            let cos = compute.Api.cosf(angle)
             let a = (zero - p) * d + 2 * k
             let b = (zero + p) * d + 2 * k
             table[b] = -sin

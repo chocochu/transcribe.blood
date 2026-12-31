@@ -4,7 +4,7 @@ Package {
     test_caps: [.Fs, .Env, .Stdio]
     deps: [Dep { name: "transcribe" }]
     ffi: Ffi {
-        symbols: ["asr_*", "logf", "expf", "tanhf"]
+        symbols: ["asr_*", "logf", "expf", "tanhf", "sinf", "cosf"]
         macos: Link {
             c_sources: ["metal/bridge.m"]
             include_dirs: ["metal"]
