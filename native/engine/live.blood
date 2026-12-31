@@ -24,11 +24,7 @@ priv fn run(mut r: Resident, d: transcribe.Decoder, pcm: [f32], language: str, f
             e.run(pcm, language, d.stop, mut trace, mut r.preview, is_final)?.transcript
         }
         .Parakeet(e) => e.run(pcm, d.stop, mut trace)?.transcript
-        .Whisper(e) => {
-            // As in transcribe.cpp. Without timestamps Whisper can repeat itself on long recordings.
-            let options = whisper.Options { timestamps: e.model.hp.cap_timestamps }
-            e.run(pcm, language, d.stop, mut trace, options)?.transcript
-        }
+        .Whisper(e) => e.offline(pcm, language, d.stop, d.parity || !first || !is_final)?
         .Cohere(e) => {
             let result = e.run(pcm, language, d.stop, mut trace)?
             if result.truncated {

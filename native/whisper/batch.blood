@@ -1,0 +1,284 @@
+namespace whisper
+
+// The offline path assigns independent windows to the GPU. Keep every
+// sample, including quiet speech. An exact tie favors the intended split.
+priv const RATE: u64 = transcribe.SAMPLE_RATE
+priv const HOP: u64 = 320
+priv const TARGET: u64 = 24 * RATE
+priv const BATCH: u64 = 24
+priv const HISTORY: u32 = 257
+
+@derive(Copy)
+priv struct Window {
+    start: u64
+    end: u64
+    rows: u32
+}
+
+priv fn quiet_cut(pcm: [f32], center: u64) -> u64 {
+    // Minimize energy in a 240 ms interval within two seconds of center.
+    // Each 20 ms block contributes to twelve consecutive candidates.
+    let radius = 2 * RATE
+    let first = center - radius - 6 * HOP
+    let ring: [f64; 12] = [0.0; 12]
+    let sum: f64 = 0.0
+    let best = std.f64.MAX
+    let cut = center
+    for block in 0..(2 * radius / HOP + 12) {
+        let start = first + block * HOP
+        let energy: f64 = 0.0
+        for sample in pcm[start..start + HOP] {
+            let x = sample.to_f64()
+            energy += x * x
+        }
+        let slot = block % 12
+        sum += energy - ring[slot]
+        ring[slot] = energy
+        if block < 11 { continue }
+        let point = start - 5 * HOP
+        let closer = (point.to_i64() - center.to_i64()).abs() < (cut.to_i64() - center.to_i64()).abs()
+        if sum < best || (sum == best && closer) { best = sum; cut = point }
+    }
+    cut
+}
+
+priv fn windows(pcm: [f32], stop: Atomic<u32>) -> Vec<Window> fails { transcribe.Error } {
+    let result: Vec<Window> = []
+    let count = (pcm.len() + TARGET - 1) / TARGET
+    let start: u64 = 0
+    for i in 0..count {
+        transcribe.check_cancelled(stop)?
+        let end = if i + 1 == count { pcm.len() } else {
+            quiet_cut(pcm, (i + 1) * pcm.len() / count / HOP * HOP)
+        }
+        // Add one second of context and round up to whole attention tiles.
+        // Adjacent cuts can move four seconds apart, so this still fits 30 s.
+        let rows = (end - start + RATE + 16 * HOP - 1) / (16 * HOP) * 16
+        result.push(Window { start, end, rows: rows.to_u32() })
+        start = end
+    }
+    result
+}
+
+// The graph reuses the engine's short-prompt buffers when the group fits.
+// The text cache is half precision and the audio cache is packed separately.
+// Both are layer-major, with one independent slice per window in each layer.
+priv struct Batch {
+    graph: Graph
+    lengths: compute.Buf
+    audio: compute.Buf
+    scores: compute.Buf
+    capacity: u32
+    audio_bytes: u64
+    text_bytes: u64
+}
+
+priv fn batch(e: Engine, width: u64, capacity: u32, mut owned: Vec<compute.Buf>)
+    -> Batch needs { compute.Api } fails { transcribe.Error } {
+    let n = e.net
+    let g = e.gpu
+    let s = graph(e, width, false, mut owned)?
+    let audio_bytes = capacity.to_u64() * (n.width / 64).to_u64() * 68
+    let text_bytes = HISTORY.to_u64() * n.width.to_u64() * 4
+    let slots = width * n.blocks.len()
+    if width > 17 { s.logits = allocate(g, mut owned, width * n.embedding.dims[1].to_u64() * 4)? }
+    s.cache = allocate(g, mut owned, slots * text_bytes)?
+    s.ids = allocate(g, mut owned, 258 * width * 4)?
+    Batch {
+        graph: s, capacity, audio_bytes, text_bytes
+        audio: allocate(g, mut owned, slots * audio_bytes)?
+        lengths: allocate(g, mut owned, width * 4)?
+        scores: allocate(g, mut owned, 4 * width * 4)?
+    }
+}
+
+priv fn Batch.listen(b: Batch, engine: Engine, encoder: whisperenc.BatchEncoder, pcm: [f32],
+                     spans: [Window], stop: Atomic<u32>) needs { compute.Api } fails { transcribe.Error } {
+    let s = b.graph
+    let n = engine.net
+    let pipe = compute.Pipeline.new()
+    defer compute.Pipeline.close(move pipe)
+    let lengths = std.bytes.Bytes.with_capacity(4 * spans.len())
+    for lane in 0..spans.len() {
+        let w = spans[lane]
+        lengths.push_u32_le(w.rows)
+        let cmd = engine.gpu.overlap()?
+        defer cmd.discard()
+        let audio = encoder.encode(cmd, engine.file, engine.model, pcm[w.start..w.end], w.rows, lane, stop)?
+        for i in 0..n.blocks.len() {
+            let cross = n.blocks[i].cross
+            project_kv(s, cmd, n, cross, audio.view(), w.rows, false)?
+            let cache = b.audio.view((i * spans.len() + lane) * b.audio_bytes)
+            cmd.whisper_pack_audio(s.kv.view(), s.kv.view(s.v_off), cross.v.bias, cache, w.rows, n.width / 64, b.capacity)?
+        }
+        let _ = pipe.submit(cmd, lane + 1 == spans.len())?
+    }
+    b.lengths.write(0, lengths)?
+}
+
+// Rows are different windows at one position, so every row gets the same
+// positional embedding. The two forced prompt tokens go through this path too.
+priv fn Batch.step(b: Batch, cmd: compute.Enc, n: Network, rows: u32, past: u32)
+    needs { compute.Api } fails { transcribe.Error } {
+    let s = b.graph
+    let ids = s.ids.view(past.to_u64() * rows.to_u64() * 4)
+    cmd.embed(ids, n.file.view(n.embedding.off), s.x.view(), rows, n.width, n.embedding.ggml_type)?
+    cmd.add_bias(s.x.view(), n.file.view(n.position + (past * n.width).to_u64() * 4), rows * n.width, n.width)?
+    let pending: Option<compute.View> = .None
+    for i in 0..n.blocks.len() {
+        let block = n.blocks[i]
+        let a = block.causal
+        let layer = i * rows.to_u64()
+        norm_step(s, cmd, n, a.norm, rows, pending)?
+        project(n, cmd, a.q.weight, s.norm.view(), s.q.view(), rows)?
+        project_kv(s, cmd, n, a, s.norm.view(), rows, false)?
+        cmd.whisper_batch_self(s.q.view(), a.q.bias, s.kv.view(), s.kv.view(s.v_off), a.v.bias,
+                               s.cache.view(layer * b.text_bytes), s.norm.view(), n.width / 64, HISTORY, past, rows)?
+        project(n, cmd, a.out.weight, s.norm.view(), s.delta.view(), rows)?
+        let cross = block.cross
+        norm_step(s, cmd, n, cross.norm, rows, .Some(a.out.bias))?
+        project(n, cmd, cross.q.weight, s.norm.view(), s.q.view(), rows)?
+        cmd.whisper_read_audio(s.q.view(), cross.q.bias, b.audio.view(layer * b.audio_bytes), b.lengths.view(),
+                               s.norm.view(), n.width / 64, b.capacity, rows)?
+        project(n, cmd, cross.out.weight, s.norm.view(), s.delta.view(), rows)?
+        norm_step(s, cmd, n, block.norm, rows, .Some(cross.out.bias))?
+        project(n, cmd, block.up.weight, s.norm.view(), s.hidden.view(), rows)?
+        let size = block.up.weight.dims[1]
+        cmd.add_bias(s.hidden.view(), block.up.bias, rows * size, size, true)?
+        project(n, cmd, block.down.weight, s.hidden.view(), s.delta.view(), rows)?
+        pending = .Some(block.down.bias)
+    }
+    if past > 0 {
+        norm_step(s, cmd, n, n.norm, rows, pending)?
+        project(n, cmd, n.embedding, s.norm.view(), s.logits.view(), rows)?
+    }
+}
+
+priv struct Hypothesis {
+    ids: Vec<u32> = []
+    score: f32 = 0.0
+    ended: bool = false
+}
+
+priv fn Batch.generate(b: Batch, engine: Engine, count: u64, stop: Atomic<u32>)
+    -> Vec<Hypothesis> needs { compute.Api } fails { transcribe.Error } {
+    let hp = engine.model.hp
+    let s = b.graph
+    let prompt = std.bytes.Bytes.with_capacity(8 * count)
+    for _ in 0..count { prompt.push_u32_le(hp.decoder_start_token_id) }
+    for _ in 0..count { prompt.push_u32_le(hp.no_timestamps_token_id) }
+    s.ids.write(0, prompt)?
+    let result: Vec<Hypothesis> = [Hypothesis {} for _ in 0..count]
+    let left = count
+    let stride = count * 4
+    let tokens = Vec.filled<u8>(4 * stride, 0)
+    let scores = Vec.filled<f32>(4 * count, 0.0)
+    // Four dependent steps per submission. Stop reading a lane at its first
+    // EOS even when other lanes still have tokens to generate.
+    for turn in 0..64u32 {
+        transcribe.check_cancelled(stop)?
+        let cmd = engine.gpu.begin()?
+        defer cmd.discard()
+        if turn == 0 { b.step(cmd, engine.net, count.to_u32(), 0)? }
+        let offset = (turn.to_u64() * 4 + 2) * stride
+        for j in 0..4u32 {
+            let past = 1 + turn * 4 + j
+            b.step(cmd, engine.net, count.to_u32(), past)?
+            let mask = if past == 1 { s.begin_suppress } else { s.suppress }
+            let row = j.to_u64() * stride
+            cmd.whisper_batch_pick(s.logits.view(), mask.view(), s.ids.view(offset + row), b.scores.view(row),
+                                   hp.dec_vocab_size, hp.eos_token_id, count.to_u32())?
+        }
+        let _ = cmd.submit()?
+        s.ids.read(offset, mut tokens)?
+        b.scores.read_f32(0, mut scores)?
+        for k in 0..scores.len() {
+            let lane = k % count
+            if result[lane].ended { continue }
+            let token = std.bytes.load_u32_le(tokens, k * 4)
+            result[lane].score += scores[k]
+            if token == hp.eos_token_id {
+                result[lane].ended = true
+                left -= 1
+            } else {
+                result[lane].ids.push(token)
+            }
+        }
+        if left == 0 { break }
+    }
+    result
+}
+
+// A repeated phrase, a low score, or a very early EOS can mean the short
+// context missed speech. Retry just that window with normal timestamp seeking.
+priv fn retry(h: Hypothesis, samples: u64) -> bool {
+    !h.ended || h.ids.len() * RATE < 2 * samples ||
+        h.score < -(h.ids.len() + 1).to_f32() || compression_ratio(h.ids) > 2.4
+}
+
+priv fn original(e: Engine, pcm: [f32], language: str, stop: Atomic<u32>)
+    -> transcribe.Transcript needs { compute.Api, std.sys.Random } fails { transcribe.Error } {
+    let trace = weights.Trace {}
+    let opts = Options { timestamps: e.model.hp.cap_timestamps }
+    e.run(pcm, language, stop, mut trace, opts)?.transcript
+}
+
+priv fn batched(e: Engine, pcm: [f32], language: str, stop: Atomic<u32>, limit: u64)
+    -> transcribe.Transcript needs { compute.Api, std.sys.Random } fails { transcribe.Error } {
+    let spans = windows(pcm, stop)?
+    let width = std.num.min(spans.len(), limit)
+    let capacity: u32 = 0
+    for w in spans { capacity = std.num.max(capacity, w.rows) }
+    let owned: Vec<compute.Buf> = []
+    defer release(owned)
+    let b = batch(e, width, capacity, mut owned)?
+    let encoder = whisperenc.BatchEncoder.new(e.gpu, e.model.hp)?
+    defer encoder.close()
+    let text = ""
+    let base: u64 = 0
+    while base < spans.len() {
+        let end = std.num.min(base + width, spans.len())
+        let group = spans[base..end]
+        b.listen(e, encoder, pcm, group, stop)?
+        let results = b.generate(e, group.len(), stop)?
+        for i in 0..group.len() {
+            transcribe.check_cancelled(stop)?
+            let w = group[i]
+            let h = results[i]
+            let part = if retry(h, w.end - w.start) {
+                original(e, pcm[w.start..w.end], language, stop)?.text
+            } else {
+                trim(decode(e.model.tokens, h.ids, e.model.hp.eos_token_id))
+            }
+            if !part.is_empty() {
+                if !text.is_empty() { text.push(" ") }
+                text.push(part)
+            }
+        }
+        base = end
+    }
+    transcribe.Transcript { text, language: "" }
+}
+
+/// Text-only file decoding. The timestamped and multilingual APIs keep the
+/// sequential path, as do short clips and checkpoints without F16 weights.
+pub fn Engine.offline(e: Engine, pcm: [f32], language: str, stop: Atomic<u32>, parity: bool = false)
+    -> transcribe.Transcript needs { compute.Api, std.sys.Random } fails { transcribe.Error } {
+    let n = e.net
+    let hp = e.model.hp
+    // For up to two 30-second windows, keep timestamp seeking across cuts.
+    if !parity && std.os.target() is .MacOs && pcm.len() > 2 * hp.fe_n_samples.to_u64() && !hp.cap_lang_detect &&
+        hp.cap_timestamps && n.window >= HISTORY && n.frames == 1500 && n.embedding.ggml_type == 1 {
+        transcribe.check_cancelled(stop)?
+        let _ = hint(e, language)?
+        let bytes = n.width.to_u64() * (4 * HISTORY.to_u64() + 68 * n.frames.to_u64() / 64) * n.blocks.len()
+        let width = std.num.min(BATCH, 640 * 1024 * 1024 / bytes)
+        if width >= 2 {
+            match try batched(e, pcm, language, stop, width) {
+                .Ok(t) => return t
+                .Err(err) => if err.kind != .OutOfMemory { fail err }
+            }
+        }
+    }
+    original(e, pcm, language, stop)?
+}

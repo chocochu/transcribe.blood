@@ -66,6 +66,7 @@ pub struct Loaded {
 /// worker exclusively borrows the model for a forward pass.
 pub struct Decoder {
     pub handle: u64
+    pub parity: bool = false
     pub stop: std.sync.Atomic<u32> = std.sync.Atomic.new(0)
 }
 
@@ -125,7 +126,9 @@ priv fn resolve(c: Capabilities, language: str) -> str fails { Error } {
 
 /// A single worker owns the model's mutable decoder state. Supplying a
 /// Silero GGUF enables silence filtering for Live dictation only.
-pub fn Model.session(mut m: Model, vad: Option<[u8]> = .None) -> Session needs { Backend, std.sys.Threads } fails { Error } {
+/// Set parity to keep sequential Whisper decoding for offline files.
+pub fn Model.session(mut m: Model, vad: Option<[u8]> = .None, parity: bool = false)
+    -> Session needs { Backend, std.sys.Threads } fails { Error } {
     if m.weights.strong_count() != 1 {
         fail Error { message: "model already has an open session" }
     }
@@ -133,6 +136,6 @@ pub fn Model.session(mut m: Model, vad: Option<[u8]> = .None) -> Session needs {
     let decoder = Backend.open(handle)?
     errdefer Backend.close(decoder)
     if vad is .Some(bytes) { Backend.enable_vad(decoder, bytes)? }
-    let worker = start_worker(decoder)?
+    let worker = start_worker(decoder, parity)?
     Session { model: Model { weights: m.weights.share() }, worker, filtered: vad is .Some }
 }

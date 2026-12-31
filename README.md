@@ -36,7 +36,7 @@ Live dictation and file transcription · transcribe.cpp v0.6.0 C API · Offline 
 | --- | --- |
 | **Models** | Unmodified `transcribe.cpp` GGUFs — **Qwen3-ASR**, **Parakeet**, **Whisper**, **Cohere Transcribe 2**, and CPU **Silero VAD** — plus **TinyASR** packs on the CPU (no `ggml`, no `transcribe.cpp`, no Python) |
 | **C ABI** | Drop-in `transcribe.cpp` v0.6.0 (`171` exported symbols) for C, Python, Swift, TypeScript, and Rust apps |
-| **Parity** | Identical transcripts across [41,260 recordings in eight datasets](bench/results/README.md#public-accuracy) and all paired live trials |
+| **Parity** | The reference path produced identical transcripts across [41,260 recordings in eight datasets](bench/results/README.md#public-accuracy) and all paired live trials |
 | **Offline seal** | Engine declares only `.Scheduler` and `libtranscribe.dylib` declares only `.Env`, `.Fs`, `.Scheduler`, `.Random` (zero `.Net`, zero `.Process`); **0 network symbols** verified by [check_seal.sh](packaging/check_seal.sh) |
 | **vs. [`whisper.blood`](https://github.com/Heman10x-NGU/whisper.blood)** | `whisper.blood` is an English-only offline Whisper CLI (`base.en`/`small.en`); `transcribe.blood` is a multi-architecture engine + `transcribe.cpp` v0.6 C library built for sub-100 ms live dictation |
 
@@ -77,6 +77,8 @@ The first run downloads the selected model from Hugging Face and verifies its SH
 | Smallest, on the CPU · [TinyASR][tiny] Cantonese | `transcribe -m tinyasr-yue recording.wav` | 41 MB |
 | Smallest, on the CPU · [TinyASR][tiny] English, Russian, Ukrainian | `transcribe -m tinyasr-en-ru-uk -l en recording.wav` | 35 MB |
 | Smallest, on the CPU · [TinyASR][tiny] English, Spanish, Italian, Portuguese | `transcribe -m tinyasr-en-es-it-pt -l en recording.wav` | 33 MB |
+
+**Long Whisper files on Apple Silicon** use parallel decoding by default in a build from this branch. With an English-only F16 GGUF and more than 60 seconds of audio, the CLI splits near pauses and decodes several windows together. The split points and words can differ from transcribe.cpp. Use `transcribe --parity -m whisper-base.en-F16.gguf recording.wav` for the original sequential path, or `model.session(.None, true)` in Blood. The C API and live transcription keep their existing behavior.
 
 Add `--live` to replay the WAV at speaking speed with Parakeet Unified, Qwen or TinyASR. Previews go to `stderr`, final text to `stdout`. The CLI never opens the microphone. If [silence produces text](bench/results/accuracy.md#silence-and-short-replies), try `--live --vad vad.gguf` with [Silero VAD](native/silero/README.md).
 

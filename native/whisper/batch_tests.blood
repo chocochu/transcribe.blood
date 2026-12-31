@@ -99,3 +99,24 @@ test "batched text attention keeps separate histories and selects only unsuppres
         assert (confidence[0] + std.f32.ln(2.0)).abs() < 0.00001 && confidence[1] > confidence[0]
     }
 }
+
+test "offline windows prefer pauses and cover all samples within the encoder limit" {
+    let stop: Atomic<u32> = Atomic.new(0)
+    let pcm = Vec.filled<f32>(72 * RATE, 0.0001)
+    let pause = TARGET + RATE
+    for i in pause - 6 * HOP..pause + 6 * HOP { pcm[i] = 0.0 }
+    let spans = windows(pcm, stop)?
+    assert spans.len() == 3 && spans[0].end == pause && spans[1].end == 2 * TARGET
+    for n in [TARGET + 1, 2 * TARGET - 1, 2 * TARGET + 1, pcm.len()] {
+        let next: u64 = 0
+        for w in windows(pcm[..n], stop)? {
+            assert w.start == next && w.end > w.start
+            assert w.rows % 16 == 0 && w.rows <= 1500
+            assert w.rows.to_u64() * HOP >= w.end - w.start + RATE
+            next = w.end
+        }
+        assert next == n
+    }
+    stop.store(1, .Release)
+    assert (try windows(pcm, stop)) is .Err(e) && e.kind is .Cancelled
+}

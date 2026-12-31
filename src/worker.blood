@@ -186,8 +186,8 @@ priv fn run_worker(move inputs: Loop) needs { Backend } {
     }
 }
 
-priv fn start_worker(handle: u64) -> Worker needs { Backend, std.sys.Threads } fails { Error } {
-    let decoder = std.sync.Shared.new(Decoder { handle })
+priv fn start_worker(handle: u64, parity: bool) -> Worker needs { Backend, std.sys.Threads } fails { Error } {
+    let decoder = std.sync.Shared.new(Decoder { handle, parity })
     let state = std.sync.Shared.new_mutex(State {})
     let wake = std.sync.Channel.new<u8>(1)
     let tx = wake.sink()
