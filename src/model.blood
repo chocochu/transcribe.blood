@@ -46,6 +46,10 @@ pub struct Capabilities {
     /// A successful periodic decode can serve as the final for identical
     /// audio. The worker may then omit the last Backend.run call.
     pub exact_preview: bool = false
+    /// When nonzero, Live sends only new samples to Backend.stream at
+    /// this interval (in samples), including the final tail. Parity
+    /// sessions keep the original periodic full-prefix decoder.
+    pub live_step: u64 = 0
     pub languages: Vec<str>
     pub detect_language: bool
     pub max_samples: u64
@@ -130,7 +134,8 @@ priv fn resolve(c: Capabilities, language: str) -> str fails { Error } {
 
 /// A single worker owns the model's mutable decoder state. Supplying a
 /// Silero GGUF enables silence filtering for Live dictation only.
-/// Set parity to keep the original Whisper, TinyASR and Parakeet file decoders.
+/// Set parity to keep the original Whisper, TinyASR and Parakeet file
+/// decoders and the original TinyASR live previews and final.
 pub fn Model.session(mut m: Model, vad: Option<[u8]> = .None, parity: bool = false)
     -> Session needs { Backend, std.sys.Threads } fails { Error } {
     if m.weights.strong_count() != 1 {

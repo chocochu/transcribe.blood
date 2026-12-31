@@ -35,14 +35,15 @@ pub linear struct Session {
 @derive(Copy, Eq)
 priv enum Phase { Idle, Recording, Released, Ready }
 
-/// One outstanding request and one unread result. Offline and Live retain
-/// the recording for a full decode. Stream only queues undelivered PCM.
+/// One outstanding request and one unread result. Incremental decoders
+/// take ownership of new samples once the optional speech gate opens.
 priv struct State {
     phase: Phase = .Idle
     id: u64 = 0
     mode: Mode = .Offline
     listening: bool = false
     buffered: bool = false
+    live_step: u64 = 0
     reuse_preview: bool = false
     language: str = ""
     limit: u64 = 0
@@ -58,8 +59,12 @@ priv struct State {
     failure: Option<Error> = .None
 }
 
+priv fn incremental(st: State) -> bool {
+    st.mode == .Stream || (st.live_step != 0 && !st.listening)
+}
+
 priv fn received(st: State) -> u64 {
-    if st.mode == .Stream { st.sent + st.pcm.len() } else { st.pcm.len() }
+    if incremental(st) { st.sent + st.pcm.len() } else { st.pcm.len() }
 }
 
 // PCM is append-only. The model and language are fixed until this State is discarded.
@@ -72,6 +77,9 @@ pub fn Session.begin(mut s: Session, language: str = "auto", mode: Mode = .Offli
     let c = s.model.capabilities()
     let hint = resolve(c, language)?
     let buffered = c.preview == .Buffered
+    let live_step = if mode == .Live && c.live_step != 0 && !s.worker.decoder.with({ d => d.parity }) {
+        c.live_step
+    } else { 0u64 }
     if mode == .Live && c.preview == .Disabled {
         fail Error { message: "this model supports offline transcription only" }
     }
@@ -84,9 +92,9 @@ pub fn Session.begin(mut s: Session, language: str = "auto", mode: Mode = .Offli
             phase: .Recording
             id: std.sync.next_unique_id()
             language: move hint
-            mode, buffered
+            mode, buffered, live_step
             listening: s.filtered && mode == .Live
-            reuse_preview: mode == .Live && c.preview == .Periodic && c.exact_preview
+            reuse_preview: mode == .Live && live_step == 0 && c.preview == .Periodic && c.exact_preview
             limit: c.max_samples
         }
         st.id
@@ -126,7 +134,7 @@ priv fn due(st: State, before: u64) -> bool {
     // check may find only silence, so queue the next prefix even if the
     // caller pauses feeding as soon as speech arrives.
     if st.busy && !st.listening { return false }
-    let step = 400 * SAMPLE_RATE / 1000
+    let step = if st.live_step == 0 { 400 * SAMPLE_RATE / 1000 } else { st.live_step }
     total > before && st.queued is .None && st.sent / step != total / step
 }
 
@@ -143,7 +151,7 @@ priv fn queue_final(mut st: State, decoder: std.sync.Shared<Decoder>) -> bool ne
         let _ = deliver(mut st, move last, samples, now, now)
         return false
     }
-    if st.preview_in_flight && st.mode != .Stream && !exact_preview(st, st.sent) { signal(decoder, true) }
+    if st.preview_in_flight && !incremental(st) && !exact_preview(st, st.sent) { signal(decoder, true) }
     st.queued = .Some(std.perf.now_ns())
     true
 }

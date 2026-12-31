@@ -33,12 +33,12 @@ priv struct Job {
 priv fn take_job(mut st: State) -> Option<Job> {
     let .Some(queued) = std.mem.take(mut st.queued) else { return .None }
     let is_final = st.phase == .Released
-    let stream = st.buffered && (!is_final || st.mode == .Stream)
+    let stream = incremental(st) || (st.buffered && !is_final)
     let samples = received(st)
     let first = st.sent == 0
     // A detector or a buffered preview needs only the new samples, but
     // the recognizer must still see the whole recording when it starts.
-    let pcm = if st.mode == .Stream || (is_final && !st.listening) {
+    let pcm = if incremental(st) || (is_final && !st.listening) {
         std.mem.take(mut st.pcm)
     } else if st.listening || stream {
         st.pcm.slice(st.sent, samples)
@@ -93,7 +93,7 @@ priv fn deliver(mut st: State, move value: Transcript, samples: u64, queued: u64
 priv fn publish(mut st: State, job: Job, started: u64, move outcome: Result<Transcript, Error>) -> bool {
     if st.phase == .Idle || st.id != job.id { return false }
     st.busy = false
-    if st.phase == .Released && !job.is_final && st.mode != .Stream {
+    if st.phase == .Released && !job.is_final && !incremental(st) {
         // The queued final remains the fallback if the running preview fails.
         if !exact_preview(st, job.samples) { return false }
         let .Some(released) = st.queued else { return false }
