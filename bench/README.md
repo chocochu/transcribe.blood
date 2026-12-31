@@ -14,9 +14,9 @@ Each file answers one question about a speech engine. They all take the same opt
 - **[METRICS.md](METRICS.md)** explains every number and how to read it.
 - **[core](core)** holds the code they share.
 
-## Set up
+## Set up (macOS, Apple Silicon)
 
-Needs an Apple Silicon Mac (or [Linux with an NVIDIA GPU](cuda/README.md)), Python 3.11+, Ninja, FFmpeg and `uv`. [Build the CLI from source](../README.md#build-from-source) first. Then, from the repository root:
+The general setup below targets Apple Silicon Macs with Python 3.11+, Ninja, FFmpeg and `uv`. For Linux with an NVIDIA GPU, follow [CUDA on Linux](cuda/README.md) instead (which builds `.native/bin/libtranscribe.so` and runs `compare.py`, `parity.py`, and the Linux ABI + C/Python `compatibility.py` checks). [Build the CLI from source](../README.md#build-from-source) first. Then, from the repository root:
 
 ```sh
 bash bench/shared/setup.sh
@@ -47,7 +47,7 @@ Everything these download or build stays out of Git in two folders. `.native` ho
 
 ## Run
 
-Rebuild after each change. `latency.py` uses the second program, and everything else uses the library.
+Rebuild after each change. `latency.py` uses the second program (macOS only), and everything else uses the library (`.native/bin/libtranscribe.so` on Linux).
 
 ```sh
 bash abi/build.sh .native/bin/libtranscribe.dylib

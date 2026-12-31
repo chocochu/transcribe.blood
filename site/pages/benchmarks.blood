@@ -243,7 +243,7 @@ priv fn size_row(mut v: web.View<()>, item: str, detail: str, blood_bytes: u64, 
 }
 
 priv fn footprint_table(mut v: web.View<()>) {
-    para(mut v, "Sizes exclude model weights and macOS system libraries. New models make the [$VERSION download]($CLI_RELEASE) ${size_text(CLI_DOWNLOAD_BYTES)}.")
+    para(mut v, "Sizes exclude model weights and macOS system libraries. New models make the [0.2.0 download]($CLI_RELEASE) ${size_text(CLI_DOWNLOAD_BYTES)}.")
     measurements(mut v, .Size, MEASURED, "Download and binary sizes on Apple Silicon", { v =>
         size_row(mut v, "Download", ".tar.gz", 798_544, "[Homebrew CLI]($MEASURED_RELEASE)", 2_823_711, "[Libraries only](https://github.com/handy-computer/transcribe.cpp/releases/tag/v0.6.0)")
         size_row(mut v, "CLI", "Built from source", 1_668_583, "1 binary", 10_674_104, "CLI + 5 dylibs")

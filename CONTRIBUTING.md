@@ -8,7 +8,7 @@ Keep pull requests small and focused on one change.
 - **Models & quantizations:** additional speech architectures (for example Moonshine, SenseVoice, or larger Whisper variants) and more GGUF weight formats.
 - **Live dictation & VAD:** microphone capture integrations, streaming accuracy, and Silero VAD edge cases.
 - **C ABI compatibility:** testing more `transcribe.cpp` v0.6.0 clients across C, Python, Swift, TypeScript, and Rust.
-- **Additional backends:** CUDA, Vulkan, or CPU inference paths validated against the frozen reference outputs.
+- **Additional backends:** Vulkan, Windows CUDA, or CPU inference paths validated against the frozen reference outputs.
 
 ## Before opening a PR
 
@@ -17,7 +17,7 @@ Keep pull requests small and focused on one change.
    ```sh
    blood pkg fetch
    blood --frozen build asr.main --release -o ./transcribe
-   blood --frozen test src cmd native/weights native/silero native/tiny
+   blood --frozen test
    ```
 
 2. Verify correctness before optimizing. Any model, kernel, or decoding change must preserve output parity against `transcribe.cpp` v0.6.0 (or document and justify any intentional difference). Run `python3 -B bench/parity.py` and see [bench/README.md](bench/README.md).

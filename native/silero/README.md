@@ -62,7 +62,7 @@ the stream. Only whole-clip runs return segments.
 
 C and Python clients can load the detector separately using the v0.6.0
 [VAD API](https://github.com/handy-computer/transcribe.cpp/blob/fcdf11ce393741db1bf7a84c9d3b6d74c6684866/include/transcribe/vad.h).
-Choose `auto` or `cpu` for Silero. The speech recognizers still use Metal.
+Choose `auto` or `cpu` for Silero. The GPU recognizers use Metal on macOS or CUDA on Linux, and TinyASR runs on the CPU.
 Loading a detector does not change any other model's sessions.
 
 ## Verify against transcribe.cpp

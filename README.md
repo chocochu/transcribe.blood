@@ -4,7 +4,7 @@
 
 <div align="center">
 
-**Local speech-to-text on Apple Silicon, rebuilt from scratch in [Blood `0.0.28`](https://blood-lang.org/) and Metal**
+**Local speech-to-text rebuilt from scratch in [Blood `0.0.28`](https://blood-lang.org/) — Metal on Apple Silicon, CUDA on Linux, and CPU models on macOS, Linux & Windows**
 
 Live dictation and file transcription · transcribe.cpp v0.6.0 C API · Offline inference
 
@@ -25,7 +25,7 @@ Live dictation and file transcription · transcribe.cpp v0.6.0 C API · Offline 
 </p>
 
 <p>
-  <b>transcribe.blood 0.2.0 alpha</b> · macOS 15+ · PRs welcome for <b>M1–M5 testing</b>, <b>new model families</b>, <b>quantizations</b>, and <b>CUDA/Vulkan</b>.
+  <b>transcribe.blood 0.3.0 alpha</b> · Apple Silicon macOS 15+ (Metal), Linux x86-64 (NVIDIA CUDA &amp; CPU), Windows x86-64 (CPU) · PRs welcome for <b>M1–M5 testing</b>, <b>new model families</b>, <b>quantizations</b>, and <b>Vulkan</b>.
 </p>
 
 </div>
@@ -42,21 +42,29 @@ Live dictation and file transcription · transcribe.cpp v0.6.0 C API · Offline 
 
 ## Transcribe a WAV
 
-Use an Apple Silicon Mac with macOS 15+ and Metal 3.2. Start with a **16 kHz mono WAV**.
+Start with a **16 kHz mono WAV** on Apple Silicon (macOS 15+, Metal 3.2), Linux `x86_64` (NVIDIA CUDA compute capability 7.5+ or CPU), or Windows `x86_64` (CPU: TinyASR & Silero VAD).
 
-Install the CLI with [Homebrew](https://brew.sh/).
+Install the CLI with [Homebrew](https://brew.sh/) (macOS Apple Silicon; Linux `x86_64` from `v0.3.0`):
 
 ```sh
 brew install chocochu/tap/transcribe-blood
 ```
 
-Transcribe an English recording with Parakeet.
+On Windows (`v0.3.0`+ releases), use [Scoop](https://scoop.sh/), [WinGet](https://learn.microsoft.com/windows/package-manager/winget/), or the GitHub Release `.zip` (see [packaging/INSTALL.md](packaging/INSTALL.md)):
+
+```powershell
+scoop bucket add transcribe-blood https://github.com/chocochu/transcribe.blood
+scoop install transcribe-blood
+# or: winget install chocochu.transcribe-blood
+```
+
+Transcribe an English recording (use `tinyasr-en-es-it-pt -l en` on CPU-only Linux or Windows):
 
 ```sh
 transcribe -m parakeet recording.wav
 ```
 
-The first run downloads the selected model from Hugging Face and verifies its SHA-256 checksum. TinyASR also downloads Silero VAD (1 MB) to find pauses. Later runs work offline. Your audio stays on your Mac.
+The first run downloads the selected model from Hugging Face and verifies its SHA-256 checksum. TinyASR also downloads Silero VAD (1 MB) to find pauses. Later runs work offline. Your audio stays on your machine.
 
 | Choose a model | Command | Download |
 | --- | --- | ---: |
@@ -89,23 +97,27 @@ To skip downloads entirely, pass a [compatible model file](#supported-models) di
 
 For the C library, [build the dylib](#use-an-existing-transcribecpp-client) or [unpack the full archive](packaging/INSTALL.md#verify-and-unpack).
 
-Use Git, Apple Clang with `#embed` support and [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28). From the project directory, use `./transcribe` in place of `transcribe` in the examples above.
+Use Git, Apple Clang (with `#embed` for Metal) on macOS or Clang 18+ on Linux/Windows (`abi/build.py` compiles the C wrapper with `-std=gnu23`), and [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28). From the project directory, use `./transcribe` (or `.\transcribe.exe` on Windows) in place of `transcribe` in the examples above. For **Linux with an NVIDIA GPU** (compute capability 7.5+: Turing/T4, Ampere, Ada/L4, Hopper, Blackwell), build the embedded CUDA kernels (`bash native/compute/cuda/build.sh` with `nvcc 12.9+`, embedded via `.incbin`) first — see [bench/cuda/README.md](bench/cuda/README.md). On **Linux without a GPU and Windows**, CPU models (TinyASR and Silero VAD) build and run without any GPU SDK.
 
 ```sh
-# 1. Install Blood 0.0.28 (skip if installed)
+# 1. Install Blood 0.0.28 (skip if installed; on Windows, use the blood-0.0.28-windows-x86_64.zip release)
 curl -fsSL https://github.com/anomalyco/blood/raw/v0.0.28/tools/install/install.sh -o install.sh
 sh install.sh --version 0.0.28 && rm install.sh
 export PATH="$HOME/.blood/bin:$PATH"
 
-# 2. Clone & build
+# 2. Clone & build (on Windows: blood --frozen build asr.main --release -o transcribe.exe)
 git clone https://github.com/chocochu/transcribe.blood && cd transcribe.blood
 blood pkg fetch
 blood --frozen build asr.main --release -o ./transcribe
 
-# 3. Convert the included demo to a 16 kHz mono WAV
+# 3a. macOS demo (convert MP3 to 16 kHz mono WAV with afconvert, run Parakeet on Metal)
 afconvert -f WAVE -d LEI16@16000 -c 1 site/public/voices/english.mp3 english.wav
 ./transcribe -m parakeet english.wav
 ./transcribe -m parakeet --live english.wav
+
+# 3b. Linux / Windows CPU demo (convert with ffmpeg, run TinyASR on CPU; Linux CUDA can also run -m parakeet)
+ffmpeg -i site/public/voices/english.mp3 -ar 16000 -ac 1 -c:a pcm_s16le english.wav
+./transcribe -m tinyasr-en-es-it-pt -l en english.wav
 ```
 
 ## Benchmarks on an M4 Pro
@@ -185,12 +197,14 @@ Parity and benchmark claims apply to the **Verified & benchmarked** checkpoints 
 
 ## Use an existing transcribe.cpp client
 
-Exports all 171 symbols of the [v0.6.0 C ABI](bench/tools/compatibility/abi/README.md). Build with `TRANSCRIBE_INCLUDE` pointing to the [transcribe.cpp v0.6.0 `include/` directory](https://github.com/handy-computer/transcribe.cpp/tree/v0.6.0/include):
+Exports all 171 symbols of the [v0.6.0 C ABI](bench/tools/compatibility/abi/README.md). Build on macOS, Linux, or Windows with `TRANSCRIBE_INCLUDE` pointing to the [transcribe.cpp v0.6.0 `include/` directory](https://github.com/handy-computer/transcribe.cpp/tree/v0.6.0/include):
 
 ```sh
-TRANSCRIBE_INCLUDE=/path/to/transcribe.cpp/include bash abi/build.sh lib/libtranscribe.dylib
+TRANSCRIBE_INCLUDE=/path/to/transcribe.cpp/include python3 -B abi/build.py lib/libtranscribe.dylib
 lib="$PWD/lib/libtranscribe.dylib"
 ```
+
+Pass `.so` on Linux (also creates `libtranscribe.so.0.6`) or `.dll` on Windows (`transcribe.dll` + `transcribe_runtime.dll`). `bash abi/build.sh` delegates to [abi/build.py](abi/build.py).
 
 **Python** (switch for one process; omit `TRANSCRIBE_LIBRARY` to roll back):
 
@@ -203,7 +217,7 @@ TRANSCRIBE_LIBRARY="$lib" python3 app.py
 | --- | --- |
 | **Compiled apps** | Create `ln -s libtranscribe.dylib lib/libtranscribe.0.6.dylib` and match `@rpath/libtranscribe.0.6.dylib` ([switch & rollback guide](packaging/INSTALL.md#switch-an-existing-v060-app-and-roll-back)); static clients need rebuilding |
 | **Bindings tested** | [C & Python](bench/tools/compatibility/swap/README.md), [Swift, TypeScript & Rust](bench/tools/compatibility/bindings/README.md) |
-| **Backend & threading** | Metal required for GPU checkpoints; Silero VAD and TinyASR run on the CPU without Metal; TinyASR uses up to 4 CPU threads and Parakeet's predictor uses available CPU threads; batches run serially; Qwen rejects `TRANSCRIBE_KV_TYPE_F32` |
+| **Backend & threading** | Metal on Apple Silicon or CUDA on Linux (build from source) for GPU checkpoints; Silero VAD and TinyASR run on the CPU without a GPU (macOS, Linux, Windows); TinyASR uses up to 4 CPU threads and Parakeet's predictor uses available CPU threads; batches run serially; Qwen rejects `TRANSCRIBE_KV_TYPE_F32` |
 | **Streaming & timestamps** | Buffered C API streaming on Unified only; Parakeet token times, TinyASR word times, Whisper & Cohere segment times in C API |
 
 ## Embed in Blood
@@ -228,7 +242,7 @@ Call `session.begin("auto", .Live)?` → `session.feed(frame)?` → `session.pol
 | Session mode | During recording | At finish | Min samples |
 | --- | --- | --- | --- |
 | `.Offline` | Buffers audio | Transcribes full audio once | 320 (Unified) · 201 (Qwen) |
-| `.Live` *(Qwen / Unified)* | Periodic / buffered previews | Full-audio pass (Qwen reuses exact-match preview) | 320 (Unified) · 201 (Qwen) |
+| `.Live` *(Qwen / Unified / TinyASR)* | Periodic / buffered previews | Full-audio pass (Qwen & TinyASR reuse exact-match previews) | 320 (Unified) · 201 (Qwen) · 1 (TinyASR) |
 | `.Stream` *(Unified only)* | Streaming decoder previews | Flushes streaming state (punctuation can differ) | 1 |
 
 ## Offline inference
@@ -251,11 +265,11 @@ bash packaging/check_seal.sh ./transcribe lib/libtranscribe.dylib
 
 ## Verify and benchmark
 
-Run `python3 -B bench/results/summary.py` to recompute published tables from saved measurements without a GPU.
+Run `python3 -B bench/results/summary.py` to recompute the 0.1.0 baseline and Qwen tables from saved measurements without a GPU (newer Parakeet, Cohere and Whisper TSVs live alongside it in [bench/results](bench/results/README.md)).
 
 | Doc | Covers |
 | --- | --- |
-| [bench](bench/README.md) | How to run each benchmark |
+| [bench](bench/README.md) · [bench/cuda](bench/cuda/README.md) | How to run each benchmark & Linux NVIDIA CUDA setup, parity and compatibility |
 | [bench/results/README.md](bench/results/README.md) · [accuracy.md](bench/results/accuracy.md) | Dictation latency, file speed, 41,260-file public parity, silence & VAD |
 | [docs/PLAN.md](docs/PLAN.md) · [docs/OPTIMIZATIONS.md](docs/OPTIMIZATIONS.md) | Architecture roadmap (following [llama.blood](https://github.com/Heman10x-NGU/llama.blood/tree/43d65dd4480de96d230c98014667d6a70b69ea11)) & 21-technique optimization catalog |
 | [latency/dictation](bench/tools/latency/dictation/README.md) · [parity/qwen](bench/tools/parity/qwen/README.md) · [parity/unified](bench/tools/parity/unified/README.md) | Qwen verified preview reuse, Qwen3-ASR & Parakeet Unified benchmarks |

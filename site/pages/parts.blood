@@ -1,7 +1,7 @@
 /// Page frame and the small helpers every page shares.
 namespace pages
 
-priv const VERSION: str = "0.2.0 alpha"
+priv const VERSION: str = "0.3.0 alpha"
 /// The release the benchmark pages describe.
 priv const MEASURED: str = "0.1.0 alpha"
 priv const REPOSITORY: str = "https://github.com/chocochu/transcribe.blood"

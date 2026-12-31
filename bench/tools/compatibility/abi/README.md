@@ -1,6 +1,6 @@
 # transcribe.cpp v0.6.0 C ABI checks
 
-Run from the project root on Apple Silicon with Python 3.9+, Apple Clang and the
+Run from the project root on Apple Silicon or Linux (CUDA) with Python 3.9+, Clang and the
 stock headers and build under `.bench/cpp`. The default checks need no recordings
 or weights. Add `--include path/to/include` to check a packaged header tree.
 
@@ -21,7 +21,7 @@ inference. Two threads also compare tokenizer IDs against a serial result on
 each shared Qwen and Whisper model. It uses `.bench/models/{hk17,unified}.gguf`
 and `.bench/models/{tdt,whisper}.gguf`. Select a subset with `--models`.
 Inference also needs the checksummed Phase 0 corpus. Use `--backend cpu` for
-stock CPU checks. The default is Metal.
+stock CPU checks. The default is Metal on macOS and CUDA on Linux.
 
 ```sh
 python3 -B bench/tools/compatibility/abi/check.py "$lib" --models qwen unified tdt whisper

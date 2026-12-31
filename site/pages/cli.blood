@@ -60,7 +60,7 @@ priv fn cli_flags(mut v: web.View<()>) {
                 }
             }
             v.el("tbody") { v =>
-                kv_row(mut v, "`-m, --model <MODEL>`", "Required", "[Catalog name](#models) such as `parakeet`, or a local `.gguf` or TinyASR pack (with `silero-vad.gguf` in the same folder). Any value containing `/` or `.`, or matching an existing file, opens directly as a local path.")
+                kv_row(mut v, "`-m, --model <MODEL>`", "Required", "[Catalog name](#models) such as `parakeet`, or a local `.gguf` or TinyASR pack (with `silero-vad.gguf` in the same folder). Any value containing `/`, `\\` or `.`, or matching an existing file, opens directly as a local path.")
                 kv_row(mut v, "`-l, --language <CODE>`", "Default: auto", "ISO language hint such as `en`, `yue`, `es`, `fr` or `auto` for automatic detection. Required for TinyASR packs with several languages.")
                 kv_row(mut v, "`--live`", "Optional", "Replay the WAV at speaking speed in 20 ms frames, printing replaceable partial transcripts to `stderr` and the final transcript to `stdout`.")
                 kv_row(mut v, "`--vad <PATH>`", "Requires --live", "Silero VAD v6.2 GGUF (up to 64 MiB). Runs on CPU; skips GPU recognition and prints an empty final if no speech is detected.")
@@ -74,7 +74,7 @@ priv fn cli_flags(mut v: web.View<()>) {
 priv fn cli_models(mut v: web.View<()>, links: Links) {
     v.section(web.Attrs { id: "models" }) { v =>
         v.h2 { v => v.text("Model management") }
-        para(mut v, "Catalog models download from Hugging Face on first use over HTTPS, verify their pinned SHA-256 digest and stay cached offline in `~/Library/Application Support/transcribe.blood/models`.")
+        para(mut v, "Catalog models download from Hugging Face on first use over HTTPS, verify their pinned SHA-256 digest in process and stay cached offline (`~/Library/Application Support/transcribe.blood/models` on macOS, `$$XDG_DATA_HOME/transcribe.blood/models` or `~/.local/share/transcribe.blood/models` on Linux, `%LOCALAPPDATA%\\transcribe.blood\\models` or `%USERPROFILE%\\AppData\\Local\\transcribe.blood\\models` on Windows).")
         v.el("table", web.Attrs { class: "matrix kv", label: "transcribe models subcommands" }) { v =>
             v.el("thead") { v =>
                 v.el("tr") { v =>
@@ -105,6 +105,7 @@ priv fn cli_models(mut v: web.View<()>, links: Links) {
                 kv_row(mut v, "`tinyasr-yue`", "41 MB", "TinyASR Cantonese · live & file, on the CPU")
                 kv_row(mut v, "`tinyasr-en-ru-uk`", "35 MB", "TinyASR English, Russian, Ukrainian · live & file, on the CPU, needs `-l`")
                 kv_row(mut v, "`tinyasr-en-es-it-pt`", "33 MB", "TinyASR English, Spanish, Italian, Portuguese · live & file, on the CPU, needs `-l`")
+                kv_row(mut v, "`silero-vad`", "1 MB", "Silero VAD v6.2 (`F32`) · CPU voice detector for `--live --vad` & TinyASR (not a transcription model)")
             }
         }
         shell(mut v, "transcribe models list\ntranscribe models pull qwen\ntranscribe -m ./local-model.gguf recording.wav")

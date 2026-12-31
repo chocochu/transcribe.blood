@@ -43,7 +43,7 @@ python3 -B bench/tools/parity/tdt/run.py --native /path/to/libtranscribe.dylib -
 
 The client requests two threads, reuses one session, supplies no custom
 vocabulary and requests token timestamps by default. The Blood predictor
-runs on up to four CPU threads and shares input loads across adjacent outputs.
+uses available CPU threads for sufficiently large projections and shares input loads across adjacent outputs.
 The gate compares PCM hashes, request settings, status, clean and raw text, detected language,
 returned granularity and every segment, word and token field. Token rows are
 `[id,start_ms,end_ms,piece,segment_index,word_index,confidence]`.

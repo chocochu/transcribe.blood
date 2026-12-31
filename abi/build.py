@@ -134,6 +134,8 @@ def main():
     tmp = Path(tempfile.mkdtemp(prefix=".transcribe.", dir=output.parent))
     try:
         blood_cmd = [blood, "--frozen", "build", "transcribe_ffi", "--release", "--emit", runtime]
+        if env.get("TRANSCRIBE_OFFLINE") == "1":
+            blood_cmd.append("--offline")
 
         runtime_artifact = None
         if runtime == "staticlib":
@@ -276,7 +278,21 @@ def main():
         if args.tests and host_os == "linux":
             # An app with its own CUDA context, linked against the finished library.
             test_context = tmp / "test-context"
-            run([cc, "-std=gnu23", f"-I{include}", "abi/tests/context.c", str(output), "-ldl", "-o", str(test_context)], env=env)
+            expect_cuda = 1 if (ROOT / "native/compute/cuda/kernels.fatbin").is_file() else 0
+            run(
+                [
+                    cc,
+                    "-std=gnu23",
+                    f"-DTRANSCRIBE_EXPECT_CUDA={expect_cuda}",
+                    f"-I{include}",
+                    "abi/tests/context.c",
+                    str(output),
+                    "-ldl",
+                    "-o",
+                    str(test_context),
+                ],
+                env=env,
+            )
             paths = [str(output.parent), *filter(None, [env.get("LD_LIBRARY_PATH")])]
             run([str(test_context)], env={**env, "LD_LIBRARY_PATH": ":".join(paths)})
     finally:

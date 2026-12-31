@@ -148,7 +148,7 @@ On Whisper `auto`, C++’s median decode time rose from 22.4 to 27.8 ms for lang
 
 ## Whisper after 0.2.0
 
-This run compares `transcribe.blood` (`0eb0d1e`, with [GPU greedy token selection, `metal.Pipeline`, reusable decoder buffers, fused norms/KV, head-major KV cache and `mv_q8_512`](../../docs/OPTIMIZATIONS.md#o16-reuse-audio-keys-and-values-fuse-norms-and-pick-greedy-tokens-on-gpu)) with `transcribe.cpp` v0.6.0 on the same 48 GB M4 Pro (macOS 27.3, AC power, Metal, Q8_0 weights resident).
+This run compares `transcribe.blood` (`0eb0d1e`, with [GPU greedy token selection, GPU pipelining, reusable decoder buffers, fused norms/KV, head-major KV cache and `mv_q8_512`](../../docs/OPTIMIZATIONS.md#o16-reuse-audio-keys-and-values-fuse-norms-and-pick-greedy-tokens-on-gpu)) with `transcribe.cpp` v0.6.0 on the same 48 GB M4 Pro (macOS 27.3, AC power, Metal, Q8_0 weights resident).
 
 All 420 paired file calls on the 35 English dictation clips (6 alternating rounds) and all 60 paired warm-inference calls on the three reference recordings (`bench/tools/parity/whisper/timing.py`, 20 pairs each) returned identical transcripts, detected language and status (max absolute confidence drift `1.34e-7` on `avg_logprob`, `1.12e-8` on `no_speech_prob`).
 

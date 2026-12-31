@@ -1,8 +1,8 @@
 # CUDA on Linux
 
-The Linux build uses the same model code as macOS with a [CUDA backend](../../native/compute/cuda). Qwen, Parakeet, Cohere and Whisper run on it.
+The Linux build uses the same model code as macOS with a [CUDA backend](../../native/compute/cuda). Qwen, Parakeet, Cohere and Whisper run on NVIDIA GPUs with compute capability **7.5 or newer** (Turing/T4, Ampere, Ada/L4, Hopper, Blackwell).
 
-Open [colab.ipynb](https://colab.research.google.com/github/chocochu/transcribe.blood/blob/cuda-linux/bench/cuda/colab.ipynb) in Colab with an L4 or T4, or run the same steps as root on x86-64 Ubuntu with an NVIDIA driver:
+Run these steps as root on x86-64 Ubuntu with an NVIDIA driver (for example an L4 or T4):
 
 ```sh
 bash bench/cuda/setup.sh
@@ -15,7 +15,7 @@ python3 bench/cuda/compare.py --model qwen
 
 ## Parity and compatibility
 
-`setup.sh` also builds the C library as `.native/bin/libtranscribe.so`. To check it against transcribe.cpp's CUDA build, download the models and recordings, capture the TDT reference on the same machine, then run the [usual benchmarks](../README.md):
+`setup.sh` also builds the C library as `.native/bin/libtranscribe.so`. Parity and compatibility scripts require **Python 3.11+** (`tomllib` and `hashlib.file_digest`; Ubuntu 22.04’s stock Python 3.10 is too old, whereas Ubuntu 24.04 ships 3.12). On Linux, `compatibility.py --suite full` covers the C ABI and C/Python swap checks (macOS-only Swift, TypeScript and Rust app checks and `latency.py` replay stay macOS-only). To check `.native/bin/libtranscribe.so` against transcribe.cpp’s CUDA build, download the models and recordings, capture the TDT reference on the same machine, then run:
 
 ```sh
 bash bench/shared/download.sh

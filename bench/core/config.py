@@ -1,5 +1,6 @@
 """Read bench.toml and work out what a run covers. Anything that cannot work is refused here."""
 
+import os
 import sys
 import tomllib
 from pathlib import Path
@@ -71,10 +72,15 @@ def load(file=FILE):
     return tomllib.loads(file.read_text())
 
 
+def _linux_data_home():
+    xdg = os.environ.get("XDG_DATA_HOME", "")
+    return xdg.rstrip("/") if xdg.startswith("/") else "~/.local/share"
+
+
 def path(text):
     if LINUX:
-        # Where the command-line tool keeps its models there.
-        text = str(text).replace("~/Library/Application Support/", "~/.local/share/")
+        # Match cmd/models.blood: use absolute XDG_DATA_HOME, else ~/.local/share.
+        text = str(text).replace("~/Library/Application Support/", f"{_linux_data_home()}/")
     p = Path(text).expanduser()
     if p.suffix == ".dylib":
         p = p.with_suffix(SUFFIX)

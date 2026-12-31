@@ -1,6 +1,6 @@
 # Cohere Transcribe 2
 
-Runs the `Q8_0`, `F16` and `F32` GGUF files of [Cohere Transcribe 2 Nano](https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf) and [Cohere Transcribe 2](https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf) on Metal. Only `Q8_0` was tested.
+Runs the `Q8_0`, `F16` and `F32` GGUF files of [Cohere Transcribe 2 Nano](https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf) and [Cohere Transcribe 2](https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf) on Metal (macOS) and CUDA (Linux). Only `Q8_0` was tested.
 
 - Arabic, Chinese, Dutch, English, French, German, Greek, Italian, Japanese, Korean, Polish, Portuguese, Spanish and Vietnamese. Without `-l` the model decides, but does not report which language it heard.
 - A recording over 35 seconds is cut into pieces of at most that length at a quiet moment. Each piece is a segment in the C API.

@@ -38,7 +38,7 @@ priv fn step_title(mut v: web.View<()>, number: str, title: str) {
 priv fn setup(mut v: web.View<()>) {
     v.section(web.Attrs { id: "setup" }) { v =>
         step_title(mut v, "1", "Get the CLI")
-        para(mut v, "Install the CLI with [Homebrew](https://brew.sh/). The [${size_text(CLI_DOWNLOAD_BYTES)} download]($CLI_RELEASE) excludes models.")
+        para(mut v, "Install the CLI with [Homebrew](https://brew.sh/). The [0.2.0 download]($CLI_RELEASE) (${size_text(CLI_DOWNLOAD_BYTES)}) excludes models.")
         shell(mut v, BREW_CMD)
         note(mut v, "For the C library, build from source or unpack the full archive.")
         v.div(web.Attrs { class: "methods" }) { v =>
@@ -46,11 +46,11 @@ priv fn setup(mut v: web.View<()>) {
                 v.attr("name", "setup")
                 v.el("summary") { v => v.text("Build from source") }
                 v.div(web.Attrs { id: "build", class: "more" }) { v =>
-                    para(mut v, "From the [repository root]($REPOSITORY), use [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28), Git and Apple Clang with `#embed` support. This adds `transcribe` to your current terminal session.")
+                    para(mut v, "From the [repository root]($REPOSITORY), use [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28), Git and Apple Clang on macOS (Clang 18+ on Linux/Windows). For Linux with an NVIDIA GPU (compute capability 7.5+), build the CUDA kernels first ([CUDA guide]($REPOSITORY/blob/main/bench/cuda/README.md)). CPU models (TinyASR and Silero VAD) also build on Linux and Windows (`-o .native/cli/transcribe.exe`) without a GPU SDK. This adds `transcribe` to your current terminal session.")
                     shell(mut v, BUILD)
                     fold(mut v, "dylib", "Build the optional dynamic library", { v =>
-                        para(mut v, "For [app switching](#swap), set `TRANSCRIBE_INCLUDE` to the [transcribe.cpp v0.6.0 `include` directory](https://github.com/handy-computer/transcribe.cpp/tree/v0.6.0/include).")
-                        shell(mut v, "TRANSCRIBE_INCLUDE=/path/to/transcribe.cpp/include bash abi/build.sh lib/libtranscribe.dylib &&\n  lib=\"$$PWD/lib/libtranscribe.dylib\"")
+                        para(mut v, "For [app switching](#swap), set `TRANSCRIBE_INCLUDE` to the [transcribe.cpp v0.6.0 `include` directory](https://github.com/handy-computer/transcribe.cpp/tree/v0.6.0/include). Pass `.so` on Linux or `transcribe.dll` on Windows (also writes `transcribe_runtime.dll`) to `abi/build.py`.")
+                        shell(mut v, "TRANSCRIBE_INCLUDE=/path/to/transcribe.cpp/include python3 -B abi/build.py lib/libtranscribe.dylib &&\n  lib=\"$$PWD/lib/libtranscribe.dylib\"")
                     })
                 }
             }
@@ -132,7 +132,7 @@ priv fn transcribe_file(mut v: web.View<()>, links: Links) {
                     checkpoint(mut v, "[Whisper base]($WHISPER_URL)", "Multilingual", "./whisper.gguf", false)
                 }
             }
-            note(mut v, "Qwen requests a new preview every 400 ms. Unified uses 160 ms chunks with 160 ms of lookahead. Whisper supports multiple windows. GGUF models above are `Q8_0`. The source build also accepts additional Whisper (`tiny` through `large-v3-turbo`, including `.en`) and Parakeet RNN-T/TDT variants in `Q8_0`/`F16`/`F32`; the [benchmarks](${links.benchmarks}) cover Qwen, Unified, TDT and Whisper base.")
+            note(mut v, "Qwen requests a new preview every 400 ms. Unified uses 160 ms chunks with 160 ms of lookahead. Whisper supports multiple windows. GGUF models above are `Q8_0`. The source build also accepts additional Whisper (`tiny` through `large-v3-turbo`, including `.en`) and Parakeet RNN-T/TDT variants in `Q8_0`/`F16`/`F32`; the [benchmarks](${links.benchmarks}) cover Qwen, Unified, TDT, Cohere and Whisper base.")
         })
     }
     v.section(web.Attrs { id: "transcribe" }) { v =>
@@ -146,7 +146,8 @@ priv fn transcribe_file(mut v: web.View<()>, links: Links) {
             View.rich(mut v, " as `english.mp3` and convert it in the same directory.")
         }
         shell(mut v, "afconvert -f WAVE -d LEI16@16000 -c 1 english.mp3 english.wav")
-        para(mut v, "Run once as a file, then at speaking speed with `--live`.")
+        note(mut v, "On Linux or Windows, convert with `ffmpeg -i english.mp3 -ar 16000 -ac 1 -c:a pcm_s16le english.wav`.")
+        para(mut v, "Run once as a file, then at speaking speed with `--live` (on CPU-only Linux or Windows, use `transcribe -m tinyasr-en-es-it-pt -l en english.wav`).")
         shell(mut v, "$FILE_CMD\n$LIVE_CMD")
         v.p(web.Attrs { class: "sample" }) { v => v.text("“${replay.unified().text}”") }
         note(mut v, "Final text goes to stdout. `--live` also sends partial results to stderr. The CLI never opens your mic. See the [CLI reference](${links.cli}) or [silence checks](${links.benchmarks}#silence).")
@@ -196,7 +197,7 @@ priv fn swap(mut v: web.View<()>) {
     fold(mut v, "compatibility", "Compatibility and test coverage", { v =>
         v.el("table", web.Attrs { class: "matrix", label: "C ABI compatibility and limits" }) { v =>
             v.el("tbody") { v =>
-                fact_row(mut v, "Backend", "Local Blood + Metal (no `transcribe.cpp` or `ggml`); TinyASR runs on up to 4 CPU threads; batches run serially")
+                fact_row(mut v, "Backend", "Local Blood + Metal on Apple Silicon or CUDA on Linux (build from source; no `transcribe.cpp` or `ggml`); TinyASR and Silero VAD run on CPU without a GPU (macOS, Linux, Windows); TinyASR uses up to 4 CPU threads and Parakeet's predictor uses available CPU threads; batches run serially")
                 fact_row(mut v, "KV cache & streaming", "Qwen requires default or F16 KV cache; only Unified streams through the C API")
                 fact_row(mut v, "Timestamps", "Parakeet token times, TinyASR word times, Whisper & Cohere segment times")
                 fact_row(mut v, "Client checks", "33 swap/rollback cases across C, Python, TypeScript, Rust & Swift; upstream Python suite 187 pass / 47 skip / 25 fail (CPU-only or unsupported models), run with 0.1.0")
@@ -207,7 +208,7 @@ priv fn swap(mut v: web.View<()>) {
 
 priv fn embed(mut v: web.View<()>, links: Links) {
     fold(mut v, "embed", "Embed in Blood", { v =>
-        para(mut v, "Add `src` and `native` to your workspace; depend on `transcribe`, `compute`, and `engine` (`allow_ffi: true` on the last two; see `bench/tools/latency/native/package.blood`). Pass 16 kHz mono `f32` samples.")
+        para(mut v, "Add `src` and `native` to your workspace; depend on `transcribe`, `compute`, and `engine` (`allow_ffi: true` on the last two and `caps: [.Scheduler]` on `engine`; see `bench/tools/latency/native/package.blood`). Pass 16 kHz mono `f32` samples.")
         code(mut v, "Blood", EMBED_FILE, "")
         note(mut v, "Reuse one session per model and keep the mapped GGUF unchanged until both close.")
     })
@@ -278,7 +279,7 @@ show(result.text)
 """
 
 priv const EMBED_FILE: str = """
-provide { std.sys.Host, std.sys.Threads.Live, compute.Api, engine.Live } {
+provide { std.sys.Host, std.sys.Threads.Live, compute.Api, std.tasks.PoolTasks, engine.Live } {
     let model = transcribe.Model.open(path)?
     defer transcribe.Model.close(move model)
     let session = model.session()?
