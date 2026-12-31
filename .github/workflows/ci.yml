@@ -58,6 +58,7 @@ jobs:
           BLOOD_ARCHIVE: ${{ matrix.blood_archive }}
           BLOOD_SHA256: ${{ matrix.blood_sha256 }}
           TARGET_OS: ${{ matrix.os }}
+          PYTHON: ${{ matrix.python }}
         run: |
           version=$(sed -n 's/.*toolchain: "\([0-9.]*\)".*/\1/p' workspace.blood)
           expected="blood-$version-"
@@ -75,7 +76,7 @@ jobs:
             echo "$BLOOD_SHA256  $BLOOD_ARCHIVE" | shasum -a 256 -c -
           fi
           if [[ "$BLOOD_ARCHIVE" == *.zip ]]; then
-            unzip -q "$BLOOD_ARCHIVE" -d "$tools"
+            "$PYTHON" -m zipfile -e "$BLOOD_ARCHIVE" "$tools"
           else
             tar -xzf "$BLOOD_ARCHIVE" -C "$tools"
           fi
