@@ -7,7 +7,7 @@ Open [colab.ipynb](https://colab.research.google.com/github/chocochu/transcribe.
 ```sh
 bash bench/cuda/setup.sh
 source .cuda/env
-blood --frozen test native/compute native/encoder native/decoder native/qwen native/conformer native/rnnt native/cohere native/whisperenc native/whisper cmd src native/weights native/silero
+blood --frozen test
 python3 bench/cuda/compare.py --model qwen
 ```
 
