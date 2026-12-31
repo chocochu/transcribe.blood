@@ -75,6 +75,9 @@ test "Q8_0, F16 and F32 products cover odd columns, short rows and tile tails" {
                 check_product(g, kind, 96, 64, 32)?
                 check_product(g, kind, 64, 65, 70)?
                 check_product(g, kind, 64, 65, 79)?
+                check_product(g, kind, 96, 65, 199)?
+                check_product(g, kind, 64, 64, 200)?
+                check_product(g, kind, 64, 65, 201)?
             } else {
                 check_product(g, kind, 35, 7, 3)?
                 check_product(g, kind, 35, 7, 17)?

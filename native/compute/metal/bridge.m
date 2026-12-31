@@ -585,14 +585,20 @@ int32_t asr_matmul(uint64_t enc, const View *w, uint32_t kind, const View *x, co
                 key = kind == 8 ? @"mm_q8_64" : @"mm_f16_64";
                 rows = 64;
             }
-            // Beyond six 24-row tiles, the extra weight passes can cost more
-            // than the padding. Prefer 24 rows whenever they already save work.
-            if (kind == 8 && m > 16 && m <= 6 * 24) {
-                uint32_t padded = (m + 31) / 32 * 32;
-                if ((m + 23) / 24 * 24 < padded) {
+            // A Conformer window can leave most of a 32-row tile empty.
+            // Favor fewer padded rows, keeping the smaller tiles for short
+            // inputs or wide outputs where more parallel groups pay off.
+            if (kind == 8 && m > 16 && m <= 8 * 40) {
+                const uint32_t p32 = (m + 31) / 32 * 32;
+                const uint32_t p24 = (m + 23) / 24 * 24;
+                const uint32_t p40 = (m + 39) / 40 * 40;
+                if (m > 6 * 24 && n <= 2048 && p40 < p32 && p40 < p24) {
+                    key = @"mm_q8_40";
+                    rows = 40;
+                } else if (p24 < p32) {
                     key = @"mm_q8_24";
                     rows = 24;
-                } else if (padded - m >= 16) {
+                } else if (m <= 6 * 24 && p32 - m >= 16) {
                     key = @"mm_q8_16";
                     rows = 16;
                 }
