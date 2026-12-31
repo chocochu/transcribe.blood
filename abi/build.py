@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the v0.6.0 transcribe C ABI shared library on macOS, Linux, and Windows.
+"""Build the v0.6.0 transcribe C ABI shared library natively on macOS, Linux, and Windows.
 
 macOS and Linux default to linking Blood's --emit staticlib into one self-contained
 shared library. Windows defaults to --emit cdylib (producing transcribe_runtime.dll
@@ -17,6 +17,8 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+VALID_RUNTIMES = ("auto", "staticlib", "cdylib")
+LINUX_SONAME = "libtranscribe.so.0.6"
 C_FILES = [
     "abi/device.c",
     "abi/model.c",
@@ -29,16 +31,7 @@ C_FILES = [
 ]
 
 
-def detect_os(target):
-    if target:
-        low = target.lower()
-        if "apple" in low or "darwin" in low:
-            return "darwin"
-        if "windows" in low:
-            return "windows"
-        if "linux" in low:
-            return "linux"
-        raise SystemExit(f"unsupported target triple: {target}")
+def detect_host_os():
     if sys.platform == "darwin":
         return "darwin"
     if sys.platform == "win32":
@@ -62,40 +55,40 @@ def run(cmd, env=None):
     subprocess.run(cmd, cwd=ROOT, env=env, check=True)
 
 
-def run_device_test(exe, target_os, base_env):
-    if target_os == "windows":
+def run_device_test(exe, host_os, base_env, tiny_fixture):
+    if host_os == "windows":
         cases = [
-            ("lazy", None),
-            ("malformed-env", "unknown,cpu"),
-            ("malformed-env", "unknown"),
-            ("malformed-metal", "unknown,metal"),
-            ("empty-env", ""),
+            (["lazy", str(tiny_fixture)], None),
+            (["malformed-env"], "unknown,cpu"),
+            (["malformed-env"], "unknown"),
+            (["malformed-metal"], "unknown,metal"),
+            (["empty-env"], ""),
         ]
-        for mode, val in cases:
+        for argv, val in cases:
             env = dict(base_env)
             if val is None:
                 env.pop("TRANSCRIBE_BACKENDS", None)
             else:
                 env["TRANSCRIBE_BACKENDS"] = val
-            run([str(exe), mode], env=env)
+            run([str(exe), *argv], env=env)
         return
 
     # On POSIX, verify raw non-UTF-8 environment bytes fail closed instead of widening to ALL.
     cases = [
-        ("lazy", None),
-        ("malformed-env", b"\xff,cpu"),
-        ("malformed-env", b"cpu,\xff"),
-        ("malformed-env", b"\xff"),
-        ("malformed-metal", b"\xff,metal"),
-        ("empty-env", b""),
+        (["lazy", str(tiny_fixture)], None),
+        (["malformed-env"], b"\xff,cpu"),
+        (["malformed-env"], b"cpu,\xff"),
+        (["malformed-env"], b"\xff"),
+        (["malformed-metal"], b"\xff,metal"),
+        (["empty-env"], b""),
     ]
-    for mode, val in cases:
+    for argv, val in cases:
         env = {os.fsencode(k): os.fsencode(v) for k, v in base_env.items()}
         if val is None:
             env.pop(b"TRANSCRIBE_BACKENDS", None)
         else:
             env[b"TRANSCRIBE_BACKENDS"] = val
-        run([str(exe), mode], env=env)
+        run([str(exe), *argv], env=env)
 
 
 def main():
@@ -103,11 +96,9 @@ def main():
     parser.add_argument("output", help="path to output shared library (.dylib, .so, or .dll)")
     parser.add_argument(
         "--runtime",
-        choices=("auto", "staticlib", "cdylib"),
         default=os.environ.get("TRANSCRIBE_RUNTIME", "auto"),
-        help="Blood runtime linkage mode (default: staticlib on POSIX, cdylib on Windows)",
+        help="Blood runtime linkage mode: auto, staticlib, or cdylib (default: staticlib on POSIX, cdylib on Windows)",
     )
-    parser.add_argument("--target", default=os.environ.get("TRANSCRIBE_TARGET"), help="optional Blood target triple")
     parser.add_argument(
         "--tests",
         action="store_true",
@@ -116,9 +107,14 @@ def main():
     )
     args = parser.parse_args()
 
-    target_os = detect_os(args.target)
-    runtime = ("cdylib" if target_os == "windows" else "staticlib") if args.runtime == "auto" else args.runtime
-    if target_os == "windows" and runtime == "staticlib":
+    if args.runtime not in VALID_RUNTIMES:
+        raise SystemExit(
+            f"invalid --runtime / TRANSCRIBE_RUNTIME: {args.runtime!r} (expected one of {', '.join(VALID_RUNTIMES)})"
+        )
+
+    host_os = detect_host_os()
+    runtime = ("cdylib" if host_os == "windows" else "staticlib") if args.runtime == "auto" else args.runtime
+    if host_os == "windows" and runtime == "staticlib":
         raise SystemExit("Blood 0.0.28 requires --runtime cdylib on Windows (--emit staticlib is unsupported)")
 
     include = Path(os.environ.get("TRANSCRIBE_INCLUDE", ".bench/cpp/source/include")).resolve()
@@ -132,23 +128,21 @@ def main():
     cc = os.environ.get("CC", "clang")
 
     env = dict(os.environ)
-    if target_os == "darwin":
+    if host_os == "darwin":
         env.setdefault("MACOSX_DEPLOYMENT_TARGET", "15.0")
 
     tmp = Path(tempfile.mkdtemp(prefix=".transcribe.", dir=output.parent))
     try:
         blood_cmd = [blood, "--frozen", "build", "transcribe_ffi", "--release", "--emit", runtime]
-        if args.target:
-            blood_cmd.extend(["--target", args.target])
 
         runtime_artifact = None
         if runtime == "staticlib":
             runtime_out = tmp / "runtime.a"
             runtime_link = [str(runtime_out)]
         else:
-            if target_os == "darwin":
+            if host_os == "darwin":
                 runtime_name = "libtranscribe_runtime.dylib"
-            elif target_os == "windows":
+            elif host_os == "windows":
                 runtime_name = "transcribe_runtime.dll"
             else:
                 runtime_name = "libtranscribe_runtime.so"
@@ -159,10 +153,10 @@ def main():
         run(blood_cmd, env=env)
 
         if runtime == "cdylib":
-            if target_os == "darwin":
+            if host_os == "darwin":
                 run(["install_name_tool", "-id", f"@loader_path/{runtime_out.name}", str(runtime_out)], env=env)
                 runtime_link = [str(runtime_out)]
-            elif target_os == "windows":
+            elif host_os == "windows":
                 runtime_lib = runtime_out.with_suffix(".lib")
                 if not runtime_lib.is_file():
                     raise SystemExit(f"missing Windows import library beside {runtime_out}")
@@ -180,10 +174,10 @@ def main():
             f"-I{tmp}",
             f'-DTRANSCRIBE_COMMIT="{commit}"',
         ]
-        if target_os == "darwin":
+        if host_os == "darwin":
             flags.extend(["-fvisibility=hidden", "-Wl,-dead_strip"])
             sys_libs = ["-framework", "Metal", "-framework", "Foundation"] if runtime == "staticlib" else []
-        elif target_os == "linux":
+        elif host_os == "linux":
             flags.extend(["-fvisibility=hidden", "-fPIC", "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections"])
             sys_libs = ["-lpthread", "-lm", "-ldl"]
             if runtime == "cdylib":
@@ -192,10 +186,10 @@ def main():
             flags.append("-D_CRT_SECURE_NO_WARNINGS")
             sys_libs = []
 
-        if args.tests and not args.target:
-            exe_suffix = ".exe" if target_os == "windows" else ""
+        if args.tests:
+            exe_suffix = ".exe" if host_os == "windows" else ""
             test_flags = list(flags)
-            if target_os == "windows":
+            if host_os == "windows":
                 test_flags.extend(["-DTRANSCRIBE_STATIC", "-DTRANSCRIBE_API="])
 
             stream_sources = ["abi/tests/stream.c"] + [f for f in C_FILES if f != "abi/stream.c"]
@@ -207,13 +201,15 @@ def main():
             run([cc, *test_flags, "abi/tests/leases.c", *C_FILES, *runtime_link, *sys_libs, "-o", str(test_leases)], env=env)
             run([str(test_leases)], env=env)
 
+            tiny_fixture = tmp / "tiny-header.tzf"
+            tiny_fixture.write_bytes(b"TZF7" + b"\x00" * 28)
             test_devices = tmp / f"test-devices{exe_suffix}"
             run([cc, *test_flags, "abi/tests/devices.c", *C_FILES, *runtime_link, *sys_libs, "-o", str(test_devices)], env=env)
-            run_device_test(test_devices, target_os, env)
+            run_device_test(test_devices, host_os, env, tiny_fixture)
 
         staged = tmp / output.name
         implib_staged = None
-        if target_os == "darwin":
+        if host_os == "darwin":
             link_cmd = [
                 cc,
                 *flags,
@@ -231,7 +227,7 @@ def main():
                 "-o",
                 str(staged),
             ]
-        elif target_os == "linux":
+        elif host_os == "linux":
             version_script = tmp / "exports.map"
             version_script.write_text("{\n    global: transcribe_*;\n    local: *;\n};\n", encoding="utf-8")
             extra_ld = ["-Wl,--exclude-libs,ALL"] if runtime == "staticlib" else []
@@ -243,7 +239,7 @@ def main():
                 *runtime_link,
                 *extra_ld,
                 f"-Wl,--version-script={version_script}",
-                "-Wl,-soname,libtranscribe.so.0.6",
+                f"-Wl,-soname,{LINUX_SONAME}",
                 *sys_libs,
                 "-o",
                 str(staged),
@@ -272,6 +268,11 @@ def main():
         if implib_staged is not None and implib_staged.is_file():
             shutil.move(str(implib_staged), str(output.with_suffix(".lib")))
         shutil.move(str(staged), str(output))
+        if host_os == "linux" and output.name != LINUX_SONAME:
+            alias = output.parent / LINUX_SONAME
+            if alias.is_symlink() or alias.exists():
+                alias.unlink()
+            alias.symlink_to(output.name)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

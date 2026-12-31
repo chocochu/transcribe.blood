@@ -243,6 +243,8 @@ Verify both compiled Mach-O binaries (covering the Objective-C Metal bridge and 
 bash packaging/check_seal.sh ./transcribe lib/libtranscribe.dylib
 ```
 
+*(Note: on Windows, Blood `0.0.28`’s `PoolTasks` scheduler currently pulls `WS2_32.dll` loopback-waker imports into `transcribe.exe` and `transcribe_runtime.dll` despite zero `.Net` capabilities; Windows release seal guarantees remain gated on an upstream Blood fix.)*
+
 ## Verify and benchmark
 
 Run `python3 -B bench/results/summary.py` to recompute published tables from saved measurements without a GPU.
