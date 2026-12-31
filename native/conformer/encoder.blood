@@ -372,10 +372,13 @@ priv fn Encoder.run(mut s: Encoder, g: compute.Gpu, model: weights.Parakeet, sto
 
 // Write the subsampled rows to state. Return the time spent on the mel.
 priv fn frontend(g: compute.Gpu, file: compute.Buf, model: weights.Parakeet, pcm: [f32], t: Layout,
-                 state: compute.Buf, stop: Atomic<u32>, mut trace: weights.Trace) -> u64
+                 state: compute.Buf, stop: Atomic<u32>, mut trace: weights.Trace, move prepared: Vec<f32> = []) -> u64
     needs { compute.Api } fails { transcribe.Error } {
     let start = std.perf.now_ns()
-    let data = log_mel(pcm, model.hp.frontend(), stop)?
+    let data = if prepared.is_empty() { log_mel(pcm, model.hp.frontend(), stop)? } else { move prepared }
+    if data.len() != t.stride.to_u64() * model.hp.fe_num_mels.to_u64() {
+        fail transcribe.Error { message: "wrong spectrogram size for Parakeet window" }
+    }
     transcribe.check_cancelled(stop)?
     let mel = upload(g, data)?
     let elapsed = std.perf.now_ns() - start
@@ -388,8 +391,9 @@ priv fn frontend(g: compute.Gpu, file: compute.Buf, model: weights.Parakeet, pcm
 
 /// Encode 16 kHz mono PCM into [time, hidden] float rows. Buffered windows
 /// retain the convolution overhang, including on the final right-context flush.
+/// A file reader can pass the window's log-mel features computed ahead of time.
 pub fn encode(g: compute.Gpu, file: compute.Buf, model: weights.Parakeet, tables: Tables, pcm: [f32],
-              window: weights.Window, stop: Atomic<u32>, mut trace: weights.Trace) -> Vec<f32>
+              window: weights.Window, stop: Atomic<u32>, mut trace: weights.Trace, move prepared: Vec<f32> = []) -> Vec<f32>
     needs { compute.Api } fails { transcribe.Error } {
     transcribe.check_cancelled(stop)?
     let hp = model.hp
@@ -399,7 +403,7 @@ pub fn encode(g: compute.Gpu, file: compute.Buf, model: weights.Parakeet, tables
     let n = t.rows * d
     let state = g.buffer(4 * n.to_u64())?
     defer state.free()
-    let mel_elapsed = frontend(g, file, model, pcm, t, state, stop, mut trace)?
+    let mel_elapsed = frontend(g, file, model, pcm, t, state, stop, mut trace, move prepared)?
     transcribe.check_cancelled(stop)?
     let count = 2 * t.radius + 1
     let owned: Option<compute.Buf> = .None

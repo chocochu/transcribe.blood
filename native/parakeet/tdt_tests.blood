@@ -40,6 +40,18 @@ test "TDT v3 offline alignment survives an interrupted request" {
             assert (try e.offline(pcm[..159], stop)).is_err()
             assert e.offline(pcm[..160], stop)?.text.is_empty()
             assert e.offline(pcm, stop)?.text == "How do I change my plan?"
+            // Exercise the middle of the pipeline, with speech on both
+            // sides of each cut and a different phrase in the middle.
+            let unit = 13 * transcribe.SAMPLE_RATE
+            let file = Vec.filled<f32>(3 * unit, 0.0)
+            for i in 0..3 {
+                file.items.copy_from_slice(i * unit + transcribe.SAMPLE_RATE, pcm, 0, pcm.len())
+            }
+            file.items.copy_from_slice(unit + 6 * transcribe.SAMPLE_RATE, pcm, 0, pcm.len())
+            let once = e.offline(file[..unit], stop)?.text
+            let twice = e.offline(file[unit..2 * unit], stop)?.text
+            assert !once.is_empty() && twice != once
+            assert e.offline(file, stop)?.text == "$once $twice $once"
             let out = e.run(pcm, stop, mut trace)?
             assert out.transcript.text == "How do I change my plan?" && out.transcript.language == ""
             assert out.ids == [425, 596, 458, 380, 627, 5501, 1103, 2536, 7956]
