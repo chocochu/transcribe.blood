@@ -489,7 +489,8 @@ kernel void wh_batch_pick(const device float *logits, const device uint *suppres
     for (uint id = t; id <= p[1]; id += 256) {
         if ((suppress[id >> 5] >> (id & 31)) & 1u) continue;
         const float x = logits[row * p[0] + id];
-        if (x > best) {
+        if (!isfinite(x)) continue;
+        if (index == UINT_MAX || x > best) {
             sum = sum * exp(best - x) + 1;
             best = x;
             index = id;

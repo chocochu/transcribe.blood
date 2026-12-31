@@ -246,7 +246,7 @@ priv fn Batch.generate(b: Batch, engine: Engine, spans: [Window], stop: Atomic<u
 // can skip quieter speakers, even on an otherwise confident window.
 priv fn retry(h: Hypothesis, samples: u64, split: bool) -> bool {
     let n = h.ids.len()
-    if !h.ended || h.score < -(n + 1).to_f32() { return true }
+    if !h.ended || !h.score.is_finite() || h.score < -(n + 1).to_f32() { return true }
     // Minimum token rate, in half-tokens per second. Very short answers
     // on a split are at the greatest risk of lost speech.
     let rate: u64 = if !split { 2 } else if n < 30 { 5 } else { 3 }

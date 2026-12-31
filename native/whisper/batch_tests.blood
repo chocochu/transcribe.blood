@@ -118,6 +118,25 @@ test "batched text attention keeps separate histories and selects only unsuppres
         let confidence: [f32; 2] = [0.0; 2]
         out.read_f32(8, mut confidence)?
         assert (confidence[0] + std.f32.ln(2.0)).abs() < 0.00001 && confidence[1] > confidence[0]
+
+        // Invalid scores must not beat finite text, even at the minimum
+        // finite value. A row with no candidates must end and request a retry.
+        let nan = std.f32.from_bits(0x7fc00000u32)
+        let inf = std.f32.INFINITY
+        let low = -std.f32.MAX
+        values.write_f32(0, [1.0, inf, nan, 0.0, -inf, nan, inf, 0.0, low, low, low, 0.0])?
+        zero.write(0, [0, 0, 0, 0])?
+        let check = g.begin()?
+        defer check.discard()
+        check.whisper_batch_pick(values.view(), zero.view(), out.view(), out.view(12), 4, 2, 3)?
+        let _ = check.submit()?
+        let ids: [u8; 12] = [0; 12]
+        let scores: [f32; 3] = [0.0; 3]
+        out.read(0, mut ids)?
+        out.read_f32(12, mut scores)?
+        assert std.bytes.load_u32_le(ids, 0) == 0 && scores[0] == 0.0
+        assert std.bytes.load_u32_le(ids, 4) == 2 && scores[1] == low
+        assert std.bytes.load_u32_le(ids, 8) == 0 && (scores[2] + std.f32.ln(3.0)).abs() < 0.00001
     }
 }
 
@@ -157,6 +176,11 @@ test "file retries catch early stops and repeated tails without replacing slow s
     assert !retry(h, 13 * RATE, false) && retry(h, 13 * RATE, true)
     h.ids = [i for i in 0..32u32]
     assert !retry(h, 16 * RATE, true)
+    for invalid in [std.f32.from_bits(0x7fc00000u32), std.f32.INFINITY] {
+        h.score = invalid
+        assert retry(h, 16 * RATE, true)
+    }
+    h.score = 0.0
     assert retry(h, 22 * RATE, true)
     for i in 0..8u32 { h.ids.push(i) }
     assert retry(h, 8 * RATE, false)
