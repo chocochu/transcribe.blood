@@ -20,6 +20,22 @@ int main(int argc, char **argv) {
         assert(select_gpu_device(TRANSCRIBE_BACKEND_VULKAN, NULL, &dev) == TRANSCRIBE_ERR_BACKEND);
         assert(dev == NULL);
 
+        // Rejecting a GPU backend request for a CPU-only model must not freeze the process mask either.
+        if (argc > 2) {
+            struct transcribe_model_load_params lp;
+            transcribe_model_load_params_init(&lp);
+            lp.backend = TRANSCRIBE_BACKEND_CUDA;
+            Model *m = NULL;
+            assert(transcribe_model_load_file(argv[2], &lp, &m) == TRANSCRIBE_ERR_BACKEND);
+            assert(m == NULL);
+            lp.backend = TRANSCRIBE_BACKEND_METAL;
+            assert(transcribe_model_load_file(argv[2], &lp, &m) == TRANSCRIBE_ERR_BACKEND);
+            assert(m == NULL);
+            lp.device = (transcribe_device_t)(uintptr_t)1;
+            assert(transcribe_model_load_file(argv[2], &lp, &m) == TRANSCRIBE_ERR_INVALID_ARG);
+            assert(m == NULL);
+        }
+
         // Because nothing above fixed the mask, narrowing to CPU still succeeds.
         struct transcribe_backend_init_params params;
         transcribe_backend_init_params_init(&params);

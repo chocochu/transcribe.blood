@@ -37,7 +37,7 @@ Live dictation and file transcription · transcribe.cpp v0.6.0 C API · Offline 
 | **Models** | Unmodified `transcribe.cpp` GGUFs — **Qwen3-ASR**, **Parakeet**, **Whisper**, **Cohere Transcribe 2**, and CPU **Silero VAD** — plus **TinyASR** packs on the CPU (no `ggml`, no `transcribe.cpp`, no Python) |
 | **C ABI** | Drop-in `transcribe.cpp` v0.6.0 (`171` exported symbols) for C, Python, Swift, TypeScript, and Rust apps |
 | **Parity** | Identical transcripts across [41,260 recordings in eight datasets](bench/results/README.md#public-accuracy) and all paired live trials |
-| **Offline seal** | Engine & `libtranscribe.dylib` declare only `.Scheduler`, for CPU threads (zero `.Net`, zero `.Process`); **0 network symbols** verified by [check_seal.sh](packaging/check_seal.sh) |
+| **Offline seal** | Engine declares only `.Scheduler` and `libtranscribe.dylib` declares only `.Env`, `.Fs`, `.Scheduler`, `.Random` (zero `.Net`, zero `.Process`); **0 network symbols** verified by [check_seal.sh](packaging/check_seal.sh) |
 | **vs. [`whisper.blood`](https://github.com/Heman10x-NGU/whisper.blood)** | `whisper.blood` is an English-only offline Whisper CLI (`base.en`/`small.en`); `transcribe.blood` is a multi-architecture engine + `transcribe.cpp` v0.6 C library built for sub-100 ms live dictation |
 
 ## Transcribe a WAV
@@ -199,7 +199,7 @@ TRANSCRIBE_LIBRARY="$lib" python3 app.py
 | --- | --- |
 | **Compiled apps** | Create `ln -s libtranscribe.dylib lib/libtranscribe.0.6.dylib` and match `@rpath/libtranscribe.0.6.dylib` ([switch & rollback guide](packaging/INSTALL.md#switch-an-existing-v060-app-and-roll-back)); static clients need rebuilding |
 | **Bindings tested** | [C & Python](bench/tools/compatibility/swap/README.md), [Swift, TypeScript & Rust](bench/tools/compatibility/bindings/README.md) |
-| **Backend & threading** | Metal required, though TinyASR runs on up to 4 CPU threads; batches run serially; Parakeet predictor uses 1 CPU thread; Qwen rejects `TRANSCRIBE_KV_TYPE_F32` |
+| **Backend & threading** | Metal required for GPU checkpoints; Silero VAD and TinyASR run on the CPU without Metal (TinyASR uses up to 4 CPU threads); batches run serially; Parakeet predictor uses 1 CPU thread; Qwen rejects `TRANSCRIBE_KV_TYPE_F32` |
 | **Streaming & timestamps** | Buffered C API streaming on Unified only; Parakeet token times, TinyASR word times, Whisper & Cohere segment times in C API (use `TRANSCRIBE_TIMESTAMPS_NONE` for CLI parity) |
 
 ## Embed in Blood

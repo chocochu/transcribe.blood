@@ -93,8 +93,12 @@ pub fn Enc.layer_norm(e: Enc, x: View, weight: View, b: View, out: View, rows: u
     dispatch(e, "enc_norm", [x, weight, b, out], [width], [rows, 1, 1], [256, 1, 1])?
 }
 
+/// RMS-normalize `rows` vectors; `width` must be a positive multiple of 128 up to 4096.
 pub fn Enc.rms_norm(e: Enc, x: View, residual: View, weight: View, out: View, rows: u32, width: u32, eps: f32, add: bool)
     needs { Api } fails { transcribe.Error } {
+    if width == 0 || width % 128 != 0 || width > 4096 {
+        fail transcribe.Error { kind: .InvalidInput, message: "rms_norm requires width in 128..=4096 and a multiple of 128, got $width" }
+    }
     let flags: u32 = if add { 1 } else { 0 }
     dispatch(e, "dec_rms", [x, residual, weight, out], [width, eps.to_bits(), flags], [rows, 1, 1], [width / 4, 1, 1])?
 }

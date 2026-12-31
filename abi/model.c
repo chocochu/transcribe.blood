@@ -240,9 +240,10 @@ static Status load(Model *m, const char *path, const struct transcribe_model_loa
         if (on_cpu(m)) {
             bool cpu = p->backend == TRANSCRIBE_BACKEND_AUTO || p->backend == TRANSCRIBE_BACKEND_CPU
                 || p->backend == TRANSCRIBE_BACKEND_CPU_ACCEL;
+            // Reject incompatible backend requests before calling cpu_device() so the process mask stays unfrozen.
+            if (!cpu) return p->device ? TRANSCRIBE_ERR_INVALID_ARG : TRANSCRIBE_ERR_BACKEND;
             transcribe_device_t device = cpu_device();
-            if (p->device && (!cpu || p->device != device)) return TRANSCRIBE_ERR_INVALID_ARG;
-            if (!cpu) return TRANSCRIBE_ERR_BACKEND;
+            if (p->device && p->device != device) return TRANSCRIBE_ERR_INVALID_ARG;
             m->device = device;
         } else {
             status = select_gpu_device(p->backend, p->device, &m->device);
