@@ -24,10 +24,9 @@ pub fn Engine.offline(e: Engine, pcm: [f32], stop: std.sync.Atomic<u32>)
         let trace = weights.Trace {}
         return e.run(pcm, stop, mut trace)?.transcript
     }
-    // Keep more speech together, with room for a pause search inside
-    // the encoder's 20.5 seconds of cached relative positions.
-    let goal: u64 = 18 * transcribe.SAMPLE_RATE
-    let spans = transcribe.pcm.split(pcm, (pcm.len() + goal - 1) / goal, stop)?
+    let limit = conformer.max_samples(model.hp, true)
+    let goal = std.num.min(18 * transcribe.SAMPLE_RATE, limit)
+    let spans = transcribe.pcm.split(pcm, (pcm.len() + goal - 1) / goal, stop, limit)?
     if spans.is_empty() { return transcribe.Transcript { text: "", language: "" } }
     let net = e.net
     let window = weights.Window { radius: model.att_radius }

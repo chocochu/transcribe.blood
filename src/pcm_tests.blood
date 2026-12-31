@@ -41,3 +41,20 @@ test "the speech spans stay ordered around a silent window" {
     stop.store(1, .Release)
     assert (try split(pcm, 1, stop)) is .Err(e) && e.kind == .Cancelled
 }
+
+test "opposing pause searches keep the middle window inside its limit" {
+    let x = Vec.filled<f32>(54 * RATE, 0.125)
+    for second in [16u64, 38] {
+        for i in second * RATE - 6 * HOP..second * RATE + 6 * HOP { x[i] = 0.0 }
+    }
+    // Keep the middle audible even when both pauses lie outside it.
+    x[27 * RATE] = 0.0
+    let stop = std.sync.Atomic.new<u32>(0)
+    let free = split(x, 3, stop)?
+    assert free[1] == (16 * RATE, 38 * RATE)
+    let limit = 20 * RATE + 28 * HOP
+    let spans = split(x, 3, stop, limit)?
+    assert spans.len() == 3 && spans[0].0 == 0 && spans[2].1 == x.len()
+    for (a, b) in spans { assert b - a <= limit }
+    assert spans[0].1 == spans[1].0 && spans[1].1 == spans[2].0
+}

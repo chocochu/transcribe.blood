@@ -3,10 +3,11 @@ namespace conformer
 // Largest T for which T * (2T - 1) relative scores fit a Metal uint index.
 priv const MAX_ROWS: u32 = 46_341
 
-/// Maximum samples in one offline pass. The centered STFT's extra frame
-/// is dropped before subsampling, so the full last hop is usable.
-pub fn max_samples(hp: weights.ParakeetConfig) -> u64 {
-    let rows = std.num.min(hp.enc_pos_emb_max_len, MAX_ROWS)
+/// Maximum samples in one offline pass. When splitting a file, stay
+/// within the cached relative positions. A window of N rows needs
+/// offsets through N - 1. The extra centered STFT frame is dropped.
+pub fn max_samples(hp: weights.ParakeetConfig, cached: bool = false) -> u64 {
+    let rows = std.num.min(hp.enc_pos_emb_max_len, if cached { TABLE_RADIUS + 1 } else { MAX_ROWS })
     rows.to_u64() * hp.enc_subsampling_factor.to_u64() * hp.fe_hop_length.to_u64()
 }
 

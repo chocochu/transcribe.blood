@@ -76,10 +76,9 @@ pub fn adjusted(pcm: [f32]) -> Vec<f32> {
     out
 }
 
-priv fn quiet_cut(pcm: [f32], center: u64) -> u64 {
+priv fn quiet_cut(pcm: [f32], center: u64, radius: u64) -> u64 {
     // Minimize energy in a 240 ms interval within two seconds of center.
     // Each 20 ms block contributes to twelve consecutive candidates.
-    let radius = 2 * RATE
     let first = center - radius - 6 * HOP
     let ring: [f64; 12] = [0.0; 12]
     let sum: f64 = 0.0
@@ -104,17 +103,23 @@ priv fn quiet_cut(pcm: [f32], center: u64) -> u64 {
 }
 
 /// Divide the recording into balanced spans near pauses. The caller sets
-/// the number of spans to fit its model. A silent span needs no inference.
-pub fn split(pcm: [f32], count: u64, stop: std.sync.Atomic<u32>)
+/// the number of spans so even cuts fit the limit. Silence needs no inference.
+pub fn split(pcm: [f32], count: u64, stop: std.sync.Atomic<u32>, limit: u64 = std.u64.MAX)
     -> Vec<(u64, u64)> fails { transcribe.Error } {
     let out: Vec<(u64, u64)> = []
+    if count == 0 { return out }
+    // Neighboring cuts can move apart. Allow one hop for rounding
+    // their centers, then share the remaining space between both cuts.
+    let span = pcm.len() / count
+    let room = limit - std.num.min(limit, span + HOP)
+    let radius = std.num.min(2 * RATE, room / (2 * HOP) * HOP)
     let start: u64 = 0
     for i in 0..count {
         transcribe.check_cancelled(stop)?
         let center = (i + 1) * pcm.len() / count
         // Two 2 s searches must not overlap. Each needs 120 ms on both sides.
-        let end = if i + 1 == count || pcm.len() / count < 5 * RATE { center } else {
-            quiet_cut(pcm, center / HOP * HOP)
+        let end = if i + 1 == count || span < 5 * RATE || radius == 0 { center } else {
+            quiet_cut(pcm, center / HOP * HOP, radius)
         }
         if audible(pcm[start..end]) { out.push((start, end)) }
         start = end
