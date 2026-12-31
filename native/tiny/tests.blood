@@ -70,7 +70,10 @@ test "integer attention stays close to the exact one" {
     }
 }
 
-test "offline TinyASR validates language, skips silence and checks cancellation" {
+test "offline TinyASR splits near pauses and skips silence before recognition" {
+    assert piece_count(0) == 0 && piece_count(1) == 1
+    assert piece_count(20 * RATE - 1) == 1 && piece_count(20 * RATE) == 2
+    assert piece_count(42 * RATE) == 4 && piece_count(81 * RATE) == 5
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let .Some(path) = std.sys.Env.var("TINYASR_PACK") else { return }
         let .Some(vad) = std.sys.Env.var("SILERO_GGUF") else { return }
