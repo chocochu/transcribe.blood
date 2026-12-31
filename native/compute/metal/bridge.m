@@ -168,9 +168,16 @@ void asr_release(uint64_t h) {
     }
 }
 
+// A single GPU needs no display lookup. With more than one device,
+// let macOS choose the default as usual.
+static id<MTLDevice> select_device(void) {
+    NSArray<id<MTLDevice>> *devices = MTLCopyAllDevices();
+    return devices.count == 1 ? devices.firstObject : MTLCreateSystemDefaultDevice();
+}
+
 int32_t asr_device_info(uint8_t *name, size_t cap, ASRDeviceInfo *info) {
     @autoreleasepool {
-        id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+        id<MTLDevice> device = select_device();
         if (!device) return 0;
         const char *utf8 = device.name.UTF8String ?: "";
         size_t n = MIN(strlen(utf8), cap);
@@ -187,7 +194,7 @@ int32_t asr_device_info(uint8_t *name, size_t cap, ASRDeviceInfo *info) {
 
 uint64_t asr_open(void) {
     @autoreleasepool {
-        id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+        id<MTLDevice> device = select_device();
         if (!device || ![device supportsFamily:MTLGPUFamilyApple7]) {
             fail("an Apple Silicon Metal device is required");
             return 0;
