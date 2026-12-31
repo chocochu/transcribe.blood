@@ -250,7 +250,9 @@ uint64_t asr_map_file(uint64_t gpu, const uint8_t *path, size_t len, uint64_t *f
             }
             close(fd);
         } else {
-            void *base = mmap(NULL, bytes, PROT_READ, MAP_PRIVATE, fd, 0);
+            // Share clean file pages with Metal. Wiring private mappings for
+            // the first dispatch costs tens of milliseconds on large models.
+            void *base = mmap(NULL, bytes, PROT_READ, MAP_SHARED, fd, 0);
             int err = errno;
             close(fd);
             if (base == MAP_FAILED) { fail(strerror(err)); return 0; }
