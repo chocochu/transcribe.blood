@@ -157,14 +157,14 @@ priv fn submit(w: Worker, pcm: [f32], release: bool) needs { Backend } fails { E
             clear(mut st, w.decoder)
             fail Error { message: "invalid recording length" }
         }
-        st.pcm.reserve(pcm.len())
         for sample in pcm {
             if !std.f32.is_finite(sample) {
                 clear(mut st, w.decoder)
                 fail Error { message: "non-finite audio sample" }
             }
-            st.pcm.push(sample)
         }
+        st.pcm.reserve(pcm.len())
+        st.pcm.items.copy_from_slice(st.pcm.len(), pcm, 0, pcm.len())
         if release { return queue_final(mut st, w.decoder) }
         if due(st, before) {
             st.queued = .Some(std.perf.now_ns())
