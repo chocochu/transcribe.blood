@@ -78,9 +78,11 @@ The first run downloads the selected model from Hugging Face and verifies its SH
 | Smallest, on the CPU · [TinyASR][tiny] English, Russian, Ukrainian | `transcribe -m tinyasr-en-ru-uk -l en recording.wav` | 35 MB |
 | Smallest, on the CPU · [TinyASR][tiny] English, Spanish, Italian, Portuguese | `transcribe -m tinyasr-en-es-it-pt -l en recording.wav` | 33 MB |
 
-**Offline files** use parallel decoding by default with TinyASR on CPU, Parakeet TDT and F16 or Q8_0 Whisper on Apple Silicon. Whisper uses less padding for short files and detects the language once per recording. The file decoders split near pauses, skip steady noise and raise quiet voices. Split points and words can change. Use `transcribe --parity -m whisper-base.en-F16.gguf recording.wav` or `model.session(.None, true)` in Blood to keep the original file decoder, including Ultra’s neural speech detector. Live transcription and the C API retain their existing behavior.
+**Offline files** use parallel decoding by default with TinyASR on CPU, Parakeet TDT and F16 or Q8_0 Whisper on Apple Silicon. Whisper uses less padding for short files and detects the language once per recording. The file decoders split near pauses, skip steady noise and raise quiet voices.
 
-Add `--live` to replay the WAV at speaking speed with Parakeet Unified, Qwen or TinyASR. Previews go to `stderr`, final text to `stdout`. The CLI never opens the microphone. If [silence produces text](bench/results/accuracy.md#silence-and-short-replies), try `--live --vad vad.gguf` with [Silero VAD](native/silero/README.md).
+**Live dictation** uses `--live` to replay the WAV at speaking speed with Parakeet Unified, Qwen or TinyASR. Previews go to `stderr`, final text to `stdout`. TinyASR now keeps completed sentences and prepares the final text during pauses. The CLI never opens the microphone. If [silence produces text](bench/results/accuracy.md#silence-and-short-replies), try `--live --vad vad.gguf` with [Silero VAD](native/silero/README.md).
+
+**Compatibility.** The faster defaults can change words and punctuation. Use `--parity` to keep the earlier file decoder, including Ultra’s neural speech detector, or `--live --parity` for the earlier TinyASR previews and final. In Blood, use `model.session(.None, true)` for either mode. The C API keeps its existing behavior.
 
 <p align="center">
   <img src="assets/readme/live.webp" width="100%" alt="Live dictation on Apple M4 Pro: speech waveform turning into live text with a 57 ms final wait.">
@@ -244,7 +246,8 @@ Call `session.begin("auto", .Live)?` → `session.feed(frame)?` → `session.pol
 | Session mode | During recording | At finish | Min samples |
 | --- | --- | --- | --- |
 | `.Offline` | Buffers audio | Transcribes full audio once | 320 (Unified) · 201 (Qwen) |
-| `.Live` *(Qwen / Unified / TinyASR)* | Periodic / buffered previews | Full-audio pass (Qwen & TinyASR reuse exact-match previews) | 320 (Unified) · 201 (Qwen) · 1 (TinyASR) |
+| `.Live` *(Qwen / Unified)* | Periodic / buffered previews | Full-audio pass (Qwen can reuse an exact-match preview) | 320 (Unified) · 201 (Qwen) |
+| `.Live` *(TinyASR)* | Updates the open sentence as speech arrives | Uses the last decode if only silence followed, otherwise reads the final words | 1 |
 | `.Stream` *(Unified only)* | Streaming decoder previews | Flushes streaming state (punctuation can differ) | 1 |
 
 ## Offline inference
