@@ -159,7 +159,7 @@ pub fn decode(
         // The original call length selects the reduction even for a short tail.
         let start = if t < grouped { t % 4 * net.enc.bias.len() } else { 0 }
         if t >= grouped {
-            provide { Few } { project(net.enc, frames[off..off + net.width], mut s.buffers.enc, batch) }
+            project(net.enc, frames[off..off + net.width], mut s.buffers.enc, batch)
         } else if start == 0 {
             project_four(net.enc, frames[off..off + 4 * net.width], mut s.buffers.enc)
         }
@@ -167,10 +167,8 @@ pub fn decode(
         for _ in 0..(if net.global_budget { budget } else { cap }) {
             transcribe.check_cancelled(stop)?
             budget -= 1
-            provide { Few } {
-                if !s.buffers.ready { predict(net, s.last, mut s.buffers) }
-                joint(net, mut s.buffers, start)
-            }
+            if !s.buffers.ready { predict(net, s.last, mut s.buffers) }
+            joint(net, mut s.buffers, start)
             if first {
                 trace_first(net, s.buffers, mut trace)
                 first = false

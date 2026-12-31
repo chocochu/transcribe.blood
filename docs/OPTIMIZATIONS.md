@@ -241,7 +241,7 @@ The development checks matched 3.20 million mel values and 277,504 positional va
 
 The [RNN-T network](../native/rnnt/network.blood) unpacks predictor and joint weights to contiguous CPU floats at load time. The [decoder](../native/rnnt/decode.blood) keeps the candidate prediction and projection ready through blank frames, including across chunk boundaries. It swaps candidate and committed state when a symbol is emitted.
 
-In [the SIMD kernels](../native/rnnt/kernels.blood), `dot_pair` shares each input load across two output rows, with bounds checks outside the inner loop. `project_four` uses a weight read for four consecutive Unified frames. TDT can jump over frames, so it skips this grouping. On three Unified fixtures, grouping reduced passes over the encoder projection weights from 137 to 38. Paired dot products saved about 12 ms on the 33.84-second TDT development file. Large products split their rows over up to four threads, so one core does not read all the weights. Each row keeps its own accumulators, so the split never changes a bit.
+In [the SIMD kernels](../native/rnnt/kernels.blood), `dot_pair` shares each input load across two output rows, with bounds checks outside the inner loop. `project_four` uses a weight read for four consecutive Unified frames. TDT can jump over frames, so it skips this grouping. On three Unified fixtures, grouping reduced passes over the encoder projection weights from 137 to 38. Paired dot products saved about 12 ms on the 33.84-second TDT development file. Large products split their rows across the available CPU threads, so one core does not read all the weights. Each row keeps its own accumulators, so the split never changes a bit.
 
 #### O25. Avoid repeated window and token work
 

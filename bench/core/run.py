@@ -209,8 +209,6 @@ def start(plan, out=None):
         if plan.kind in config.TIMED:
             if not report["machine"]["ac_power"]:
                 print("Warning: on battery power, so timings may drift.")
-            if report["machine"]["load"] > os.cpu_count() / 2:
-                print("Warning: this computer is busy, so small differences may not show.")
         # Saved now and after every result, so a run that stops early can still be read.
         run.save()
         yield run

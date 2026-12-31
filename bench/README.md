@@ -112,7 +112,7 @@ Metrics are computed from the measurements, so `--from` can show one you hadn’
 | `reference`, `units`, `errors`, `wrong`, `missing`, `extra` | In accuracy, the human transcript and its score |
 | `passed`, `took` | For a check, its result and how many seconds it ran |
 
-Run `full` suites before publishing, on an idle Mac on AC power. For accuracy that downloads several gigabytes and takes hours.
+Run `full` suites before publishing. For accuracy that downloads several gigabytes and takes hours.
 
 ## Extend
 

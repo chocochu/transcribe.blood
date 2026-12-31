@@ -85,14 +85,6 @@ priv fn project_four(p: Projection, frames: [f32], mut out: [f32]) requires fram
 /// Below this many multiply-adds a product stays on its thread.
 const MIN_WORK: u64 = 1 << 19
 
-/// More threads than this add little to steps this short.
-const THREADS: u64 = 4
-
-priv layer Few: std.tasks.Tasks needs { std.tasks.Tasks } {
-    fn width() -> u64 { std.num.min(std.tasks.Tasks.width(), THREADS) }
-    ..
-}
-
 // Rows in each thread's block, always even. A row's value never depends on its block.
 priv fn block(rows: u64, work: u64) -> u64 needs { std.tasks.Tasks } {
     let w = std.tasks.Tasks.width()
