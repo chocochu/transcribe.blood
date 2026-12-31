@@ -21,6 +21,7 @@ test "model names are distinct from local paths and never match arbitrary URLs" 
         let no_home: Option<str> = try model_path("parakeet")
         assert no_home is .None
         std.sys.Env.Test.set("HOME", "/user")
+        std.sys.Env.Test.set("USERPROFILE", "C:\\user")
         let remove_path: Option<()> = try manage(.Remove("../qwen"))
         assert remove_path is .None
         let remote: Option<()> = try manage(.Pull("https://example.com/model.gguf"))
@@ -58,6 +59,7 @@ priv layer FixtureProcess: std.sys.Process needs { std.sys.Process, std.sys.Fs }
 test "a verified pull is atomic, reused offline and removable by name" {
     provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Signals.Test, std.sys.Process.Test } {
         std.sys.Env.Test.set("HOME", "/my home")
+        std.sys.Env.Test.set("USERPROFILE", "C:\\my home")
         let dir = model_dir()?
         let item = Checkpoint { name: "parakeet", title: "fixture", size: 3, url: "ok", sha256: ABC_SHA256 }
         let path = checkpoint_path_in(item, std.path.host_flavor(), dir)
