@@ -4,25 +4,37 @@ namespace transcribe.pcm
 priv const RATE: u64 = transcribe.SAMPLE_RATE
 priv const HOP: u64 = 320
 
-// Reject silence and steady noise at the 16-bit quantization floor. If
-// even one sample crosses that floor, leave the decision to the model.
+// Speech changes in level or spectrum, even when whispered. Compare
+// 20 ms blocks at full bandwidth and after first differencing. Stop
+// scanning as soon as either energy varies by more than about 3.5 dB.
 priv fn audible(pcm: [f32]) -> bool {
     let low = std.f32.MAX
     let high: f32 = 0.0
+    let low_diff = std.f32.MAX
+    let high_diff: f32 = 0.0
+    let short = pcm.len() < RATE / 2
     for i in 0..(pcm.len() + HOP - 1) / HOP {
-        let start = i * HOP
-        let end = std.num.min(start + HOP, pcm.len())
+        let end = std.num.min((i + 1) * HOP, pcm.len())
+        let start = end - std.num.min(end, HOP)
         let energy: f32 = 0.0
+        let diff: f32 = 0.0
+        let prev = pcm[start]
         for x in pcm[start..end] {
-            if x.abs() > 4.0 / 32768.0 { return true }
+            // A very short word may have no quiet frames.
+            if short && x.abs() > 4.0 / 32768.0 { return true }
             energy += x * x
+            let d = x - prev
+            diff += d * d
+            prev = x
         }
-        if end - start == HOP {
-            low = std.num.min(low, energy)
-            high = std.num.max(high, energy)
-        }
+        low = std.num.min(low, energy)
+        high = std.num.max(high, energy)
+        low_diff = std.num.min(low_diff, diff)
+        high_diff = std.num.max(high_diff, diff)
+        if (high > 0.0 && high > 2.25 * low) ||
+            (high_diff > 0.0 && high_diff > 2.25 * low_diff) { return true }
     }
-    high > 0.0 && high >= 4.0 * low
+    false
 }
 
 // Bring up sustained quiet speakers before log-mel flooring loses them.

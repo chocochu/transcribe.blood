@@ -124,6 +124,9 @@ test "batched text attention keeps separate histories and selects only unsuppres
 test "offline windows prefer pauses and cover all samples within the encoder limit" {
     let stop: Atomic<u32> = Atomic.new(0)
     let pcm = Vec.filled<f32>(72 * RATE, 0.001)
+    for i in 0..pcm.len() / HOP {
+        if i % 2 == 0 { pcm[i * HOP] = 0.05 }
+    }
     let pause = TARGET + RATE
     for i in pause - 6 * HOP..pause + 6 * HOP { pcm[i] = 0.0 }
     let spans = windows(pcm, stop)?

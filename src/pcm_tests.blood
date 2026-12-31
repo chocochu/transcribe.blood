@@ -11,6 +11,15 @@ test "offline decoding distinguishes the noise floor from quiet speech" {
     assert audible(pcm) && adjusted(pcm).is_empty()
 }
 
+test "stationary sound is skipped but a change of pitch at constant level is kept" {
+    let pcm = Vec.filled<f32>(RATE, 0.0)
+    for i in 0..pcm.len() { pcm[i] = if i % 16 < 8 { 0.1 } else { -0.1 } }
+    assert !audible(pcm) && !audible(pcm[..RATE - 1])
+    assert audible(pcm[..HOP])
+    for i in RATE / 2..RATE { pcm[i] = if i % 4 < 2 { 0.1 } else { -0.1 } }
+    assert audible(pcm)
+}
+
 test "local gain lifts sustained quiet speech without clipping a neighboring voice" {
     let pcm = Vec.filled<f32>(4 * RATE, 0.5)
     assert adjusted(pcm).is_empty()
