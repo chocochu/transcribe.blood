@@ -259,25 +259,28 @@ inline uint2 mm_position(threadgroup float *indices, uint tid, uint threads) {
 // between two adjacent output tiles for 9–16 rows of Q8_0 with 16 splits.
 // A block of 32 Q8_0 weights uses a single scale after its dot product.
 // For the 64-wide path, dequantize both blocks before the matrix product.
-template <typename W, uint Step, uint Fixed>
+// Whisper's vocabulary instead reuses each 8-column weight tile for
+// up to three input tiles. The normal one-tile path keeps its reduction.
+template <typename W, uint Step, uint Fixed, uint RowTiles = 1>
 kernel void mm_small(const device W *w, const device float *x, device float *y,
                      constant MMShape &p, uint2 group [[threadgroup_position_in_grid]],
                      uint tid [[thread_index_in_threadgroup]], uint sg [[simdgroup_index_in_threadgroup]],
                      uint groups [[simdgroups_per_threadgroup]]) {
     const uint splits = Fixed ? Fixed : groups;
-    constexpr uint Tiles = Fixed && Step == 64 ? 2 : 1;
+    constexpr uint ColTiles = Fixed && Step == 64 && RowTiles == 1 ? 2 : 1;
+    constexpr uint Tiles = RowTiles * ColTiles;
     threadgroup float partial[Fixed ? Fixed : 32][64 * Tiles];
     const uint2 pos = mm_position(partial[0], tid, 32 * splits);
     const uint a = pos.x, b = pos.y;
-    const uint col = group.x * (8 * Tiles), row = group.y * 8;
-    const device float *x0 = x + ulong(min(row + b, p.m - 1)) * p.k;
-    const device float *x1 = x + ulong(min(row + b + 1, p.m - 1)) * p.k;
+    const uint col = group.x * (8 * ColTiles), row = group.y * (8 * RowTiles);
     simdgroup_float8x8 sum[Tiles];
     for (uint f = 0; f < Tiles; ++f) sum[f] = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
 
     for (uint block = sg; block < p.k / Step; block += splits) {
         const ulong k = ulong(block) * Step;
         if constexpr (Step == 32) {
+            const device float *x0 = x + ulong(min(row + b, p.m - 1)) * p.k;
+            const device float *x1 = x + ulong(min(row + b + 1, p.m - 1)) * p.k;
             const device MMQ8 &q = w[ulong(min(col + a, p.n - 1)) * (p.k / 32) + block];
             simdgroup_float8x8 dot = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
             for (uint j = 0; j < 8; j += 4) {
@@ -300,8 +303,13 @@ kernel void mm_small(const device W *w, const device float *x, device float *y,
         } else {
             for (uint j = 0; j < 8; j += 4) {
                 const ulong v = k + 8 * a + j;
-                const float4 p0 = mm_load(x0, v), p1 = mm_load(x1, v);
-                for (uint f = 0; f < Tiles; ++f) {
+                float4 p0[RowTiles], p1[RowTiles];
+                for (uint r = 0; r < RowTiles; ++r) {
+                    const ulong t = min(row + 8*r + b, p.m - 1);
+                    p0[r] = mm_load(x, t * p.k + v);
+                    p1[r] = mm_load(x, min(t + 1, ulong(p.m - 1)) * p.k + v);
+                }
+                for (uint f = 0; f < ColTiles; ++f) {
                     const ulong base = ulong(min(col + 8*f + a, p.n - 1)) * p.k;
                     float4 w0, w1;
                     if constexpr (is_same_v<W, MMQ8>) {
@@ -319,9 +327,11 @@ kernel void mm_small(const device W *w, const device float *x, device float *y,
                         simdgroup_float8x8 wa, xb;
                         wa.thread_elements()[0] = w0[i];
                         wa.thread_elements()[1] = w1[i];
-                        xb.thread_elements()[0] = p0[i];
-                        xb.thread_elements()[1] = p1[i];
-                        simdgroup_multiply_accumulate(sum[f], wa, xb, sum[f]);
+                        for (uint r = 0; r < RowTiles; ++r) {
+                            xb.thread_elements()[0] = p0[r][i];
+                            xb.thread_elements()[1] = p1[r][i];
+                            simdgroup_multiply_accumulate(sum[f * RowTiles + r], wa, xb, sum[f * RowTiles + r]);
+                        }
                     }
                 }
             }
@@ -331,7 +341,8 @@ kernel void mm_small(const device W *w, const device float *x, device float *y,
     for (uint f = 0; f < Tiles; ++f) simdgroup_store(sum[f], partial[sg] + 64*f, 8);
     threadgroup_barrier(mem_flags::mem_threadgroup);
     for (uint i = tid; i < 64 * Tiles; i += 32 * splits) {
-        const uint r = row + i % 8, c = col + i / 8;
+        const uint r = row + 8 * ((i / 64) % RowTiles) + i % 8;
+        const uint c = col + 8 * (i / (64 * RowTiles)) + i / 8 % 8;
         if (r >= p.m || c >= p.n) continue;
         float v = 0;
         for (uint s = 0; s < splits; ++s) v += partial[s][i];
@@ -347,6 +358,8 @@ MM_SMALL("small_q8_16",       MMQ8,  64, 16)
 MM_SMALL("small_f16",         half,  64, 0)
 MM_SMALL("small_f32",         float, 64, 0)
 #undef MM_SMALL
+template [[host_name("wh_vocab_f16")]] kernel void mm_small<half, 64, 2, 3>(
+    const device half *, const device float *, device float *, constant MMShape &, uint2, uint, uint, uint);
 
 // Pack each group of eight rows for the 16 x 16 Q8_0 kernel. The same
 // input can feed multiple projections. Token verification keeps its floats.

@@ -162,6 +162,9 @@ priv fn Batch.generate(b: Batch, engine: Engine, spans: [Window], stop: Atomic<u
     let hp = engine.model.hp
     let n = engine.net
     n.batched = true
+    // No timestamps or control tokens can win. Restrict the output product
+    // to the text prefix and EOS. Prompt embedding still indexes the full file.
+    n.embedding.dims[1] = hp.eos_token_id + 1
     let s = b.graph
     let count = spans.len()
     let result: Vec<Hypothesis> = [Hypothesis {} for _ in 0..count]
@@ -200,7 +203,7 @@ priv fn Batch.generate(b: Batch, engine: Engine, spans: [Window], stop: Atomic<u
             let mask = if past == 1 { s.begin_suppress } else { s.suppress }
             let row = j.to_u64() * stride
             cmd.whisper_batch_pick(s.logits.view(), mask.view(), s.ids.view(2 * stride + row), b.scores.view(row),
-                                   hp.dec_vocab_size, hp.eos_token_id, rows)?
+                                   n.embedding.dims[1], hp.eos_token_id, rows)?
         }
         let _ = cmd.submit()?
         s.ids.read(2 * stride, mut tokens[..4 * stride])?

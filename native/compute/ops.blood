@@ -346,9 +346,15 @@ pub fn Enc.whisper_batch_pick(e: Enc, logits: View, mask: View, next: View, conf
 
 /// Narrow Whisper layers have too few output tiles to fill a GPU with
 /// one group per 64 columns. Split their inner dimension across SIMD groups.
-/// The wide output vocabulary still benefits from a single weight pass.
+/// For the vocabulary, share the weights across all 24 input rows.
 pub fn Enc.whisper_project(e: Enc, w: View, x: View, y: View, k: u32, n: u32, rows: u32)
     needs { Api } fails { transcribe.Error } {
-    dispatch(e, "small_f16", [w, x, y], [k, n, rows], [ceil_div(n, 8), ceil_div(rows, 8), 1],
-             [std.num.min(512, k / 2), 1, 1])?
+    if n <= 4096 {
+        dispatch(e, "small_f16", [w, x, y], [k, n, rows], [ceil_div(n, 8), ceil_div(rows, 8), 1],
+                 [std.num.min(512, k / 2), 1, 1])?
+    } else if rows > 16 {
+        dispatch(e, "wh_vocab_f16", [w, x, y], [k, n, rows], [ceil_div(n, 8), ceil_div(rows, 24), 1], [64, 1, 1])?
+    } else {
+        e.matmul(w, 1, x, y, k, n, rows)?
+    }
 }
