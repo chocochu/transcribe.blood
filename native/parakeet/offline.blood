@@ -25,7 +25,9 @@ pub fn Engine.offline(e: Engine, pcm: [f32], stop: std.sync.Atomic<u32>)
         let trace = weights.Trace {}
         return e.run(pcm, stop, mut trace)?.transcript
     }
-    let goal: u64 = 15 * 16000
+    // Keep more speech together, with room for a pause search inside
+    // the encoder's 20.5 seconds of cached relative positions.
+    let goal: u64 = 18 * transcribe.SAMPLE_RATE
     let spans = transcribe.pcm.split(pcm, (pcm.len() + goal - 1) / goal, stop)?
     let net = e.net
     let texts: Vec<str> = []
