@@ -8,7 +8,7 @@ from pathlib import Path
 
 SEMVER = re.compile(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}")
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
-WINGET_SCHEMA_VERSION = "1.10.0"
+WINGET_SCHEMA_VERSION = "1.28.0"
 WINGET_ID = "chocochu.transcribe-blood"
 
 
@@ -208,13 +208,14 @@ ManifestVersion: {WINGET_SCHEMA_VERSION}
     installer_yaml = f"""# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.{WINGET_SCHEMA_VERSION}.schema.json
 PackageIdentifier: {WINGET_ID}
 PackageVersion: {version}
+InstallerLocale: en-US
 InstallerType: zip
-NestedInstallerType: portable
-NestedInstallerFiles:
-  - RelativeFilePath: transcribe-blood\\bin\\transcribe.exe
-    PortableCommandAlias: transcribe
 Installers:
   - Architecture: x64
+    NestedInstallerType: portable
+    NestedInstallerFiles:
+      - RelativeFilePath: transcribe-blood\\bin\\transcribe.exe
+        PortableCommandAlias: transcribe
     InstallerUrl: {win_url}
     InstallerSha256: {win_sha.upper()}
 ManifestType: installer
