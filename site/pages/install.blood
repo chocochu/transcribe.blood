@@ -7,12 +7,12 @@ pub fn add_install(mut site: web.build.Site, links: Links) {
         links,
         links.install,
         "Install | transcribe.blood",
-        "Install transcribe.blood $VERSION on Apple Silicon, transcribe a WAV with Parakeet, Qwen3-ASR or Cohere, manage offline models or switch a transcribe.cpp v0.6.0 app.",
+        "Install transcribe.blood $VERSION on macOS (Apple Silicon), Linux (NVIDIA CUDA & CPU), or Windows (CPU), transcribe a WAV, manage offline models or switch a transcribe.cpp v0.6.0 app.",
         [],
         false,
         { v =>
             guide(mut v, "Install",
-                "Run [MIT-licensed](${links.license}) transcribe.blood $VERSION on an Apple Silicon Mac with macOS 15+ and Metal 3.2.",
+                "Run [MIT-licensed](${links.license}) transcribe.blood $VERSION on Apple Silicon (macOS 15+, Metal 3.2), Linux `x86_64` (NVIDIA CUDA 7.5+ or CPU), or Windows `x86_64` (CPU: TinyASR & Silero VAD).",
                 "[CLI setup](#setup) [Models](#model) [First WAV](#transcribe) [Swap library](#swap) [Roll back](#rollback) [Blood API](#embed)",
                 { v =>
                     setup(mut v)
@@ -38,10 +38,18 @@ priv fn step_title(mut v: web.View<()>, number: str, title: str) {
 priv fn setup(mut v: web.View<()>) {
     v.section(web.Attrs { id: "setup" }) { v =>
         step_title(mut v, "1", "Get the CLI")
-        para(mut v, "Install the CLI with [Homebrew](https://brew.sh/). The [0.2.0 download]($CLI_RELEASE) (${size_text(CLI_DOWNLOAD_BYTES)}) excludes models.")
+        para(mut v, "Install the CLI on macOS (Apple Silicon) or Linux (`x86_64`) with [Homebrew](https://brew.sh/). The [0.3.0 macOS download]($CLI_RELEASE) (${size_text(CLI_DOWNLOAD_BYTES)}, signed and notarized) and Linux CUDA + CPU download (2.85 MB) exclude models.")
         shell(mut v, BREW_CMD)
-        note(mut v, "For the C library, build from source or unpack the full archive.")
+        note(mut v, "For Windows or the C library, expand a method below or download from [GitHub Releases]($CLI_RELEASE).")
         v.div(web.Attrs { class: "methods" }) { v =>
+            v.el("details") { v =>
+                v.attr("name", "setup")
+                v.el("summary") { v => v.text("Windows (Scoop / WinGet)") }
+                v.div(web.Attrs { id: "windows", class: "more" }) { v =>
+                    para(mut v, "Install the 1.27 MB Windows `x86_64` CLI (CPU models: TinyASR & Silero VAD) with [Scoop](https://scoop.sh/) or [WinGet](https://learn.microsoft.com/windows/package-manager/winget/):")
+                    shell(mut v, WINDOWS_CMD)
+                }
+            }
             v.el("details") { v =>
                 v.attr("name", "setup")
                 v.el("summary") { v => v.text("Build from source") }
@@ -251,6 +259,11 @@ blood pkg fetch &&
 """
 
 priv const BREW_CMD: str = "brew install chocochu/tap/transcribe-blood"
+priv const WINDOWS_CMD: str = """
+scoop bucket add transcribe-blood https://github.com/chocochu/transcribe.blood
+scoop install transcribe-blood
+# or: winget install chocochu.transcribe-blood
+"""
 priv const FILE_CMD: str = "transcribe -m parakeet english.wav"
 priv const LIVE_CMD: str = "transcribe -m parakeet --live english.wav"
 

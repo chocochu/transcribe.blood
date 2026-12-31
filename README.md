@@ -44,13 +44,13 @@ Live dictation and file transcription · transcribe.cpp v0.6.0 C API · Offline 
 
 Start with a **16 kHz mono WAV** on Apple Silicon (macOS 15+, Metal 3.2), Linux `x86_64` (NVIDIA CUDA compute capability 7.5+ or CPU), or Windows `x86_64` (CPU: TinyASR & Silero VAD).
 
-Install the CLI with [Homebrew](https://brew.sh/) (macOS Apple Silicon; Linux `x86_64` from `v0.3.0`):
+Install the CLI on macOS (Apple Silicon) or Linux (`x86_64`) with [Homebrew](https://brew.sh/):
 
 ```sh
 brew install chocochu/tap/transcribe-blood
 ```
 
-On Windows (`v0.3.0`+ releases), use [Scoop](https://scoop.sh/), [WinGet](https://learn.microsoft.com/windows/package-manager/winget/), or the GitHub Release `.zip` (see [packaging/INSTALL.md](packaging/INSTALL.md)):
+On Windows (`x86_64`), use [Scoop](https://scoop.sh/), [WinGet](https://learn.microsoft.com/windows/package-manager/winget/), or the [v0.3.0 GitHub Release](https://github.com/chocochu/transcribe.blood/releases/tag/v0.3.0) `.zip` (see [packaging/INSTALL.md](packaging/INSTALL.md)):
 
 ```powershell
 scoop bucket add transcribe-blood https://github.com/chocochu/transcribe.blood
@@ -159,7 +159,7 @@ C++ was faster on [LibriSpeech files of nine seconds or more](bench/results/READ
 
 ### Download and binary sizes
 
-Homebrew ships the CLI. The transcribe.cpp Metal archive contains five libraries and no CLI. The builds from source include required libraries and embedded Metal shaders. All sizes exclude model weights and macOS system libraries. New models make the [0.2.0 download](https://github.com/chocochu/homebrew-tap/releases/tag/transcribe-blood-0.2.0) 1.15 MB.
+Homebrew ships the CLI. The transcribe.cpp Metal archive contains five libraries and no CLI. The builds from source include required libraries and embedded Metal shaders. All sizes exclude model weights and macOS system libraries. New models make the [0.3.0 macOS download](https://github.com/chocochu/transcribe.blood/releases/tag/v0.3.0) 1.15 MB (Linux CUDA + CPU is 2.85 MB; Windows CPU is 1.27 MB).
 
 | Apple Silicon | transcribe.blood | transcribe.cpp v0.6.0 | vs. C++ |
 | --- | ---: | ---: | ---: |
