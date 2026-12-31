@@ -6,7 +6,7 @@ priv fn floats(b: compute.Buf, off: u64, count: u64) -> Vec<f32> needs { compute
     data
 }
 
-priv fn frontend(pcm: [f32], window: [f32], bank: [f32], hop: u64, samples: u64, stop: Atomic<u32>)
+priv fn frontend(pcm: [f32], window: [f32], bank: [f32], hop: u64, samples: u64, stop: Atomic<u32>, lead: u64 = 0)
     -> Vec<f32> fails { transcribe.Error } {
     transcribe.check_cancelled(stop)?
     if pcm.is_empty() || pcm.len() > 0x7fff_ffff { fail transcribe.Error { kind: .InvalidInput, message: "invalid Whisper audio length" } }
@@ -14,7 +14,7 @@ priv fn frontend(pcm: [f32], window: [f32], bank: [f32], hop: u64, samples: u64,
     // reflects only the recording boundaries and normalizes all frames together.
     let values = if pcm.len() < samples {
         let padded = Vec.filled<f32>(samples, 0.0)
-        padded.items.copy_from_slice(0, pcm, 0, pcm.len())
+        padded.items.copy_from_slice(lead, pcm, 0, pcm.len())
         encoder.log_mel(padded, hop, window, bank, stop)?
     } else {
         encoder.log_mel(pcm, hop, window, bank, stop)?
@@ -36,12 +36,12 @@ pub fn mel(file: compute.Buf, model: Model, pcm: [f32], stop: Atomic<u32>)
     spectrogram(file, model, pcm, model.hp.fe_n_samples.to_u64(), stop)?
 }
 
-priv fn spectrogram(file: compute.Buf, model: Model, pcm: [f32], samples: u64, stop: Atomic<u32>)
+priv fn spectrogram(file: compute.Buf, model: Model, pcm: [f32], samples: u64, stop: Atomic<u32>, lead: u64 = 0)
     -> Vec<f32> needs { compute.Api } fails { transcribe.Error } {
     let w = model.tensor("frontend.window")?
     let b = model.tensor("frontend.mel_filterbank")?
     frontend(pcm, floats(file, w.off, w.byte_len / 4)?, floats(file, b.off, b.byte_len / 4)?,
-             model.hp.fe_hop_length.to_u64(), samples, stop)?
+             model.hp.fe_hop_length.to_u64(), samples, stop, lead)?
 }
 
 priv fn capture(mut trace: weights.Trace, name: str, b: compute.Buf, count: u32)
@@ -204,11 +204,16 @@ pub fn BatchEncoder.encode(b: BatchEncoder, e: compute.Enc, file: compute.Buf, m
                            rows: u32, index: u64, stop: Atomic<u32>) -> compute.Buf
     needs { compute.Api } fails { transcribe.Error } {
     let hp = model.hp
-    let count = rows.to_u64() * 2 * hp.fe_hop_length.to_u64()
+    let hop = hp.fe_hop_length.to_u64()
+    let count = rows.to_u64() * 2 * hop
     if rows == 0 || rows > hp.enc_max_source_positions || pcm.len() > count {
         fail transcribe.Error { message: "invalid Whisper batch window" }
     }
-    let values = spectrogram(file, model, pcm, count, stop)?
+    // When the minimum context adds a full spare tile, move 80 ms of
+    // padding to the front. This keeps the onset away from the reflected
+    // boundary and reduces early stops on short windows.
+    let lead = if count - pcm.len() >= transcribe.SAMPLE_RATE + 32 * hop { 8 * hop } else { 0 }
+    let values = spectrogram(file, model, pcm, count, stop, lead)?
     let offset = index % 2 * hp.fe_nb_max_frames.to_u64() * hp.fe_num_mels.to_u64() * 4
     b.input.write_f32(offset, values)?
     let s = encoder.Transformer {

@@ -9,6 +9,8 @@ test "Whisper pads short PCM before reflection and transposes normalized mel row
     bank[201 + 1] = 100.0
     let short = frontend([1.0], window, bank, 160, 320, stop)?
     assert short.view_of().eq([1.0, 1.5, -0.5, -0.5])
+    let shifted = frontend([1.0], window, bank, 160, 320, stop, 160)?
+    assert shifted.view_of().eq([-0.5, -0.5, 1.0, 1.5])
     let longer: [f32; 481] = [0.0; 481]
     longer[0] = 1.0
     longer[320] = 10.0

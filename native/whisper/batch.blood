@@ -113,8 +113,10 @@ priv fn windows(pcm: [f32], stop: Atomic<u32>) -> Vec<Window> fails { transcribe
         }
         // Add one second of context and round up to whole attention tiles.
         // Adjacent cuts can move four seconds apart, so this still fits 30 s.
-        let rows = (end - start + RATE + 16 * HOP - 1) / (16 * HOP) * 16
-        if audible(pcm[start..end]) { result.push(Window { start, end, rows: rows.to_u32() }) }
+        // Keep at least 19.2 s (60 tiles) of encoder context. Shorter
+        // contexts can make the decoder repeat a complete sentence.
+        let tiles = std.num.max(60, (end - start + RATE + 16 * HOP - 1) / (16 * HOP))
+        if audible(pcm[start..end]) { result.push(Window { start, end, rows: tiles.to_u32() * 16 }) }
         start = end
     }
     result
@@ -286,9 +288,10 @@ priv fn Batch.generate(b: Batch, engine: Engine, spans: [Window], stop: Atomic<u
 }
 
 // A repeated phrase, a low score, or a very early EOS can mean the short
-// context missed speech. Retry just that window with normal timestamp seeking.
+// context missed speech. Below 2.5 tokens per second, check the window
+// with the full timestamped decoder even when its confidence was high.
 priv fn retry(h: Hypothesis, samples: u64) -> bool {
-    !h.ended || h.ids.len() * RATE < 2 * samples ||
+    !h.ended || 2 * h.ids.len() * RATE < 5 * samples ||
         h.score < -(h.ids.len() + 1).to_f32() || compression_ratio(h.ids) > 2.4
 }
 
@@ -345,8 +348,7 @@ pub fn Engine.offline(e: Engine, pcm: [f32], language: str, stop: Atomic<u32>, p
     -> transcribe.Transcript needs { compute.Api, std.sys.Random } fails { transcribe.Error } {
     let n = e.net
     let hp = e.model.hp
-    // For up to two 30-second windows, keep timestamp seeking across cuts.
-    if !parity && std.os.target() is .MacOs && pcm.len() > 2 * hp.fe_n_samples.to_u64() && !hp.cap_lang_detect &&
+    if !parity && std.os.target() is .MacOs && pcm.len() > TARGET && !hp.cap_lang_detect &&
         hp.cap_timestamps && n.window >= HISTORY && n.frames == 1500 && n.embedding.ggml_type == 1 {
         transcribe.check_cancelled(stop)?
         let _ = hint(e, language)?

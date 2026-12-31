@@ -132,7 +132,7 @@ test "offline windows prefer pauses and cover all samples within the encoder lim
         let next: u64 = 0
         for w in windows(pcm[..n], stop)? {
             assert w.start == next && w.end > w.start
-            assert w.rows % 16 == 0 && w.rows <= 1500
+            assert w.rows % 16 == 0 && w.rows >= 960 && w.rows <= 1500
             assert w.rows.to_u64() * HOP >= w.end - w.start + RATE
             next = w.end
         }
@@ -161,4 +161,12 @@ test "local gain lifts sustained quiet speech without clipping a neighboring voi
     assert louder.len() == pcm.len()
     assert louder[2 * RATE] < -0.2 && louder[2 * RATE] >= -0.25
     assert louder[RATE - 1] == 0.5 && louder[3 * RATE] == 0.5
+}
+
+test "a high score cannot hide a premature end to a long window" {
+    let h = Hypothesis { ended: true, ids: [i for i in 0..50u32] }
+    assert !retry(h, 20 * RATE)
+    assert retry(h, 22 * RATE)
+    h.ended = false
+    assert retry(h, 18 * RATE)
 }

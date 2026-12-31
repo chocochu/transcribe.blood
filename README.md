@@ -78,7 +78,7 @@ The first run downloads the selected model from Hugging Face and verifies its SH
 | Smallest, on the CPU · [TinyASR][tiny] English, Russian, Ukrainian | `transcribe -m tinyasr-en-ru-uk -l en recording.wav` | 35 MB |
 | Smallest, on the CPU · [TinyASR][tiny] English, Spanish, Italian, Portuguese | `transcribe -m tinyasr-en-es-it-pt -l en recording.wav` | 33 MB |
 
-**Long Whisper files on Apple Silicon** use parallel decoding by default in a build from this branch. With an English-only F16 GGUF and more than 60 seconds of audio, the CLI splits near pauses and decodes several windows together. The split points and words can differ from transcribe.cpp. Use `transcribe --parity -m whisper-base.en-F16.gguf recording.wav` for the original sequential path, or `model.session(.None, true)` in Blood. The C API and live transcription keep their existing behavior.
+**Offline Whisper on Apple Silicon** decodes windows in parallel by default for English-only F16 models and recordings over 24 seconds. The decoder splits near pauses, skips silent windows and raises the level of quiet voices. The split points and words can differ from transcribe.cpp. Use `transcribe --parity -m whisper-base.en-F16.gguf recording.wav` for the original sequential path, or `model.session(.None, true)` in Blood. The C API and live transcription keep their existing behavior.
 
 Add `--live` to replay the WAV at speaking speed with Parakeet Unified, Qwen or TinyASR. Previews go to `stderr`, final text to `stdout`. The CLI never opens the microphone. If [silence produces text](bench/results/accuracy.md#silence-and-short-replies), try `--live --vad vad.gguf` with [Silero VAD](native/silero/README.md).
 
