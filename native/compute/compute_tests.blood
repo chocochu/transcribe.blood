@@ -66,7 +66,8 @@ test "Q8_0, F16 and F32 products cover odd columns, short rows and tile tails" {
             check_product(g, kind, 64, 65, 33)?
             if kind != 0 {
                 // Full 64-row tiles followed by a partial tile in both axes.
-                check_product(g, kind, if kind == 8 { 64 } else { 35 }, 65, 803)?
+                check_product(g, kind, 64, 65, 803)?
+                if kind == 1 { check_product(g, kind, 35, 65, 803)? }
             }
             if kind == 8 {
                 // Exercise full and partial tiles, including multi-block K reductions.

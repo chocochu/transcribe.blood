@@ -581,7 +581,9 @@ int32_t asr_matmul(uint64_t enc, const View *w, uint32_t kind, const View *x, co
             // On narrower products keep enough groups to fill the GPU and
             // avoid padding an extra half tile at the end.
             const bool samePadding = (m - 1) % 64 >= 32;
-            if (kind != 0 && m >= 512 && (n >= 2048 || (m >= 768 && samePadding))) {
+            if (kind == 1 && k % 32) {
+                key = @"mm_f16_tail";
+            } else if (kind != 0 && m >= 512 && (n >= 2048 || (m >= 768 && samePadding))) {
                 key = kind == 8 ? @"mm_q8_64" : @"mm_f16_64";
                 rows = 64;
             }

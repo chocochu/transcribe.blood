@@ -141,12 +141,12 @@ kernel void mv_q8_512(const device MMQ8 *w, const device float *x, device float 
     }
 }
 
-// Dense products can end in a partial tile. Both operands of a Q8_0
-// product always span whole blocks of 32, so skip all tail checks there.
-template <typename T>
+// Q8_0 and most F16 projections span whole blocks of 32. Specialize
+// those at dispatch so neither operand needs a bounds check per load.
+template <bool Whole, typename T>
 inline float4 mm_tile_load(const device T *w, uint row, ulong j, uint k) {
     const device T *src = w + ulong(row) * k;
-    if (j + 3 < k) return mm_load(src, j);
+    if (Whole || j + 3 < k) return mm_load(src, j);
     float4 v = 0;
     for (uint t = 0; t < 4; ++t) if (j + t < k) v[t] = float(src[j + t]);
     return v;
@@ -154,7 +154,7 @@ inline float4 mm_tile_load(const device T *w, uint row, ulong j, uint k) {
 
 // Four SIMD groups share 64 columns. A 32- or 64-row tile splits the
 // rows in half. Otherwise each group computes 16 columns over all rows.
-template <typename W, uint Rows>
+template <typename W, uint Rows, bool Whole>
 [[max_total_threads_per_threadgroup(128)]]
 kernel void mm_tile(const device W *w, const device float *x, device float *y,
                     constant MMShape &p, uint2 group [[threadgroup_position_in_grid]],
@@ -188,18 +188,14 @@ kernel void mm_tile(const device W *w, const device float *x, device float *y,
             for (uint i = 0; i < 4; ++i) wv[i] = half4(mm_quants(q + 4*i)) * block.d;
         } else {
             for (uint i = 0; i < 4; ++i)
-                wv[i] = half4(mm_tile_load(w, wc, k + 16 * (tid % 2) + 4*i, p.k));
+                wv[i] = half4(mm_tile_load<Whole>(w, wc, k + 16 * (tid % 2) + 4*i, p.k));
         }
         for (uint j = 0; j < XRows; ++j) {
             const uint xr = min(row + r + 32 * j, p.m - 1);
             if (r + 32 * j >= Rows) continue;
             for (uint i = 0; i < 2; ++i) {
                 const ulong off = k + 8 * (tid % 4) + 4 * i;
-                if constexpr (is_same_v<W, MMQ8>) {
-                    xv[j][i] = half4(mm_load(x + ulong(xr) * p.k, off));
-                } else {
-                    xv[j][i] = half4(mm_tile_load(x, xr, off, p.k));
-                }
+                xv[j][i] = half4(mm_tile_load<Whole>(x, xr, off, p.k));
             }
         }
         threadgroup_barrier(mem_flags::mem_threadgroup);
@@ -249,16 +245,17 @@ kernel void mm_tile(const device W *w, const device float *x, device float *y,
     }
 }
 
-#define MM_TILE(NAME, W, R) template [[host_name(NAME)]] kernel void mm_tile<W, R>( \
+#define MM_TILE(NAME, W, R, WHOLE) template [[host_name(NAME)]] kernel void mm_tile<W, R, WHOLE>( \
     const device W *, const device float *, device float *, constant MMShape &, uint2, uint, uint);
-MM_TILE("mm_q8",     MMQ8,  32)
-MM_TILE("mm_q8_64",  MMQ8,  64)
-MM_TILE("mm_q8_40",  MMQ8,  40)
-MM_TILE("mm_q8_24",  MMQ8,  24)
-MM_TILE("mm_q8_16",  MMQ8,  16)
-MM_TILE("mm_f16",    half,  32)
-MM_TILE("mm_f16_64", half,  64)
-MM_TILE("mm_f32",    float, 32)
+MM_TILE("mm_q8",       MMQ8,  32, true)
+MM_TILE("mm_q8_64",    MMQ8,  64, true)
+MM_TILE("mm_q8_40",    MMQ8,  40, true)
+MM_TILE("mm_q8_24",    MMQ8,  24, true)
+MM_TILE("mm_q8_16",    MMQ8,  16, true)
+MM_TILE("mm_f16",      half,  32, true)
+MM_TILE("mm_f16_64",   half,  64, true)
+MM_TILE("mm_f16_tail", half,  32, false)
+MM_TILE("mm_f32",      float, 32, false)
 #undef MM_TILE
 
 // Use Metal's own 8x8 layout to locate the pair computed by this lane.
