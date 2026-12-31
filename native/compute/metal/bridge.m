@@ -570,6 +570,14 @@ int32_t asr_matmul(uint64_t enc, const View *w, uint32_t kind, const View *x, co
             key = kind == 8 ? @"mm_q8" : kind == 1 ? @"mm_f16" : @"mm_f32";
             rows = 32;
             cols = 64;
+            // Taller tiles amortize weight loads across encoder frames.
+            // On narrower products keep enough groups to fill the GPU and
+            // avoid padding an extra half tile at the end.
+            const bool samePadding = (m - 1) % 64 >= 32;
+            if (kind != 0 && m >= 512 && (n >= 2048 || (m >= 768 && samePadding))) {
+                key = kind == 8 ? @"mm_q8_64" : @"mm_f16_64";
+                rows = 64;
+            }
             // Beyond six 24-row tiles, the extra weight passes can cost more
             // than the padding. Prefer 24 rows whenever they already save work.
             if (kind == 8 && m > 16 && m <= 6 * 24) {

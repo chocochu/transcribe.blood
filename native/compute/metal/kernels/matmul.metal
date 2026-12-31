@@ -160,16 +160,18 @@ kernel void mm_tile(const device W *w, const device float *x, device float *y,
                     constant MMShape &p, uint2 group [[threadgroup_position_in_grid]],
                     uint tid [[thread_index_in_threadgroup]], uint sg [[simdgroup_index_in_threadgroup]]) {
     constexpr bool narrow = Rows < 32;
-    constexpr uint A = narrow ? Rows / 8 : 2, B = narrow ? 2 : 4;
+    constexpr uint A = narrow ? Rows / 8 : Rows / 16, B = narrow ? 2 : 4;
+    constexpr uint XRows = Rows == 64 ? 2 : 1;
     threadgroup union {
         struct { half x[Rows * 32], w[64 * 32]; } tile;
         float out[Rows * 64];
     } s;
     const uint row = group.y * Rows, col = group.x * 64;
-    const uint r0 = narrow ? 0 : 16 * (sg / 2), c0 = narrow ? 16 * sg : 32 * (sg % 2);
+    const uint r0 = narrow ? 0 : Rows / 2 * (sg / 2), c0 = narrow ? 16 * sg : 32 * (sg % 2);
     const uint r = tid / 4, c = tid / 2;
-    const uint xr = min(row + r, p.m - 1), wc = min(col + c, p.n - 1);
+    const uint wc = min(col + c, p.n - 1);
     // Each lane contributes 16 weights. Four lanes load each input row.
+    // A 64-row tile reuses the weights for two sets of 32 input rows.
     const bool load_x = !narrow || r < Rows;
     const uint ix = ((tid % 4) * (Rows / 8) + r / 8) * 64 + (r % 8) * 8;
     const uint iw = ((tid % 2) * 16 + c / 8) * 64 + (c % 8) * (narrow ? 8 : 1);
@@ -179,22 +181,34 @@ kernel void mm_tile(const device W *w, const device float *x, device float *y,
             acc[a][b] = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
 
     for (ulong k = 0; k < p.k; k += 32) {
-        half4 xv[2], wv[4];
+        half4 xv[XRows][2], wv[4];
         if constexpr (is_same_v<W, MMQ8>) {
             // Q8_0 blocks are 2-byte aligned. Read a half-block per lane.
             const device MMQ8 &block = w[ulong(wc) * (p.k / 32) + k / 32];
             const device char *q = block.q + 16 * (tid % 2);
             for (uint i = 0; i < 4; ++i) wv[i] = half4(mm_quants(q + 4*i)) * block.d;
-            const device float *x0 = x + ulong(xr) * p.k + 8 * (tid % 4);
-            if (load_x) for (uint i = 0; i < 2; ++i) xv[i] = half4(mm_load(x0, k + i*4));
         } else {
-            for (uint i = 0; i < 2; ++i)
-                xv[i] = half4(mm_tile_load(x, xr, k + 8 * (tid % 4) + 4*i, p.k));
             for (uint i = 0; i < 4; ++i)
                 wv[i] = half4(mm_tile_load(w, wc, k + 16 * (tid % 2) + 4*i, p.k));
         }
+        for (uint j = 0; j < XRows; ++j) {
+            const uint xr = min(row + r + 32 * j, p.m - 1);
+            if (!load_x) continue;
+            for (uint i = 0; i < 2; ++i) {
+                const ulong off = k + 8 * (tid % 4) + 4 * i;
+                if constexpr (is_same_v<W, MMQ8>) {
+                    xv[j][i] = half4(mm_load(x + ulong(xr) * p.k, off));
+                } else {
+                    xv[j][i] = half4(mm_tile_load(x, xr, off, p.k));
+                }
+            }
+        }
         threadgroup_barrier(mem_flags::mem_threadgroup);
-        if (load_x) for (uint i = 0; i < 2; ++i) *(threadgroup half4 *)(s.tile.x + ix + 4*i) = xv[i];
+        if (load_x) {
+            for (uint j = 0; j < XRows; ++j)
+                for (uint i = 0; i < 2; ++i)
+                    *(threadgroup half4 *)(s.tile.x + ix + j * 256 + 4 * i) = xv[j][i];
+        }
         // Short tiles read each weight once. Stage vectors and transpose on
         // load there. For 32 rows two groups share each transposed weight.
         if constexpr (narrow) {
@@ -238,11 +252,13 @@ kernel void mm_tile(const device W *w, const device float *x, device float *y,
 
 #define MM_TILE(NAME, W, R) template [[host_name(NAME)]] kernel void mm_tile<W, R>( \
     const device W *, const device float *, device float *, constant MMShape &, uint2, uint, uint);
-MM_TILE("mm_q8",    MMQ8,  32)
-MM_TILE("mm_q8_24", MMQ8,  24)
-MM_TILE("mm_q8_16", MMQ8,  16)
-MM_TILE("mm_f16",   half,  32)
-MM_TILE("mm_f32",   float, 32)
+MM_TILE("mm_q8",     MMQ8,  32)
+MM_TILE("mm_q8_64",  MMQ8,  64)
+MM_TILE("mm_q8_24",  MMQ8,  24)
+MM_TILE("mm_q8_16",  MMQ8,  16)
+MM_TILE("mm_f16",    half,  32)
+MM_TILE("mm_f16_64", half,  64)
+MM_TILE("mm_f32",    float, 32)
 #undef MM_TILE
 
 // Use Metal's own 8x8 layout to locate the pair computed by this lane.
