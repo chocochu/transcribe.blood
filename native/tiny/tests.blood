@@ -70,6 +70,14 @@ test "integer attention stays close to the exact one" {
     }
 }
 
+test "offline TinyASR adds context for short replies and speech cut mid-word" {
+    let x = Vec.filled<f32>(RATE, 0.1)
+    assert needs_tail(x)
+    for i in RATE - FRAME..RATE { x[i] = 0.0001 }
+    assert !needs_tail(x)
+    assert needs_tail(x[RATE - 3 * FRAME..])
+}
+
 test "offline TinyASR splits near pauses and skips silence before recognition" {
     assert piece_count(0) == 0 && piece_count(1) == 1
     assert piece_count(20 * RATE - 1) == 1 && piece_count(20 * RATE) == 2

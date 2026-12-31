@@ -1,11 +1,24 @@
 namespace tiny
 
+// The encoder needs context after a final word. Only synthesize it for
+// short replies or a cut with audible speech in the last 40 ms.
+priv fn needs_tail(input: [f32]) -> bool {
+    if input.len() < RATE / 2 { return true }
+    let energy: f32 = 0.0
+    for x in input[input.len() - FRAME..] { energy += x * x }
+    energy > 0.005 * 0.005 * FRAME.to_f32()
+}
+
 // A complete recording needs just one forward pass per piece. The
 // sentence decoder also checks for an endpoint after each pause.
 priv fn Recognizer.text(r: Recognizer, pcm: [f32], lang: u64) -> str needs { std.tasks.Tasks } {
     let boosted = transcribe.pcm.adjusted(pcm)
     let input = if boosted.is_empty() { pcm } else { boosted.view_of() }
-    let tokens = r.model.full(input, lang, BEAM)
+    let tokens = if needs_tail(input) {
+        let padded = Vec.filled<f32>(input.len() + 8 * FRAME, 0.0)
+        padded.items.copy_from_slice(0, input, 0, input.len())
+        r.model.full(padded, lang, BEAM)
+    } else { r.model.full(input, lang, BEAM) }
     let words = tiny.text.words(r.model.pieces, tokens, 0.0)
     let l = r.model.langs[lang]
     let out = ""
