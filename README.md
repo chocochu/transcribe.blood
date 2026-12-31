@@ -44,7 +44,15 @@ Live dictation and file transcription · transcribe.cpp v0.6.0 C API · Offline 
 
 Start with a **16 kHz mono WAV** on Apple Silicon (macOS 15+, Metal 3.2), Linux `x86_64` (NVIDIA CUDA compute capability 7.5+ or CPU), or Windows `x86_64` (CPU: TinyASR & Silero VAD).
 
-Install the CLI on macOS (Apple Silicon) or Linux (`x86_64`) with [Homebrew](https://brew.sh/):
+On macOS or Linux, install the latest CLI with curl.
+
+```sh
+curl -fsSL https://transcribe-blood.chocology.dev/install.sh | sh
+```
+
+The [installer](site/public/install.sh) verifies the archive’s SHA-256 checksum and installs `transcribe` in `~/.local/bin`. If it prints a `PATH` command, run it in your shell. You can also [pin a version or choose a directory](packaging/INSTALL.md#install-the-cli).
+
+Or install the same CLI with [Homebrew](https://brew.sh/).
 
 ```sh
 brew install chocochu/tap/transcribe-blood

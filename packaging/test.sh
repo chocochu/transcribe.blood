@@ -78,6 +78,53 @@ if [[ $# != 0 ]]; then
     test "$(readlink "$sdk/lib/$alias1")" = "$lib"
     test "$(readlink "$sdk/lib/$alias2")" = "$lib"
 
+    # Serve the candidate to the public installer without contacting GitHub.
+    mkdir "$scratch/downloads"
+    cp "$scratch/first/"{SHA256SUMS,"$cli_asset"} "$scratch/downloads/"
+    cat > "$scratch/downloads/curl" <<'EOF'
+#!/bin/sh
+set -eu
+while [ "$1" != -o ]; do shift; done
+base=https://github.com/chocochu/transcribe.blood/releases
+case "$3" in
+    "$base/latest/download/SHA256SUMS"|"$base/download/v0.1.0/SHA256SUMS"|"$base/download/v0.1.0/$cli_asset")
+        cp "$(dirname "$0")/${3##*/}" "$2" ;;
+    *) echo "Unexpected download: $3" >&2; exit 1 ;;
+esac
+EOF
+    chmod +x "$scratch/downloads/curl"
+    (
+        export HOME="$scratch/new user" PATH="$scratch/downloads:$PATH" cli_asset
+        installed=$HOME/.local/bin/transcribe
+        docs=$HOME/.local/share/doc/transcribe-blood
+        sh < site/public/install.sh > "$scratch/log"
+        grep -Fq 'export PATH=' "$scratch/log"
+        cmp "$cli/bin/transcribe" "$installed"
+        diff -r "$cli/licenses" "$docs/licenses"
+        "$installed" --help >/dev/null
+        sh -s -- --version 0.1.0 < site/public/install.sh
+
+        reject_update() {
+            if sh < site/public/install.sh > "$scratch/log" 2>&1; then
+                echo "Expected installer to reject update: $1" >&2
+                exit 1
+            fi
+            grep -Fq "$1" "$scratch/log" || { cat "$scratch/log" >&2; exit 1; }
+            test -z "$(find "$HOME" -name '.transcribe-blood.*')"
+        }
+        mv "$docs/LICENSE" "$scratch/original"
+        ln -s "$scratch/original" "$docs/LICENSE"
+        reject_update 'Refusing to follow symlinks'
+        mv -f "$scratch/original" "$docs/LICENSE"
+        printf 'different program' > "$installed"
+        reject_update 'Refusing to replace'
+        grep -Fxq 'different program' "$installed"
+        cp "$cli/bin/transcribe" "$installed"
+        printf 'damage' >> "$scratch/downloads/$cli_asset"
+        reject_update 'SHA-256 mismatch'
+        cmp "$cli/bin/transcribe" "$installed"
+    )
+
     # Exercise manifest generation across all three package managers (synthetic multi-platform sums).
     cp "$scratch/first/SHA256SUMS" "$scratch/all.sums"
     fake_sha=$(printf '0%.0s' {1..64})

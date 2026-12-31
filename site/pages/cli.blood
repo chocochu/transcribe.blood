@@ -41,7 +41,7 @@ priv fn kv_row(mut v: web.View<()>, key: str, hint: str, detail: str) {
 priv fn cli_usage(mut v: web.View<()>, links: Links) {
     v.section(web.Attrs { id: "usage" }) { v =>
         v.h2 { v => v.text("Usage") }
-        para(mut v, "Install with [Homebrew or from source](${links.install}#setup), then pass a model name or local GGUF path and a WAV file.")
+        para(mut v, "[Install the CLI](${links.install}#setup), then pass a model name or local GGUF path and a WAV file.")
         shell(mut v, CLI_SYNOPSIS)
         para(mut v, "Common invocations:")
         shell(mut v, CLI_EXAMPLES)
