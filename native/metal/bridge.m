@@ -556,6 +556,9 @@ int32_t asr_matmul(uint64_t enc, const View *w, uint32_t kind, const View *x, co
                     rows = 16;
                 }
             }
+        } else if (kind == 8 && m == 1 && k <= 512) {
+            key = @"mv_q8_512";
+            cols = 8;
         } else {
             key = kind == 8 ? @"mv_q8" : kind == 1 ? @"mv_f16" : @"mv_f32";
             if (kind != 8 && m > 1 && k % 128 == 0) lanes = m == 2 && k % 256 == 0 ? 32 : 16;

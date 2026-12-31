@@ -46,8 +46,9 @@ priv fn capture(mut trace: weights.Trace, name: str, b: metal.Buf, count: u32)
 
 // Both convolutions produce time-major rows. The sampled taps use the
 // checkpoint's contiguous [input channel, kernel tap] reduction order.
-priv fn stem(g: metal.Gpu, model: Model, s: encoder.Transformer, window: [f32],
-             stop: Atomic<u32>, mut trace: weights.Trace) needs { metal.Api } fails { transcribe.Error } {
+priv fn stem(g: metal.Gpu, model: Model, s: encoder.Transformer, first: metal.Buf, window: [f32],
+             stop: Atomic<u32>, mut pipeline: metal.Pipeline, mut trace: weights.Trace)
+    needs { metal.Api } fails { transcribe.Error } {
     let frames = model.hp.fe_nb_max_frames
     let bins = model.hp.fe_num_mels
     let n = s.rows * s.width
@@ -58,11 +59,38 @@ priv fn stem(g: metal.Gpu, model: Model, s: encoder.Transformer, window: [f32],
         let padded = Vec.filled<f32>((frames * bins).to_u64(), 0.0)
         padded.items.copy_from_slice(0, window, 0, window.len())
         trace.add("enc.mel.in", move padded)
+        for i in 0..2 {
+            transcribe.check_cancelled(stop)?
+            let w = model.tensor("enc.conv.$i.weight")?
+            let b = model.tensor("enc.conv.$i.bias")?
+            let channels = w.dims[1]
+            let input = if i == 0 { s.norm } else { first }
+            let output = if i == 0 { first } else { s.state }
+            let available = if i == 0 { window.len().to_u32() / bins } else { frames }
+            let stride: u32 = if i == 0 { 1 } else { 2 }
+            let rows = frames / stride
+            let e = g.overlap()?
+            defer e.discard()
+            e.dispatch("whisper_im2col", [input.view(), s.work.view()], [channels, available, stride],
+                       [(channels + 127) / 128, rows, 1], [128, 1, 1])?
+            e.matmul(s.file.view(w.off), w.ggml_type, s.work.view(), output.view(), 3 * channels, s.width, rows)?
+            encoder.bias(e, output.view(), s.file.view(b.off), rows * s.width, s.width, true)?
+            let _ = pipeline.submit(e, true)?
+            capture(mut trace, "enc.conv${i + 1}.out", output, rows * s.width)?
+        }
+        let pos = model.tensor("enc.pos_emb.weight")?
+        trace.add("enc.pos_emb", floats(s.file, pos.off, n.to_u64())?)
+        let e = g.overlap()?
+        defer e.discard()
+        encoder.bias(e, s.state.view(), s.file.view(pos.off), n, n)?
+        let _ = pipeline.submit(e, true)?
+        capture(mut trace, "enc.embed.out", s.state, n)?
+        return
     }
-    let first = g.buffer((frames * s.width).to_u64() * 4)?
-    defer first.free()
+    transcribe.check_cancelled(stop)?
+    let e = g.overlap()?
+    defer e.discard()
     for i in 0..2 {
-        transcribe.check_cancelled(stop)?
         let w = model.tensor("enc.conv.$i.weight")?
         let b = model.tensor("enc.conv.$i.bias")?
         let channels = w.dims[1]
@@ -71,22 +99,14 @@ priv fn stem(g: metal.Gpu, model: Model, s: encoder.Transformer, window: [f32],
         let available = if i == 0 { window.len().to_u32() / bins } else { frames }
         let stride: u32 = if i == 0 { 1 } else { 2 }
         let rows = frames / stride
-        let e = g.begin()?
-        defer e.discard()
         e.dispatch("whisper_im2col", [input.view(), s.work.view()], [channels, available, stride],
                    [(channels + 127) / 128, rows, 1], [128, 1, 1])?
         e.matmul(s.file.view(w.off), w.ggml_type, s.work.view(), output.view(), 3 * channels, s.width, rows)?
         encoder.bias(e, output.view(), s.file.view(b.off), rows * s.width, s.width, true)?
-        let _ = e.submit()?
-        capture(mut trace, "enc.conv${i + 1}.out", output, rows * s.width)?
     }
     let pos = model.tensor("enc.pos_emb.weight")?
-    if trace.enabled { trace.add("enc.pos_emb", floats(s.file, pos.off, n.to_u64())?) }
-    let e = g.begin()?
-    defer e.discard()
     encoder.bias(e, s.state.view(), s.file.view(pos.off), n, n)?
-    let _ = e.submit()?
-    capture(mut trace, "enc.embed.out", s.state, n)?
+    let _ = pipeline.submit(e, false)?
 }
 
 /// Return a shared Metal buffer of contiguous [1500, 512] f32 rows. The
@@ -118,17 +138,21 @@ pub fn encode_traced(g: metal.Gpu, file: metal.Buf, model: Model, window: [f32],
     defer work.free()
     let state = g.buffer(n.to_u64() * 4)?
     defer state.free()
+    let first = g.buffer((frames * width).to_u64() * 4)?
+    defer first.free()
     let norm = g.buffer(n.to_u64() * 4)?
     errdefer norm.free()
+    let pipeline = metal.Pipeline.new()
+    defer metal.Pipeline.close(move pipeline)
     let s = encoder.Transformer { file, rows, width, heads: hp.enc_n_heads, state, norm, work }
-    stem(g, model, s, window, stop, mut trace)?
+    stem(g, model, s, first, window, stop, mut pipeline, mut trace)?
     for i in 0..hp.enc_n_layers {
         transcribe.check_cancelled(stop)?
-        let e = g.begin()?
+        let e = g.overlap()?
         defer e.discard()
         s.block(e, model.tensors, i)?
         if i + 1 == hp.enc_n_layers { s.normalize(e, model.tensors, "enc.final_norm")? }
-        let _ = e.submit()?
+        let _ = pipeline.submit(e, trace.enabled || i + 1 == hp.enc_n_layers)?
         capture(mut trace, "enc.block.$i.out", state, n)?
     }
     transcribe.check_cancelled(stop)?
