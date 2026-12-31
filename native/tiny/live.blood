@@ -42,11 +42,11 @@ priv fn Recording.refresh(mut s: Recording, r: Recognizer, end: u64, mut prefix:
 
 // Refresh every 200 ms of speech or after 80 ms of quiet. A longer
 // pause leaves the recognition input unchanged, even on release.
-priv fn refresh_at(voice: u64, n: u64, decoded: u64, final: bool) -> Option<(u64, bool)> {
+priv fn refresh_at(voice: u64, n: u64, decoded: u64, final: bool) -> Option<u64> {
     let end = std.num.min(n, voice + 2)
     let paused = n >= voice + 2
     if voice == 0 || end == decoded || (!final && !paused && end < decoded + 5) { return .None }
-    .Some((end, paused))
+    .Some(end)
 }
 
 /// Accept each sample once. Keep the raw decode for release even
@@ -57,14 +57,20 @@ pub fn Engine.feed(e: Engine, mut live: Live, pcm: [f32], final: bool, stop: std
     let r = e.recognizer
     let lang = r.model.langs[live.recording.lang]
     tiny.num.append(mut live.recording.pcm, pcm)
+    let before = live.recording.voiced.len()
     let voiced = live.recording.label(r, mut live.detector, final) { stop.load(.Acquire) != 0 }?
     if voiced > 0 { live.voice = voiced }
     let n = live.recording.voiced.len()
-    if refresh_at(live.voice, n, live.decoded, final) is .Some((end, paused)) {
+    // Prepare a reply early but give a short hesitation time to pass
+    // before showing the final word. No extra recognition pass is needed.
+    let settled = live.voice + PAUSE
+    if refresh_at(live.voice, n, live.decoded, final) is .Some(end) {
         let next = provide { tiny.par.Few(THREADS) } { live.recording.refresh(r, end, mut live.prefix, stop)? }
-        if !final { tiny.text.preview(live.raw, next, mut live.shown, paused, lang) }
+        if !final { tiny.text.preview(live.raw, next, mut live.shown, n >= settled, lang) }
         live.raw = move next
         live.decoded = end
+    } else if !final && before < settled && n >= settled {
+        tiny.text.preview("", live.raw, mut live.shown, true, lang)
     }
     let text = if final { live.raw.clone() } else { live.shown.clone() }
     transcribe.Transcript { text, language: lang.code.clone() }

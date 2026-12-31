@@ -105,6 +105,8 @@ test "live previews wait for agreement and never split a UTF-8 character" {
     assert text == "Je"
     tiny.text.preview("Je pars.", "Je parle.", mut text, false, l)
     assert text == "Je"
+    tiny.text.preview("Je parle.", "Je parle.", mut text, false, l)
+    assert text == "Je"
     tiny.text.preview("Je pars.", "Je parle.", mut text, true, l)
     assert text == "Je parle"
     tiny.text.preview("Je parle.", "Je", mut text, false, l)
@@ -118,8 +120,8 @@ test "live previews wait for agreement and never split a UTF-8 character" {
 test "TinyASR live keeps the final text across pauses, irregular packets and a partial last frame" {
     assert refresh_at(0, 40, 0, true) is .None
     assert refresh_at(4, 4, 0, false) is .None
-    assert refresh_at(4, 4, 0, true) is .Some((4, false))
-    assert refresh_at(8, 10, 5, false) is .Some((10, true))
+    assert refresh_at(4, 4, 0, true) is .Some(4)
+    assert refresh_at(8, 10, 5, false) is .Some(10)
     assert refresh_at(8, 80, 10, true) is .None
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let .Some(pack) = std.sys.Env.var("TINYASR_PACK") else { return }
