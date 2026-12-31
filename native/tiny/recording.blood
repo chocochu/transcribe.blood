@@ -169,6 +169,11 @@ fn Recognizer.piece(r: Recognizer, s: Recording, first: u64) -> Piece needs { st
     while b < most && quiet < SILENCE {
         quiet = if s.voiced[b] { 0 } else { quiet + 1 }
         b += 1
+        // Without a turn detector, stop replaying long stretches of live
+        // speech at a 320 ms pause. A hesitation need not end a sentence.
+        if s.live && quiet >= 8 && b >= first + 8 * SECOND && !r.model.has_head() {
+            return Piece { end: b, done: false, quiet }
+        }
         if quiet != PAUSE || !r.model.has_head() { continue }
         let still = std.num.min(b + PAUSE, n)
         let again = false
