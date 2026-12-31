@@ -299,6 +299,10 @@ def main():
             if digests[model] != model_hash(case.model):
                 raise ValueError(f"Expected the pinned {case.model} Q8_0 checkpoint at {model}")
             pcm, frozen = inputs(case)
+            # What stock returns on Metal. Its CUDA build rounds the input of every Q8_0
+            # product to eight bits, which changes a few words of this recording.
+            file = HERE / f"{name}.json"
+            saved = json.loads(file.read_text()) if file.exists() else {}
             baseline = None
             before = failures
             for phase, lib in steps:
@@ -328,7 +332,8 @@ def main():
                         if phase == "stock" and baseline is None:
                             baseline = result
                         if baseline is not None:
-                            compare(baseline, result, *(["backend"] if mixed else []))
+                            expected = baseline | saved if phase == "candidate" else baseline
+                            compare(expected, result, *(["backend"] if mixed else []))
                     except (OSError, ValueError, subprocess.TimeoutExpired) as error:
                         failures += 1
                         record["error"] = str(error)
