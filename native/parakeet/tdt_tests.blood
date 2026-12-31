@@ -30,12 +30,16 @@ test "TDT v3 offline alignment survives an interrupted request" {
             let cancelled = try e.run(pcm, stop, mut trace)
             assert cancelled is .Err(err) && err.kind == .Cancelled
             assert (try e.run(pcm[..160], stop, mut trace)) is .Err(err) && err.kind == .Cancelled
+            assert (try e.offline(pcm, stop)) is .Err(err) && err.kind == .Cancelled
             stop.store(0, .Release)
             assert (try e.run(pcm[..159], stop, mut trace)).is_err()
             for n in [160u64, 319] {
                 let tiny = e.run(pcm[..n], stop, mut trace)?
                 assert tiny.ids.is_empty() && tiny.emissions.is_empty() && tiny.transcript.text.is_empty()
             }
+            assert (try e.offline(pcm[..159], stop)).is_err()
+            assert e.offline(pcm[..160], stop)?.text.is_empty()
+            assert e.offline(pcm, stop)?.text == "How do I change my plan?"
             let out = e.run(pcm, stop, mut trace)?
             assert out.transcript.text == "How do I change my plan?" && out.transcript.language == ""
             assert out.ids == [425, 596, 458, 380, 627, 5501, 1103, 2536, 7956]

@@ -130,7 +130,7 @@ priv fn trace_first(net: Network, s: Buffers, mut trace: weights.Trace) {
 /// bounds the whole call instead of each frame.
 pub fn decode(
     net: Network, mut s: State, frames: [f32], stop: Atomic<u32>, mut trace: weights.Trace,
-    hints: Vocabulary = Vocabulary {},
+    hints: Vocabulary = Vocabulary {}, text_only: bool = false,
 ) needs { compute.Api, std.tasks.Tasks } fails { transcribe.Error } {
     transcribe.check_cancelled(stop)?
     let begin = std.perf.now_ns()
@@ -183,9 +183,11 @@ pub fn decode(
             let id = if hints.phrases.is_empty() { best } else {
                 boosted(s.buffers.logits[..classes - 1], best, s.ids, hints.phrases, mut next)
             }
-            let duration: u32 = if net.durations.is_empty() { 1 } else { skip }
-            let p = confidence(mut s.buffers.logits[..classes], best)
-            s.emissions.push(Emission { id, frame: s.frame, duration, p })
+            if !text_only {
+                let duration: u32 = if net.durations.is_empty() { 1 } else { skip }
+                let p = confidence(mut s.buffers.logits[..classes], best)
+                s.emissions.push(Emission { id, frame: s.frame, duration, p })
+            }
             s.ids.push(id)
             s.last = id.to_i32()
             std.mem.swap(mut s.buffers.committed, mut s.buffers.candidate)

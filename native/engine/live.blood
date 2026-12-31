@@ -31,7 +31,11 @@ priv fn run(mut r: Resident, d: transcribe.Decoder, pcm: [f32], language: str, o
             if first { r.preview = qwen.Preview.new() }
             e.run(pcm, language, d.stop, mut trace, mut r.preview, is_final)?.transcript
         }
-        .Parakeet(e) => e.run(pcm, d.stop, mut trace)?.transcript
+        .Parakeet(e) => if offline {
+            e.offline(pcm, d.stop)?
+        } else {
+            e.run(pcm, d.stop, mut trace)?.transcript
+        }
         .Whisper(e) => e.offline(pcm, language, d.stop, !offline)?
         .Cohere(e) => {
             let result = e.run(pcm, language, d.stop, mut trace)?

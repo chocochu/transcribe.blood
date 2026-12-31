@@ -1,0 +1,52 @@
+namespace parakeet
+
+priv fn Engine.frames(e: Engine, pcm: [f32], stop: std.sync.Atomic<u32>)
+    -> Vec<f32> needs { compute.Api } fails { transcribe.Error } {
+    let trace = weights.Trace {}
+    let loud = transcribe.pcm.adjusted(pcm)
+    let input = if loud.is_empty() { pcm } else { loud.view_of() }
+    e.encode(input, stop, mut trace)?
+}
+
+priv fn read_frames(net: rnnt.Network, model: weights.Parakeet, frames: [f32], stop: std.sync.Atomic<u32>)
+    -> str needs { compute.Api, std.tasks.Tasks } fails { transcribe.Error } {
+    let trace = weights.Trace {}
+    let state = rnnt.new_state(net)
+    rnnt.decode(net, mut state, frames, stop, mut trace, rnnt.vocabulary(model, [])?, true)?
+    rnnt.text(model, state.ids)?
+}
+
+/// Decode one TDT window on the CPU while the GPU encodes its successor.
+/// Keep just two windows of encoder output and join in recording order.
+pub fn Engine.offline(e: Engine, pcm: [f32], stop: std.sync.Atomic<u32>)
+    -> transcribe.Transcript needs { compute.Api, std.tasks.Tasks } fails { transcribe.Error } {
+    let model = e.model
+    if !model.is_tdt() || pcm.len() < 2 * model.hp.fe_hop_length.to_u64() {
+        let trace = weights.Trace {}
+        return e.run(pcm, stop, mut trace)?.transcript
+    }
+    let goal: u64 = 15 * 16000
+    let spans = transcribe.pcm.split(pcm, (pcm.len() + goal - 1) / goal, stop)?
+    let net = e.net
+    let texts: Vec<str> = []
+    let frames: Vec<f32> = []
+    for (a, b) in spans {
+        if frames.is_empty() {
+            frames = e.frames(pcm[a..b], stop)?
+        } else {
+            let prev = move frames
+            scope {
+                let text = fork { read_frames(net, model, prev, stop)? }
+                let next = try e.frames(pcm[a..b], stop)
+                let result = text.join()?
+                if !result.is_empty() { texts.push(move result) }
+                frames = next?
+            }
+        }
+    }
+    if !frames.is_empty() {
+        let result = read_frames(net, model, frames, stop)?
+        if !result.is_empty() { texts.push(move result) }
+    }
+    transcribe.Transcript { text: std.text.join(texts, " "), language: "" }
+}

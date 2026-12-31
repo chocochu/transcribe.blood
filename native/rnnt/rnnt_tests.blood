@@ -271,6 +271,10 @@ test "TDT splits duration and token classes, skips blank frames and preserves th
         let baseline = new_state(net)
         decode(net, mut baseline, [0.0, 0.0, 6.0, 0.0, 0.0, 5.0], stop, mut trace)?
         assert baseline.ids == [0, 1]
+        let text = new_state(net)
+        let quiet = weights.Trace {}
+        decode(net, mut text, [0.0, 0.0, 6.0, 0.0, 0.0, 5.0], stop, mut quiet, Vocabulary {}, true)?
+        assert text.ids == baseline.ids && text.emissions.is_empty() && text.frame == baseline.frame
         assert baseline.emissions[0].frame == 1 && baseline.emissions[0].duration == 1
         assert baseline.emissions[1].frame == 2 && baseline.emissions[1].duration == 1
 
