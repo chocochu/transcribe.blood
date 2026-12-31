@@ -164,15 +164,15 @@ The [graph](../native/whisper/graph.blood) keeps a reusable per-engine Metal wor
 
 For greedy decoding (`temperature == 0.0`, excluding diagnostic tensor traces), [`decode.blood`](../native/whisper/decode.blood) moves suppression bitsets, Whisper’s full `timestamps()` masking rules, first-equal argmax, log-partition (`avg_logprob`) and `<|nospeech|>` probability onto the GPU via two-stage online softmax (`wh_pick_part` across 32 threadgroups × 256 threads + single-SIMD `wh_pick_finish`, ~8.5 µs total) and `wh_prob`. The GPU writes each chosen token ID straight into `s.ids` and updates the three-word timestamp state on device, reducing per-token host readback from 207 kB to 16 bytes and allowing `metal.Pipeline` (O20) to overlap step `t+1` on the GPU while the CPU inspects step `t` and checks EOS. On prefill when `temperature_inc > 0.0`, `wh_copy` saves the last prompt row’s logits on GPU so fallback retries (`temperature > 0.0`) keep the exact CPU `mt19937` sampler.
 
-The [compression test](../native/whisper/compression.blood) counts DEFLATE bits using miniz rules without materializing a compressed output buffer. Across all 27 public cases, Blood matched `metal.jsonl` identically (`27/27`, max absolute drift `1.79e-7` on `avg_logprob` and `1.19e-7` on `no_speech_prob`). In paired, interleaved M4 Pro benchmarks against the prior build (`c4da65c`) and `transcribe.cpp` v0.6.0 (0 text diffs):
+The [compression test](../native/whisper/compression.blood) counts DEFLATE bits using miniz rules without materializing a compressed output buffer. Across all 27 public cases, Blood matched `metal.jsonl` identically (`27/27`, max absolute drift `1.79e-7` on `avg_logprob` and `1.19e-7` on `no_speech_prob`). In paired M4 Pro benchmarks on `0eb0d1e` ([raw trials](../bench/results/whisper-0eb0d1e.tsv)) and interleaved before/after comparisons against `c4da65c` and `transcribe.cpp` v0.6.0 (0 text diffs):
 
-| Workload (Whisper Base) | Prior Blood | After O16/O20/O9 | `transcribe.cpp` | Decode change vs prior / C++ |
+| Workload (Whisper Base) | Prior Blood (`c4da65c`) | After `0eb0d1e` | `transcribe.cpp` | Change vs prior / C++ |
 |---|---:|---:|---:|---|
-| 35 English files (`en`, 4 rounds) | 50.10 ms (dec 15.72, 88.8×) | **43.27 ms** (dec **10.46**, **103.9×**) | 55.92 ms (dec 21.92, 79.9×) | −33.5% / 2.10× faster (139/140 wins) |
-| 35 English files (`auto`, 4 rounds) | 49.44 ms (dec 16.51, 88.6×) | **43.70 ms** (dec **11.16**, **103.6×**) | 58.33 ms (dec 27.15, 74.3×) | −32.4% / 2.43× faster (140/140 wins) |
-| `jfk-en` (11.0 s, 6 rounds) | 60.37 ms (dec 28.49) | **47.84 ms** (dec **17.54**) | 66.16 ms (dec 35.91) | −38.4% / 2.05× faster |
-| `es-auto` (11.55 s, 6 rounds) | 69.81 ms (dec 37.58) | **51.94 ms** (dec **21.96**) | 79.35 ms (dec 48.71) | −41.6% / 2.22× faster |
-| `dots-en` (35.33 s, 2 windows, 6 rounds) | 223.88 ms (dec 161.75) | **150.37 ms** (dec **91.41**) | 238.16 ms | −43.5% decode / 1.58× faster total |
+| 35 English files (`en`, 6 rounds in TSV) | 50.10 ms (dec 15.72, 88.8×) | **45.16 ms** (dec **10.76**, **99.8×**) | 56.61 ms (dec 22.17, 78.6×) | −33.5% dec (4-rd pair) / **26.8% faster** (206/210) |
+| 35 English files (`auto`, 6 rounds in TSV) | 49.44 ms (dec 16.51, 88.6×) | **42.97 ms** (dec **11.22**, **104.8×**) | 57.01 ms (dec 26.66, 76.6×) | −32.4% dec (4-rd pair) / **36.7% faster** (210/210) |
+| `jfk-en` (11.0 s, 20 pairs) | 60.37 ms (dec 28.49) | **47.84 ms** (dec **17.54**) | 66.22 ms (dec 35.91) | −38.4% dec / **1.38× faster** (20/20) |
+| `es-auto` (9.72 s, 20 pairs) | 69.81 ms (dec 37.58) | **51.84 ms** (dec **21.96**) | 79.34 ms (dec 48.71) | −41.6% dec / **1.53× faster** (20/20) |
+| `dots-en` (35.33 s, 2 windows, 20 pairs) | 223.88 ms (dec 161.75) | **150.20 ms** (dec **91.41**) | 236.86 ms | −43.5% dec / **1.58× faster** (20/20) |
 | Paced dictation `en` (12 clips × 2 rounds) | 74.49 ms (p95 120.19) | **71.72 ms** (p95 **99.89**) | 85.52 ms (p95 119.15) | 18/24 vs prior (−9.13 ms) · 22/24 vs C++ (−16.75 ms) |
 | Paced dictation `auto` (12 clips × 2 rounds) | 78.37 ms (p95 127.12) | **65.04 ms** (p95 **92.87**) | 92.57 ms (p95 114.95) | 21/24 vs prior (−15.94 ms) · 22/24 vs C++ (−28.41 ms) |
 

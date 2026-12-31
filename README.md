@@ -114,7 +114,7 @@ afconvert -f WAVE -d LEI16@16000 -c 1 site/public/voices/english.mp3 english.wav
   <img src="assets/readme/benchmarks.webp" width="100%" alt="Apple M4 Pro vs. transcribe.cpp v0.6.0: 93 ms live wait (3.8× faster than 350 ms), 121× real-time file speed on Parakeet, and 1.16 MB C library (89% smaller than 10.51 MB).">
 </p>
 
-We ran transcribe.blood 0.1.0 alpha (with updated Parakeet timings from `57fe6d9` and Cohere and Whisper file timings from `8fb9f66`) and transcribe.cpp v0.6.0 on the same 48 GB Mac with Metal, Q8_0 weights in memory and voice detection off.
+We ran transcribe.blood 0.1.0 alpha (with updated Parakeet timings from `57fe6d9`, Cohere file timings from `8fb9f66`, and Whisper timings from `0eb0d1e`) and transcribe.cpp v0.6.0 on the same 48 GB Mac with Metal, Q8_0 weights in memory and voice detection off.
 
 ### Live dictation
 
@@ -140,10 +140,10 @@ Both engines returned the same text and language in all 172 paired trials with b
 | Parakeet Unified · LibriSpeech `test-clean` | 2,620 | **121.1×** | 117.3× | **3% faster** | identical · 1.62% WER |
 | Cohere Transcribe 2 Nano · English dictation | 35 | **163.0×** | 108.9× | **50% faster** | identical · 1.58% WER |
 | Cohere Transcribe 2 · English dictation | 35 | **54.1×** | 38.9× | **39% faster** | identical · 2.25% WER |
-| Whisper base · English dictation (`en`) | 35 | **83.8×** | 77.6× | **8% faster** | identical · 4.50% WER |
-| Whisper base · English dictation (`auto`) | 35 | **84.7×** | 72.5× | **17% faster** | identical · 4.50% WER |
+| Whisper base · English dictation (`en`) | 35 | **99.8×** | 78.6× | **27% faster** | identical · 4.50% WER |
+| Whisper base · English dictation (`auto`) | 35 | **104.8×** | 76.6× | **37% faster** | identical · 4.50% WER |
 
-C++ was faster on [LibriSpeech files of nine seconds or more](bench/results/README.md#librispeech-test-clean). [Cohere and Whisper file results](bench/results/README.md#cohere-and-whisper-files)
+C++ was faster on [LibriSpeech files of nine seconds or more](bench/results/README.md#librispeech-test-clean). [Cohere files](bench/results/README.md#cohere-and-whisper-files) · [Whisper after 0.2.0](bench/results/README.md#whisper-after-020)
 
 ### Download and binary sizes
 
