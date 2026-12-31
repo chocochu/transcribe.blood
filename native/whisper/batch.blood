@@ -12,18 +12,22 @@ priv struct Window {
     start: u64
     end: u64
     rows: u32
+    lead: u64
 }
 
 priv fn windows(pcm: [f32], stop: Atomic<u32>) -> Vec<Window> fails { transcribe.Error } {
     let result: Vec<Window> = []
     let count = (pcm.len() + TARGET - 1) / TARGET
+    // Keep a 19.2 s floor on cuts so the decoder can finish the phrase.
+    // A whole short clip has a known ending and needs less context. Leave
+    // 120 ms before the onset to avoid reflecting speech at the left edge.
+    let (padding, minimum) = if count == 1 { (2 * RATE, 32u64) } else { (RATE, 60u64) }
+    let tile = 16 * HOP
     for (start, end) in transcribe.pcm.split(pcm, count, stop)? {
-        // Add one second of context and round up to whole attention tiles.
-        // Adjacent cuts can move four seconds apart, so this still fits 30 s.
-        // Keep at least 19.2 s (60 tiles) of encoder context. Shorter
-        // contexts can make the decoder repeat a complete sentence.
-        let tiles = std.num.max(60, (end - start + RATE + 16 * HOP - 1) / (16 * HOP))
-        result.push(Window { start, end, rows: tiles.to_u32() * 16 })
+        let tiles = std.num.max(minimum, (end - start + padding + tile - 1) / tile)
+        let spare = tiles * tile - (end - start)
+        let lead = if count == 1 { 6 * HOP } else if spare >= RATE + tile { 4 * HOP } else { 0 }
+        result.push(Window { start, end, rows: tiles.to_u32() * 16, lead })
     }
     result
 }
@@ -71,7 +75,7 @@ priv fn Batch.listen(b: Batch, engine: Engine, encoder: whisperenc.BatchEncoder,
         defer cmd.discard()
         let louder = transcribe.pcm.adjusted(pcm[w.start..w.end])
         let input = if louder.is_empty() { pcm[w.start..w.end] } else { louder.view_of() }
-        let audio = encoder.encode(cmd, engine.file, engine.model, input, w.rows, lane, stop)?
+        let audio = encoder.encode(cmd, engine.file, engine.model, input, w.rows, lane, stop, w.lead)?
         for i in 0..n.blocks.len() {
             let cross = n.blocks[i].cross
             project_kv(s, cmd, n, cross, audio.view(), w.rows, false)?
@@ -261,12 +265,12 @@ priv fn batched(e: Engine, pcm: [f32], language: str, stop: Atomic<u32>, limit: 
 }
 
 /// Text-only file decoding. The timestamped and multilingual APIs keep the
-/// sequential path, as do short clips and checkpoints without F16 weights.
+/// sequential path, as do checkpoints without F16 weights.
 pub fn Engine.offline(e: Engine, pcm: [f32], language: str, stop: Atomic<u32>, parity: bool = false)
     -> transcribe.Transcript needs { compute.Api, std.sys.Random } fails { transcribe.Error } {
     let n = e.net
     let hp = e.model.hp
-    if !parity && std.os.target() is .MacOs && pcm.len() > TARGET && !hp.cap_lang_detect &&
+    if !parity && std.os.target() is .MacOs && !pcm.is_empty() && !hp.cap_lang_detect &&
         hp.cap_timestamps && n.window >= HISTORY && n.frames == 1500 && n.embedding.ggml_type == 1 {
         transcribe.check_cancelled(stop)?
         let _ = hint(e, language)?

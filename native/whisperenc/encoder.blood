@@ -201,18 +201,14 @@ pub fn BatchEncoder.close(b: BatchEncoder) needs { compute.Api } {
 /// borrowed output before the next window, e.g. to cache cross-attention.
 /// Submit with compute.Pipeline so the upload two iterations back is idle.
 pub fn BatchEncoder.encode(b: BatchEncoder, e: compute.Enc, file: compute.Buf, model: Model, pcm: [f32],
-                           rows: u32, index: u64, stop: Atomic<u32>) -> compute.Buf
+                           rows: u32, index: u64, stop: Atomic<u32>, lead: u64 = 0) -> compute.Buf
     needs { compute.Api } fails { transcribe.Error } {
     let hp = model.hp
     let hop = hp.fe_hop_length.to_u64()
     let count = rows.to_u64() * 2 * hop
-    if rows == 0 || rows > hp.enc_max_source_positions || pcm.len() > count {
+    if rows == 0 || rows > hp.enc_max_source_positions || pcm.len() > count || lead > count - pcm.len() {
         fail transcribe.Error { message: "invalid Whisper batch window" }
     }
-    // When the minimum context adds a full spare tile, move 80 ms of
-    // padding to the front. This keeps the onset away from the reflected
-    // boundary and reduces early stops on short windows.
-    let lead = if count - pcm.len() >= transcribe.SAMPLE_RATE + 32 * hop { 8 * hop } else { 0 }
     let values = spectrogram(file, model, pcm, count, stop, lead)?
     let offset = index % 2 * hp.fe_nb_max_frames.to_u64() * hp.fe_num_mels.to_u64() * 4
     b.input.write_f32(offset, values)?

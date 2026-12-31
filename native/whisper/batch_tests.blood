@@ -129,6 +129,13 @@ test "offline windows prefer pauses and cover all samples within the encoder lim
     }
     let pause = TARGET + RATE
     for i in pause - 6 * HOP..pause + 6 * HOP { pcm[i] = 0.0 }
+    for n in [RATE, 11 * RATE, TARGET] {
+        let single = windows(pcm[..n], stop)?
+        assert single.len() == 1 && single[0].lead > 0
+        let rows = single[0].rows.to_u64()
+        assert rows >= 512 && rows < 1500 && rows % 16 == 0
+        assert rows * HOP >= n + 2 * RATE
+    }
     let spans = windows(pcm, stop)?
     assert spans.len() == 3 && spans[0].end == pause && spans[1].end == 2 * TARGET
     for n in [TARGET + 1, 2 * TARGET - 1, 2 * TARGET + 1, pcm.len()] {

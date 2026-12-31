@@ -106,6 +106,7 @@ test "Whisper batch alternates uploads and reuses shorter encoder storage" {
         let e = g.begin()?
         defer e.discard()
         assert (try b.encode(e, file, m, [0.0], 1501, 0, stop)).is_err()
+        assert (try b.encode(e, file, m, [0.0], 64, 0, stop, 64 * 320)).is_err()
         stop.store(1, .Release)
         let cancelled = try b.encode(e, file, m, [0.0], 64, 0, stop)
         assert cancelled is .Err(err) && err.kind is .Cancelled

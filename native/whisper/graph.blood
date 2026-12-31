@@ -207,7 +207,7 @@ priv fn project(n: Network, e: compute.Enc, w: weights.Tensor, x: compute.View, 
     needs { compute.Api } fails { transcribe.Error } {
     let k = w.dims[0]
     let columns = w.dims[1]
-    if n.batched && w.ggml_type == 1 && k % 64 == 0 {
+    if n.batched && rows > 1 && w.ggml_type == 1 && k % 64 == 0 {
         e.whisper_project(n.file.view(w.off), x, y, k, columns, rows)?
     } else {
         e.matmul(n.file.view(w.off), w.ggml_type, x, y, k, columns, rows)?
