@@ -5,20 +5,17 @@ searchTitle: Install | transcribe.blood
 icon: download
 ---
 
-Run transcribe.blood on Apple Silicon (macOS 15+, Metal 3.2), Linux `x86_64` (NVIDIA CUDA 7.5+ or CPU) or Windows `x86_64` (TinyASR and Silero VAD on CPU).It’s [MIT licensed](/licenses/transcribe.blood-LICENSE.txt).
+Run transcribe.blood on Apple Silicon (macOS 15+, Metal 3.2), Linux `x86_64` (NVIDIA CUDA 7.5+ or CPU) or Windows `x86_64` (TinyASR and Silero VAD on CPU). It’s [MIT licensed](/licenses/transcribe.blood-LICENSE.txt).
 
 ## Get the CLI [#setup]
 
-Choose [Homebrew](https://brew.sh/) or curl on macOS and Linux. On Windows, use WinGet or [Scoop](https://scoop.sh/).
+Choose [Homebrew](https://brew.sh/) or curl on macOS and Linux. On Windows, use [Scoop](https://scoop.sh/) or the [CLI ZIP](#windows).
 
 ```sh tab="Homebrew" tab-group="install"
 brew install chocochu/tap/transcribe-blood
 ```
 ```sh tab="curl"
 curl -fsSL https://transcribe-blood.chocology.dev/install.sh | sh
-```
-```sh tab="WinGet"
-winget install chocochu.transcribe-blood
 ```
 ```sh tab="Scoop"
 scoop bucket add transcribe-blood https://github.com/chocochu/transcribe.blood

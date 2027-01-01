@@ -128,7 +128,7 @@ EOF
         cmp "$cli/bin/transcribe" "$installed"
     )
 
-    # Exercise manifest generation across all three package managers (synthetic multi-platform sums).
+    # Exercise manifest generation for Homebrew and Scoop (synthetic multi-platform sums).
     cp "$scratch/first/SHA256SUMS" "$scratch/all.sums"
     fake_sha=$(printf '0%.0s' {1..64})
     for asset in transcribe-blood-"$version"-{arm64-macos.tar.gz,x86_64-linux.tar.gz,x86_64-windows.zip}; do
@@ -139,7 +139,6 @@ EOF
         ruby -c "$scratch/manifests/homebrew/Formula/transcribe-blood.rb" >/dev/null
     fi
     python3 -m json.tool "$scratch/manifests/scoop/bucket/transcribe-blood.json" >/dev/null
-    test -f "$scratch/manifests/winget/manifests/c/chocochu/transcribe-blood/$version/chocochu.transcribe-blood.installer.yaml"
 
     printf 'damage' >> "$scratch/inputs/$lib"
     if python3 -B packaging/package.py "$@" "$scratch/inputs" "$scratch/mismatch" >"$scratch/log" 2>&1; then

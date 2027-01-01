@@ -34,7 +34,7 @@ Complete steps 1 and 2 before publication. Use the final checksums for steps 3 a
 
    The last check can fail until Apple's ticket is available. Wait before the first try, because a failure is cached.
 2. Rebuild `transcribe-blood-X.Y.Z-arm64-macos.tar.gz` with `write_archive` from [package.py](package.py). Upload it to the draft with an updated `SHA256SUMS`, note in `CHANGELOG.md` and the release text that the macOS CLI is signed and notarized, and **Publish release**.
-3. Generate the exact Homebrew (macOS + Linux), Scoop, and Winget manifests from the published `SHA256SUMS`:
+3. Generate the exact Homebrew (macOS + Linux) and Scoop manifests from the published `SHA256SUMS`:
 
    ```sh
    python3 -B packaging/manifests.py --version X.Y.Z dist/SHA256SUMS dist/manifests
@@ -43,7 +43,6 @@ Complete steps 1 and 2 before publication. Use the final checksums for steps 3 a
 4. Publish the generated manifests:
    - **Homebrew (macOS arm64 + Linux x86-64):** Copy `dist/manifests/homebrew/Formula/transcribe-blood.rb` and `dist/manifests/homebrew/README.md` into [chocochu/homebrew-tap](https://github.com/chocochu/homebrew-tap) and push `main`. Both macOS and Linux pull directly from the `transcribe.blood` GitHub release (pass `--homebrew-macos-base-url` if mirroring to `homebrew-tap` releases).
    - **Scoop (Windows x86-64):** Copy `dist/manifests/scoop/bucket/transcribe-blood.json` to `bucket/transcribe-blood.json` in this repository (or a Scoop bucket repo) and push `main`.
-   - **WinGet (Windows x86-64):** Open a PR to [`microsoft/winget-pkgs`](https://github.com/microsoft/winget-pkgs) adding `dist/manifests/winget/manifests/c/chocochu/transcribe-blood/X.Y.Z/`.
 
 ## Assemble a local candidate
 

@@ -32,8 +32,9 @@ brew install chocochu/tap/transcribe-blood
 ```sh tab="curl"
 curl -fsSL https://transcribe-blood.chocology.dev/install.sh | sh
 ```
-```sh tab="WinGet"
-winget install chocochu.transcribe-blood
+```sh tab="Scoop"
+scoop bucket add transcribe-blood https://github.com/chocochu/transcribe.blood
+scoop install transcribe-blood
 ```
 """
 

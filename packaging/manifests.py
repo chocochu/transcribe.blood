@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate Homebrew (macOS + Linux), Scoop, and Winget manifests from release SHA256SUMS."""
+"""Generate Homebrew (macOS + Linux) and Scoop manifests from release SHA256SUMS."""
 
 import argparse
 import json
@@ -8,8 +8,6 @@ from pathlib import Path
 
 SEMVER = re.compile(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}")
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
-WINGET_SCHEMA_VERSION = "1.28.0"
-WINGET_ID = "chocochu.transcribe-blood"
 
 
 def require(condition, message):
@@ -197,64 +195,6 @@ def scoop_manifest(version, repo, win_url, win_sha):
     )
 
 
-def winget_manifests(version, repo, win_url, win_sha):
-    version_yaml = f"""# yaml-language-server: $schema=https://aka.ms/winget-manifest.version.{WINGET_SCHEMA_VERSION}.schema.json
-PackageIdentifier: {WINGET_ID}
-PackageVersion: {version}
-DefaultLocale: en-US
-ManifestType: version
-ManifestVersion: {WINGET_SCHEMA_VERSION}
-"""
-    installer_yaml = f"""# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.{WINGET_SCHEMA_VERSION}.schema.json
-PackageIdentifier: {WINGET_ID}
-PackageVersion: {version}
-InstallerLocale: en-US
-InstallerType: zip
-Installers:
-  - Architecture: x64
-    NestedInstallerType: portable
-    NestedInstallerFiles:
-      - RelativeFilePath: transcribe-blood\\bin\\transcribe.exe
-        PortableCommandAlias: transcribe
-    InstallerUrl: {win_url}
-    InstallerSha256: {win_sha.upper()}
-ManifestType: installer
-ManifestVersion: {WINGET_SCHEMA_VERSION}
-"""
-    locale_yaml = f"""# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.{WINGET_SCHEMA_VERSION}.schema.json
-PackageIdentifier: {WINGET_ID}
-PackageVersion: {version}
-PackageLocale: en-US
-Publisher: chocochu
-PublisherUrl: https://github.com/chocochu
-PublisherSupportUrl: https://github.com/{repo}/issues
-PackageName: transcribe.blood
-PackageUrl: https://github.com/{repo}
-License: MIT
-LicenseUrl: https://github.com/{repo}/blob/v{version}/LICENSE
-ShortDescription: Local speech recognition CLI built in Blood (CPU models on Windows).
-Description: >-
-  Local speech-to-text CLI rebuilt from scratch in Blood. On Windows x86-64, runs CPU
-  models (TinyASR and Silero VAD) offline after downloading and SHA-256-verifying the
-  selected model on first use.
-Moniker: transcribe-blood
-Tags:
-  - asr
-  - cli
-  - offline
-  - speech-to-text
-  - transcription
-ReleaseNotesUrl: https://github.com/{repo}/releases/tag/v{version}
-ManifestType: defaultLocale
-ManifestVersion: {WINGET_SCHEMA_VERSION}
-"""
-    return {
-        f"{WINGET_ID}.yaml": version_yaml,
-        f"{WINGET_ID}.installer.yaml": installer_yaml,
-        f"{WINGET_ID}.locale.en-US.yaml": locale_yaml,
-    }
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", required=True, help="release version in MAJOR.MINOR.PATCH form")
@@ -324,13 +264,6 @@ def main():
         scoop_path.parent.mkdir(parents=True, exist_ok=True)
         scoop_path.write_text(scoop_manifest(version, args.repo, win_url, win_sha), encoding="utf-8")
         written.append(scoop_path)
-
-        winget_dir = dest / "winget/manifests/c/chocochu/transcribe-blood" / version
-        winget_dir.mkdir(parents=True, exist_ok=True)
-        for filename, content in winget_manifests(version, args.repo, win_url, win_sha).items():
-            path = winget_dir / filename
-            path.write_text(content, encoding="utf-8")
-            written.append(path)
 
     require(written, f"No recognized CLI archives found in {args.checksums}")
     for path in written:

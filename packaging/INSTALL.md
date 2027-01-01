@@ -36,15 +36,11 @@ brew install chocochu/tap/transcribe-blood
 
 **Windows**
 
-Download the [0.4.0 CLI ZIP](https://github.com/chocochu/transcribe.blood/releases/download/v0.4.0/transcribe-blood-0.4.0-x86_64-windows.zip) or install with [Scoop](https://scoop.sh/) or [WinGet](https://learn.microsoft.com/windows/package-manager/winget/).
+Download the [0.4.0 CLI ZIP](https://github.com/chocochu/transcribe.blood/releases/download/v0.4.0/transcribe-blood-0.4.0-x86_64-windows.zip) or install with [Scoop](https://scoop.sh/).
 
 ```powershell
-# Scoop
 scoop bucket add transcribe-blood https://github.com/chocochu/transcribe.blood
 scoop install transcribe-blood
-
-# WinGet
-winget install chocochu.transcribe-blood
 ```
 
 Transcribe a recording:

@@ -58,12 +58,11 @@ Or install the same CLI with [Homebrew](https://brew.sh/).
 brew install chocochu/tap/transcribe-blood
 ```
 
-On Windows (`x86_64`), download the [v0.4.0 CLI ZIP](https://github.com/chocochu/transcribe.blood/releases/download/v0.4.0/transcribe-blood-0.4.0-x86_64-windows.zip) or install with [Scoop](https://scoop.sh/) or [WinGet](https://learn.microsoft.com/windows/package-manager/winget/).
+On Windows (`x86_64`), download the [v0.4.0 CLI ZIP](https://github.com/chocochu/transcribe.blood/releases/download/v0.4.0/transcribe-blood-0.4.0-x86_64-windows.zip) or install with [Scoop](https://scoop.sh/).
 
 ```powershell
 scoop bucket add transcribe-blood https://github.com/chocochu/transcribe.blood
 scoop install transcribe-blood
-# or: winget install chocochu.transcribe-blood
 ```
 
 Transcribe an English recording (use `tinyasr-en-es-it-pt -l en` on CPU-only Linux or Windows):
