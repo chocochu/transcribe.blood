@@ -1,8 +1,9 @@
-"""Recompute the 0.4.0 file and live tables from the published TSVs. No models required."""
+"""Recompute file, live and paired speech results from the published TSVs. No models required."""
 
 import argparse
 import csv
 from collections import Counter, defaultdict
+from math import ceil
 from pathlib import Path
 from statistics import median
 
@@ -24,6 +25,28 @@ def groups(rows, *columns):
 
 def total(rows, field):
     return sum(int(row[field]) for row in rows)
+
+
+def paired_speech(rows):
+    """Time the two deliveries separately, including recordings with empty output."""
+    expected = Counter((style, i) for style in ("read", "whispered") for i in range(164))
+    inputs = {}
+    for (model, engine), trials in groups(rows, "model", "engine").items():
+        if Counter((r["style"], int(r["pair"])) for r in trials) != expected:
+            raise ValueError(f"Missing or duplicated paired speech trials for {model}, {engine}")
+        for r in trials:
+            key = r["style"], r["pair"]
+            audio = r["samples_16khz"], r["reference_words"]
+            if inputs.setdefault(key, audio) != audio or int(r["wall_ns"]) <= 0:
+                raise ValueError(f"Mismatched input or invalid timing for {model}, {engine}, {key}")
+        for (style,), clips in groups(trials, "style").items():
+            elapsed = total(clips, "wall_ns") / 1e9
+            speed = total(clips, "samples_16khz") / 16000 / elapsed
+            times = sorted(int(r["wall_ns"]) / 1e6 for r in clips)
+            p95 = times[ceil(0.95 * len(times)) - 1]
+            errors = total(clips, "errors")
+            wer = 100 * errors / total(clips, "reference_words")
+            yield model, style, engine, elapsed, speed, median(times), p95, errors, wer, total(clips, "empty")
 
 
 def file_results(rows):
@@ -73,8 +96,20 @@ def live_results(rows):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--upgrade", action="store_true", help="Compare the two transcribe.blood revisions")
-    upgrade = parser.parse_args().upgrade
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--upgrade", action="store_true", help="Compare the two transcribe.blood revisions")
+    mode.add_argument("--whispers", action="store_true", help="Show read and whispered clips with the model loaded")
+    args = parser.parse_args()
+    if args.whispers:
+        print("Model\tStyle\tEngine\tSeconds\tReal time\tMedian ms\tp95 ms\tErrors\tWER\tEmpty")
+        for model, style, engine, elapsed, speed, p50, p95, errors, wer, empty in sorted(
+            paired_speech(read("whisperedAudio-0.4.0.tsv"))
+        ):
+            print(
+                f"{model}\t{style}\t{engine}\t{elapsed:.2f}\t{speed:.1f}×\t{p50:.1f}\t{p95:.1f}\t{errors}\t{wer:.2f}%\t{empty}"
+            )
+        return
+    upgrade = args.upgrade
     files = read("files-0.4.0.tsv")
     if upgrade:
         files = read("files-0.3.0.tsv") + [r for r in files if r["engine"] == "transcribe.blood 0.4.0"]

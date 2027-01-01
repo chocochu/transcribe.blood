@@ -10,6 +10,7 @@ from io import StringIO
 from pathlib import Path
 
 from collect import full_files, paired
+from medians import paired_speech, read
 from summary import (
     base_qwen_trials,
     comparison,
@@ -22,6 +23,21 @@ from summary import (
 
 
 class SavedTrials(unittest.TestCase):
+    def test_paired_speech_includes_blank_responses_and_matches_inputs(self):
+        rows = read("whisperedAudio-0.4.0.tsv")
+        results = list(paired_speech(rows))
+        self.assertEqual(len(results), 28)
+        key = ("Whisper base.en", "whispered", "blood-stt v0.1.0")
+        elapsed, speed, p50, p95, edits, wer, blank = next(r[3:] for r in results if r[:3] == key)
+        self.assertEqual((edits, blank), (323, 8))
+        self.assertAlmostEqual(wer, 100 * edits / 1944)
+        self.assertAlmostEqual(speed, 783.063 / elapsed)
+        self.assertEqual((round(p50, 1), round(p95, 1)), (30.5, 107.8))
+        with self.assertRaisesRegex(ValueError, "duplicated"):
+            list(paired_speech(rows + rows[:1]))
+        with self.assertRaisesRegex(ValueError, "Mismatched"):
+            list(paired_speech([dict(rows[0], samples_16khz="1"), *rows[1:]]))
+
     def test_base_qwen_preserves_both_orders_and_separates_builds(self):
         path = Path(__file__).resolve().parents[1] / "tools/latency/dictation/qwen-live.tsv"
         index = manifest()

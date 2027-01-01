@@ -478,6 +478,31 @@ WER on 100 FLEURS clips (2,144 reference words) and the same 164 sentences read 
 | TinyASR en-ru-uk | **transcribe.blood 0.4.0** | 6.44% | 4.78% | 6.58% | 5 |
 | TinyASR en-ru-uk | blood-stt v0.1.0 | 6.76% | 4.99% | 6.58% | 5 |
 
+### Speed on whisperedAudio
+
+We timed [164 pairs](https://huggingface.co/datasets/Malfaro43/whisperedAudio-benchmark/tree/f39f747149951c55d401c25b1a68819f93295912) in a separate run. Each cell shows **speed relative to real time · word error rate**. The read recordings total 12 min 25 s and the whispered ones 13 min 03 s. Both contain 1,944 reference words.
+
+| Model | Engine | Read aloud | Whispered |
+| --- | --- | ---: | ---: |
+| Whisper base.en | transcribe.blood v0.4.0 | 182.7× · 4.99% | 185.9× · 8.28% |
+| Whisper base.en | blood-stt v0.1.0 | 93.4× · 12.40% | 104.9× · 16.62% |
+| Whisper base.en | whisper.blood v2 serve | 95.5× · 4.22% | 101.2× · 8.28% |
+| Whisper base.en | whisper.cpp v1.9.6 greedy | 75.8× · 4.32% | 79.9× · 7.51% |
+| Whisper base.en | transcribe.cpp v0.6.0 | 70.4× · 4.48% | 74.8× · 7.46% |
+| Whisper small.en | transcribe.blood v0.4.0 | 72.0× · 3.29% | 74.9× · 5.71% |
+| Whisper small.en | blood-stt v0.1.0 | 41.2× · 3.55% | 42.1× · 10.55% |
+| Whisper small.en | whisper.blood v2 serve | 33.2× · 3.40% | 35.1× · 5.14% |
+| Whisper small.en | whisper.cpp v1.9.6 greedy | 29.9× · 3.40% | 31.5× · 4.58% |
+| Whisper small.en | transcribe.cpp v0.6.0 | 29.2× · 3.24% | 30.8× · 4.99% |
+| TinyASR en-es-it-pt | transcribe.blood v0.4.0 | 225.3× · 5.76% | 225.0× · 7.77% |
+| TinyASR en-es-it-pt | blood-stt v0.1.0 | 121.5× · 5.76% | 120.7× · 8.18% |
+| TinyASR en-ru-uk | transcribe.blood v0.4.0 | 167.5× · 4.78% | 165.8× · 6.58% |
+| TinyASR en-ru-uk | blood-stt v0.1.0 | 101.2× · 4.99% | 101.5× · 6.58% |
+
+Each engine loaded the model once and processed two untimed warm-ups. We alternated the speaking style that came first and rotated engine order for each recording. We timed one WAV path at a time from submission to receipt of the transcript, including file reading. The whisper.blood server uses its chunked decoder. We divided the total audio duration by the sum of the request times, keeping empty transcripts in the scores.
+
+This is one pass per model and engine. The error rates and empty whisper counts matched the earlier accuracy run. One transcribe.cpp transcript changed on a spoken `base.en` clip, with five errors both times. [Download the 4,592 requests](whisperedAudio-0.4.0.tsv) or run `python3 -B bench/results/medians.py --whispers` for the total time, median request duration and nearest-rank p95.
+
 ### Three languages
 
 Each cell gives **English / French / Spanish WER in percent** on the first 55 US English, 43 French and 40 Latin American Spanish FLEURS test clips. This matches blood-stt’s sample counts. Its exact subset is unknown. The [release comparison](0.4.0.md#accuracy) covers changes across all three languages.

@@ -2,7 +2,7 @@
 
 **[Five engines compared with transcribe.blood 0.4.0](offline-sprint.md)** · [Changes from 0.3.0 to 0.4.0](0.4.0.md) · [File trials](files-0.4.0.tsv) · [Live trials](live-0.4.0.tsv)
 
-From the project root, run [`python3 -B bench/results/medians.py`](medians.py) to recompute the full-file and live results. Add `--upgrade` to compare the two transcribe.blood versions.
+From the project root, run [`python3 -B bench/results/medians.py`](medians.py) to recompute the full-file and live results. Add `--upgrade` to compare the two transcribe.blood versions or `--whispers` to recompute [paired speech speed and error rates](offline-sprint.md#speed-on-whisperedaudio) from [4,592 timed requests](whisperedAudio-0.4.0.tsv).
 
 ## Earlier benchmarks
 
