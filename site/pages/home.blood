@@ -49,25 +49,26 @@ priv fn hero(mut v: web.View<()>, links: Links) {
 
 priv fn compare(mut v: web.View<()>, links: Links) {
     v.section(web.Attrs { class: "comparison" }) { v =>
-        v.h2 { v => v.text("Speed & size on M4 Pro") }
+        v.h2 { v => v.text("Speed & memory on M4 Pro") }
         v.div(web.Attrs { class: "pick", role: "tablist", label: "Benchmark" }) { v =>
-            tab(mut v, "bench", "dictation", "Dictation", true)
-            tab(mut v, "bench", "transcription", "Transcription", false)
-            tab(mut v, "bench", "footprint", "Size", false)
+            tab(mut v, "bench", "transcription", "Transcription", true)
+            tab(mut v, "bench", "dictation", "Dictation", false)
+            tab(mut v, "bench", "footprint", "Memory", false)
         }
-        tab_panel(mut v, "bench", "dictation", true, { v =>
-            para(mut v, "We timed the wait from the last audio sample to final text.")
-            timing_options(mut v, "home")
-            dictation_chart(mut v)
-            note(mut v, "Qwen3-ASR matched on text and language in all 70 short English trials. [Trial setup](${links.benchmarks}#parakeet)")
+        tab_panel(mut v, "bench", "transcription", true, { v =>
+            para(mut v, "With Whisper `base.en`, [transcribe.blood $PREVIEW](${links.install}#build) transcribed 23 min 52 s of English in 1.58 s. That’s 905× real time.")
+            file_chart(mut v, "base.en", false)
+            note(mut v, "Median of five rounds including startup. Word error rate (WER) covers 4,010 words. [Compare models and recordings](${links.benchmarks}#english-files)")
         })
-        tab_panel(mut v, "bench", "transcription", false, { v =>
-            full_files(mut v)
-            note(mut v, "[Time per file](${links.benchmarks}#full) · [Short clips](${links.benchmarks}#files) · [Cohere & Whisper](${links.benchmarks}#cohere-whisper) · [Longer files](${links.benchmarks}#longer)")
+        tab_panel(mut v, "bench", "dictation", false, { v =>
+            para(mut v, "How long after you release the button does the final text appear? We replayed French speech with TinyASR at speaking speed.")
+            live_chart(mut v)
+            note(mut v, "Use `--live --parity` for the earlier behavior. [TinyASR trials](${links.benchmarks}#tinyasr-live) · [Earlier Qwen and Parakeet tests](${links.benchmarks}#dictation)")
         })
         tab_panel(mut v, "bench", "footprint", false, { v =>
-            footprint_table(mut v)
-            note(mut v, "[What the builds include](${links.benchmarks}#footprint)")
+            para(mut v, "How much memory does one transcription use? We measured the peak physical footprint across five English recordings, including Metal allocations.")
+            memory_chart(mut v, false)
+            note(mut v, "[Compare memory across engines]($RESULTS#file-speed) · [Earlier binary sizes](${links.benchmarks}#footprint)")
         })
         v.link(links.benchmarks, web.Attrs { class: "next" }) { v => v.text("All benchmarks →") }
     }
@@ -83,7 +84,8 @@ priv fn panel(mut v: web.View<()>, id: str, on: bool, about: str, text: str, out
 priv fn usage(mut v: web.View<()>, links: Links) {
     v.section(web.Attrs { class: "shell" }) { v =>
         v.h2 { v => v.text("Try it locally") }
-        code(mut v, "Homebrew · ${size_text(CLI_DOWNLOAD_BYTES)}", BREW_CMD, "")
+        code(mut v, "Homebrew · $VERSION", BREW_CMD, "")
+        note(mut v, "[Build the $PREVIEW preview](${links.install}#build) to try the faster file and live decoders.")
         v.div(web.Attrs { class: "pick", role: "tablist", label: "Examples" }) { v =>
             tab(mut v, "use", "file", "File", true)
             tab(mut v, "use", "live", "Live", false)

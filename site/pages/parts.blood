@@ -2,7 +2,8 @@
 namespace pages
 
 priv const VERSION: str = "0.3.0 alpha"
-/// The release the benchmark pages describe.
+priv const PREVIEW: str = "0.4.0"
+/// The earlier release used for the original two-engine comparison.
 priv const MEASURED: str = "0.1.0 alpha"
 priv const REPOSITORY: str = "https://github.com/chocochu/transcribe.blood"
 
@@ -12,6 +13,8 @@ pub struct Links {
     pub install: str
     pub cli: str
     pub benchmarks: str
+    pub english_files: str
+    pub french_live: str
     pub base_trials: str
     pub live_trials: str
     pub file_trials: str
@@ -240,11 +243,11 @@ pub fn add_page(
         web.Social {
             card: .LargeImage
             site_name: "transcribe.blood"
-            image: if is_bench { "${links.origin}${links.benchmarks}share.png" } else { "${links.origin}${links.share}" }
+            image: if is_bench { "${links.origin}${links.benchmarks}whisper-base-en.png" } else { "${links.origin}${links.share}" }
             image_width: 1200u32
             image_height: 630u32
             image_alt: if is_bench {
-                "Qwen3-ASR 1.7B on an M4 Pro. Median time from the last audio sample to final text was 350 ms for transcribe.cpp v0.6.0 and 93 ms for transcribe.blood $MEASURED. All 70 trials matched."
+                "Whisper base.en on an Apple M4 Pro. For 23 min 52 s of English, transcribe.blood $PREVIEW took 1.58 s, blood-stt v0.1.0 took 1.99 s and whisper.blood v2 took 2.32 s."
             } else {
                 "transcribe.blood. Speech to text, right on your Mac. An English transcript follows the shape of the audio waveform."
             }
@@ -272,7 +275,8 @@ pub fn add_page(
         v.link("#main", web.Attrs { class: "skip" }) { v => v.text("Skip to content") }
         v.header(web.Attrs { class: "top" }) { v =>
             v.div(web.Attrs { class: "wrap" }) { v =>
-                let brand = "transcribe.blood $VERSION"
+                let version = if here == links.home || is_bench { "$PREVIEW preview" } else { VERSION }
+                let brand = "transcribe.blood $version"
                 v.link(links.home, web.Attrs { class: "name", label: brand }) { v =>
                     v.el("img") { v =>
                         v.attr("src", links.icon)
@@ -281,7 +285,7 @@ pub fn add_page(
                         v.attr("height", "34")
                     }
                     v.text("transcribe.blood")
-                    v.span { v => v.text(VERSION) }
+                    v.span { v => v.text(version) }
                 }
                 v.nav(web.Attrs { label: "Main" }) { v =>
                     v.link(links.cli) { v =>

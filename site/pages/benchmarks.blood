@@ -1,6 +1,6 @@
 namespace pages
 
-/// The main run, the Parakeet, Cohere and Whisper updates, the Qwen repeat and earlier tests.
+/// Revisions for the earlier comparison with transcribe.cpp.
 priv const BUILD_ID: str = "c81a4de"
 priv const PARAKEET_BUILD: str = "57fe6d9"
 priv const COHERE_WHISPER_BUILD: str = "8fb9f66"
@@ -51,21 +51,24 @@ priv fn unified() -> Pair {
 @derive(Copy, Eq)
 priv enum Metric { File, Wait, Duration, Size, ErrorRate }
 
-/// Native inputs work with the site script disabled.
+/// Native inputs keep the benchmark page usable without scripts.
+priv fn choice(mut v: web.View<()>, name: str, value: str, label: str, selected: bool) {
+    v.label { v =>
+        v.el("input") { v =>
+            v.attr("type", "radio")
+            v.attr("name", name)
+            v.attr("value", value)
+            if selected { v.attr("checked", "") }
+        }
+        v.text(label)
+    }
+}
+
 priv fn percentile(mut v: web.View<()>, group: str) {
     v.el("fieldset", web.Attrs { class: "pick stats" }) { v =>
         v.el("legend", web.Attrs { class: "sr" }) { v => v.text("Timing percentile") }
-        for p in ["p50", "p95"] {
-            v.label { v =>
-                v.el("input") { v =>
-                    v.attr("type", "radio")
-                    v.attr("name", "$group-stat")
-                    v.attr("value", p)
-                    if p == "p50" { v.attr("checked", "") }
-                }
-                v.text(if p == "p50" { "Median" } else { "p95" })
-            }
-        }
+        choice(mut v, "$group-stat", "p50", "Median", true)
+        choice(mut v, "$group-stat", "p95", "p95", false)
     }
 }
 
@@ -131,7 +134,7 @@ priv fn subject(mut v: web.View<()>, title: str, description: str) {
     v.el("th") { v =>
         v.attr("scope", "row")
         v.text(title)
-        v.el("small") { v => v.text(description) }
+        if !description.is_empty() { v.el("small") { v => v.text(description) } }
     }
 }
 
@@ -243,7 +246,7 @@ priv fn size_row(mut v: web.View<()>, item: str, detail: str, blood_bytes: u64, 
 }
 
 priv fn footprint_table(mut v: web.View<()>) {
-    para(mut v, "Sizes exclude model weights and macOS system libraries. New models make the [0.3.0 macOS download]($CLI_RELEASE) ${size_text(CLI_DOWNLOAD_BYTES)} (Linux CUDA + CPU is 2.85 MB; Windows CPU is 1.27 MB).")
+    para(mut v, "These earlier sizes exclude model weights and macOS system libraries.")
     measurements(mut v, .Size, MEASURED, "Download and binary sizes on Apple Silicon", { v =>
         size_row(mut v, "Download", ".tar.gz", 798_544, "[Homebrew CLI]($MEASURED_RELEASE)", 2_823_711, "[Libraries only](https://github.com/handy-computer/transcribe.cpp/releases/tag/v0.6.0)")
         size_row(mut v, "CLI", "Built from source", 1_668_583, "1 binary", 10_674_104, "CLI + 5 dylibs")
@@ -281,20 +284,29 @@ pub fn add_benchmarks(mut site: web.build.Site, links: Links) {
         "/benchmarks/",
         links,
         links.benchmarks,
-        "Benchmarks | transcribe.blood",
-        "Compare dictation latency, transcription speed and accuracy for transcribe.blood $MEASURED and transcribe.cpp v0.6.0 on an M4 Pro.",
+        "Benchmarks | transcribe.blood $PREVIEW",
+        "Compare transcribe.blood $PREVIEW, blood-stt $STT_VERSION, whisper.blood $WB_VERSION, whisper.cpp v1.9.6 and transcribe.cpp v0.6.0 on Apple M4 Pro. File speed, word errors and live dictation.",
         [],
         false,
         { v =>
             guide(mut v, "Benchmarks",
-                "transcribe.blood $MEASURED (with updated Parakeet results from `$PARAKEET_BUILD`, Cohere file results from `$COHERE_WHISPER_BUILD` and Whisper results from `$WHISPER_BUILD`) and transcribe.cpp v0.6.0 ran on the same M4 Pro with identical audio and weights. Voice activity detection was off.",
-                "[Dictation](#dictation) [Transcription](#transcription) [Size](#footprint) [Longer files](#longer) [Accuracy](#accuracy) [Raw data](#repeat)",
+                "Five speech engines on one 48 GB Apple M4 Pro. We tested the [transcribe.blood $PREVIEW preview](${links.install}#build) on the same recordings as the other engines.",
+                "[English files](#english-files) [TinyASR live](#tinyasr-live) [Peak memory](#memory) [Test setup](#file-method) [Trial data](#trials) [Earlier tests](#earlier)",
                 { v =>
-                    dictation(mut v)
-                    transcription(mut v)
-                    footprint(mut v)
-                    accuracy(mut v, links)
-                    reproduce(mut v, links)
+                    english_files(mut v)
+                    live_comparison(mut v)
+                    file_method(mut v, links)
+                    fold(mut v, "earlier", "Earlier benchmarks · transcribe.blood $MEASURED vs transcribe.cpp", { v =>
+                        para(mut v, "We ran transcribe.blood $MEASURED and transcribe.cpp v0.6.0 on the same M4 Pro with identical audio and weights. Voice activity detection was off. The tables include updated Parakeet results from `$PARAKEET_BUILD`, Cohere file results from `$COHERE_WHISPER_BUILD` and Whisper results from `$WHISPER_BUILD`.")
+                        note(mut v, "[Dictation](#dictation) · [Transcription](#transcription) · [Size](#footprint) · [Longer files](#longer) · [Accuracy](#accuracy) · [Raw data](#repeat)")
+                        v.div(web.Attrs { class: "read" }) { v =>
+                            dictation(mut v)
+                            transcription(mut v)
+                            footprint(mut v)
+                            accuracy(mut v, links)
+                            reproduce(mut v, links)
+                        }
+                    })
                 },
             )
         },

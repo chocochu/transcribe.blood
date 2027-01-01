@@ -212,7 +212,7 @@ summary:hover, summary:hover::after { color: var(--hot); }
 }
 
 
-/* Each native percentile control affects just the charts in its own section. */
+/* Native radio groups filter the charts in their own section. */
 .selectors { display: flex; align-items: center; gap: 16px; }
 .read .selectors { margin-top: 18px; }
 .read .more > .selectors:first-child { margin-top: 0; }
@@ -226,6 +226,16 @@ summary:hover, summary:hover::after { color: var(--hot); }
 .read .stat-help { margin: 0; }
 :has(> .selectors input[value=p50]:checked) .p95,
 :has(> .selectors input[value=p95]:checked) .p50 { display: none; }
+.file-options { justify-content: space-between; flex-wrap: wrap; }
+.file-options:has([value="base.en"]:checked) + .file-sets > :not([data-model="base.en"]),
+.file-options:has([value="small.en"]:checked) + .file-sets > :not([data-model="small.en"]),
+.file-options:has([value="TinyASR"]:checked) + .file-sets > :not([data-model="TinyASR"]),
+.file-options:has([value=three]:checked) + .file-sets > [data-files=five],
+.file-options:has([value=five]:checked) + .file-sets > [data-files=three] { display: none; }
+.file-sets p { color: var(--muted); font-size: .96rem; }
+.file-sets strong { color: var(--ink); font-weight: 550; }
+.file-sets strong::after { content: " · "; color: var(--muted); }
+#earlier > .read { margin-top: 28px; }
 @container (max-width: 470px) {
   .selectors { gap: 10px; }
   .selectors .stat-help { font-size: .875rem; }
@@ -271,6 +281,13 @@ summary:hover, summary:hover::after { color: var(--hot); }
 .meter { display: block; width: 84%; height: 5px; margin: 8px auto 0; border-radius: 4px; background: var(--border); }
 .meter::before { content: ""; display: block; border-radius: inherit; height: 100%; background: var(--red); width: var(--length); }
 .metrics td + td .meter::before { background: var(--ink); }
+.file-runs thead th:first-child { width: 32%; }
+.file-runs thead th:nth-child(2) { width: 30%; }
+.file-runs tbody tr:first-child { background: #e817280d; }
+.file-runs tbody tr:first-child :is(th small, td:nth-child(2)),
+.competitors td:nth-child(2), .versions td:last-child { color: var(--hot); }
+.file-runs tbody tr:not(:first-child) .meter::before { background: var(--muted); }
+.file-runs td, .pair td { white-space: nowrap; }
 @container (max-width: 670px) {
   .engine::before { content: none; }
   .metrics thead th.engine { font-size: .84rem; letter-spacing: -.02em; }
@@ -282,15 +299,27 @@ summary:hover, summary:hover::after { color: var(--hot); }
   .metrics td { font-size: 1.04rem; }
   .metrics .unit { display: block; white-space: normal; }
   .metrics .unit::before { content: none; }
+  .file-runs thead th:first-child { width: 36%; }
+  .file-runs thead th:nth-child(2) { width: 22%; }
 }
 /* Place each test above its values so both engines and the difference stay in view. */
 @container (max-width: 470px) {
+  .file-runs thead tr small { display: none; }
+  .file-runs th:first-child { padding-left: 8px; overflow-wrap: anywhere; }
+  .file-runs thead th:first-child { width: 39%; }
+  .file-runs thead th:nth-child(2) { width: 19%; }
+  .file-runs :is(th, td) { padding-inline: 2px; font-size: .92rem; }
+  .file-runs tbody small { font-size: .78rem; }
+  .file-sets p { font-size: .9rem; }
+  .file-sets strong { display: block; }
+  .file-sets strong::after { content: none; }
   #method tr, .kv tbody tr { display: grid; }
   .kv thead { display: none; }
   #method th, .kv th { width: auto; padding: 14px 12px 4px; }
   #method td, .kv td { padding: 0 12px 14px; border-top: none; }
   .metrics :is(thead, tbody, tr) { display: grid; }
   .metrics tr { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .pair tr { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .metrics thead { position: sticky; top: 0; z-index: 1; }
   .metrics thead th { position: static; box-shadow: none; }
   .metrics thead th:first-child { width: auto; border-radius: 11px 11px 0 0; }
@@ -308,6 +337,8 @@ summary:hover, summary:hover::after { color: var(--hot); }
   .meter { width: 72%; }
 }
 @container (max-width: 345px) {
+  .file-runs :is(th, td), .file-runs tbody th { font-size: .84rem; }
+  .file-runs :is(th, td) small { font-size: .72rem; }
   .metrics thead th.engine { font-size: .78rem; }
   .models th:first-child { padding-left: 7px; }
   .models :is(th, td) { font-size: .9rem; }
@@ -442,6 +473,8 @@ footer { border-top: 1px solid var(--border); }
   .intro h1 { font-size: 1.95rem; }
 }
 @media (max-width: 370px) {
+  .name { font-size: .9rem; }
+  .name span { font-size: .67rem; }
   .pick button { padding-inline: 5px; font-size: .88rem; }
   .player { --edge: 12px; }
   .player .pick button { font-size: .85rem; padding-inline: 8px; }

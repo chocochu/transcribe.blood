@@ -15,7 +15,7 @@ pub fn add_install(mut site: web.build.Site, links: Links) {
                 "Run [MIT-licensed](${links.license}) transcribe.blood $VERSION on Apple Silicon (macOS 15+, Metal 3.2), Linux `x86_64` (NVIDIA CUDA 7.5+ or CPU), or Windows `x86_64` (CPU: TinyASR & Silero VAD).",
                 "[CLI setup](#setup) [Models](#model) [First WAV](#transcribe) [Swap library](#swap) [Roll back](#rollback) [Blood API](#embed)",
                 { v =>
-                    setup(mut v)
+                    setup(mut v, links)
                     transcribe_file(mut v, links)
                     v.section { v =>
                         v.h2 { v => v.text("Use it in an app") }
@@ -35,7 +35,7 @@ priv fn step_title(mut v: web.View<()>, number: str, title: str) {
     }
 }
 
-priv fn setup(mut v: web.View<()>) {
+priv fn setup(mut v: web.View<()>, links: Links) {
     v.section(web.Attrs { id: "setup" }) { v =>
         step_title(mut v, "1", "Get the CLI")
         para(mut v, "On macOS or Linux, choose curl or [Homebrew](https://brew.sh/). Both install the same CLI. The [0.3.0 macOS download]($CLI_RELEASE) (${size_text(CLI_DOWNLOAD_BYTES)}, signed and notarized) and Linux CUDA + CPU download (2.85 MB) exclude models.")
@@ -56,6 +56,7 @@ priv fn setup(mut v: web.View<()>) {
                 v.attr("name", "setup")
                 v.el("summary") { v => v.text("Build from source") }
                 v.div(web.Attrs { id: "build", class: "more" }) { v =>
+                    note(mut v, "Build the $PREVIEW preview to try the faster [file and dictation defaults](${links.benchmarks}) and [--parity](${links.cli}#flags).")
                     para(mut v, "From the [repository root]($REPOSITORY), use [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28), Git and Apple Clang on macOS (Clang 18+ on Linux/Windows). For Linux with an NVIDIA GPU (compute capability 7.5+), build the CUDA kernels first ([CUDA guide]($REPOSITORY/blob/main/bench/cuda/README.md)). CPU models (TinyASR and Silero VAD) also build on Linux and Windows (`-o .native/cli/transcribe.exe`) without a GPU SDK. This adds `transcribe` to your current terminal session.")
                     shell(mut v, BUILD)
                     fold(mut v, "dylib", "Build the optional dynamic library", { v =>
@@ -142,7 +143,7 @@ priv fn transcribe_file(mut v: web.View<()>, links: Links) {
                     checkpoint(mut v, "[Whisper base]($WHISPER_URL)", "Multilingual", "./whisper.gguf", false)
                 }
             }
-            note(mut v, "Qwen requests a new preview every 400 ms. Unified uses 160 ms chunks with 160 ms of lookahead. Whisper supports multiple windows. GGUF models above are `Q8_0`. The source build also accepts additional Whisper (`tiny` through `large-v3-turbo`, including `.en`) and Parakeet RNN-T/TDT variants in `Q8_0`/`F16`/`F32`; the [benchmarks](${links.benchmarks}) cover Qwen, Unified, TDT, Cohere and Whisper base.")
+            note(mut v, "Qwen requests a new preview every 400 ms. Unified uses 160 ms chunks with 160 ms of lookahead. Whisper supports multiple windows. GGUF models above are `Q8_0`. The source build also accepts additional Whisper (`tiny` through `large-v3-turbo`, including `.en`) and Parakeet RNN-T/TDT variants in `Q8_0`/`F16`/`F32`. See the [Whisper and TinyASR benchmarks](${links.benchmarks}) and [earlier model tests](${links.benchmarks}#earlier).")
         })
     }
     v.section(web.Attrs { id: "transcribe" }) { v =>

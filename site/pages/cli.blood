@@ -63,6 +63,7 @@ priv fn cli_flags(mut v: web.View<()>) {
                 kv_row(mut v, "`-m, --model <MODEL>`", "Required", "[Catalog name](#models) such as `parakeet`, or a local `.gguf` or TinyASR pack (with `silero-vad.gguf` in the same folder). Any value containing `/`, `\\` or `.`, or matching an existing file, opens directly as a local path.")
                 kv_row(mut v, "`-l, --language <CODE>`", "Default: auto", "ISO language hint such as `en`, `yue`, `es`, `fr` or `auto` for automatic detection. Required for TinyASR packs with several languages.")
                 kv_row(mut v, "`--live`", "Optional", "Replay the WAV at speaking speed in 20 ms frames, printing replaceable partial transcripts to `stderr` and the final transcript to `stdout`.")
+                kv_row(mut v, "`--parity`", "$PREVIEW preview", "Use the earlier file decoder. Combine with `--live` for the earlier TinyASR previews and final text. The faster defaults can change words and punctuation.")
                 kv_row(mut v, "`--vad <PATH>`", "Requires --live", "Silero VAD v6.2 GGUF (up to 64 MiB). Runs on CPU; skips GPU recognition and prints an empty final if no speech is detected.")
                 kv_row(mut v, "`<FILE>`", "Required", "Path to a non-empty 16 kHz mono PCM WAV file. One file per invocation.")
                 kv_row(mut v, "`-h, --help`", "Optional", "Print usage and option summary for `transcribe` or `transcribe models`.")
