@@ -113,9 +113,53 @@ priv fn result_row(mut v: web.View<()>, rows: [Benchmark], archive: bool) {
     }
 }
 
+/// Link to the corpus itself from the table, and to the exact input files in the method.
+priv const LIBRISPEECH: str = "https://www.openslr.org/12/"
+priv const FLEURS: str = "https://huggingface.co/datasets/google/fleurs"
+priv const WHISPERED_AUDIO: str = "https://huggingface.co/datasets/Malfaro43/whisperedAudio-benchmark"
+priv const COMMON_VOICE: str = "https://huggingface.co/datasets/hon9kon9ize/commonvoice_16_1_bert_vits2"
+priv const MCE: str = "https://huggingface.co/datasets/AlienKevin/mixed_cantonese_and_english_speech"
+
+priv fn corpus_url(name: str) -> str {
+    match name {
+        "LibriSpeech" => LIBRISPEECH
+        "FLEURS" => FLEURS
+        "whisperedAudio" => WHISPERED_AUDIO
+        "Common Voice" => COMMON_VOICE
+        "MCE" => MCE
+        "Earnings22" => "https://github.com/revdotcom/speech-datasets/tree/main/earnings22"
+        "AMI" => "https://groups.inf.ed.ac.uk/ami/corpus/"
+        "VoxPopuli" => "https://github.com/facebookresearch/voxpopuli"
+        "WenetSpeech-Yue" => "https://huggingface.co/datasets/ASLP-lab/WSYue-ASR-eval"
+        "JFK" => "https://github.com/handy-computer/transcribe.cpp/blob/fcdf11ce393741db1bf7a84c9d3b6d74c6684866/samples/jfk.wav"
+        _ => ""
+    }
+}
+
+priv fn test_source(key: str) -> (str, str) {
+    let fleurs = "$FLEURS/tree/70bb2e84b976b7e960aa89f1c648e09c59f894dd"
+    let leaderboard = "https://huggingface.co/datasets/hf-audio/open-asr-leaderboard/tree/de79e57adf9983993bcc72586d7313460825f5eb"
+    let url = match key {
+        "en55" | "en100" => "$fleurs/parquet-data/en_us"
+        "fr43" | "live" | "release" | "pause" => "$fleurs/parquet-data/fr_fr"
+        "es40" => "$fleurs/parquet-data/es_419"
+        "hk" => "$fleurs/data/yue_hant_hk"
+        "read" | "whispered" => "$WHISPERED_AUDIO/tree/f39f747149951c55d401c25b1a68819f93295912"
+        "mixed" | "mixed-live" | "cantonese" => "$COMMON_VOICE/tree/00d2d93efedca183fc034bdbf3e24ce2c211ccfd"
+        "mce" => "$MCE/tree/f2407dcb5dfab12fe0fc7275df8ac35affeddc93"
+        "earnings" | "earnings-live" | "calls" => "$leaderboard/earnings22"
+        "ami" => "$leaderboard/ami"
+        "voxpopuli" => "$leaderboard/voxpopuli"
+        "files5" | "files3" => return ("How we joined the recordings", "https://github.com/Heman10x-NGU/whisper.blood/blob/9d2bb14a1a004902de43393d4eced2e2a5d3d0c3/tests/build_audio.py")
+        _ => ""
+    }
+    ("Dataset files at the tested revision", url)
+}
+
+
 /// Each group describes a single clock, sample and scoring method.
 priv fn test_info(key: str) -> (str, str, str, str) {
-    let paired = "143 Expresso and 21 EARS sentences, each recorded twice. We timed a single pass from sending a WAV path to receiving the transcript, after two warm-ups. Each delivery has 1,944 reference words. Empty transcripts count toward word error."
+    let paired = "143 [Expresso](https://speechbot.github.io/expresso/) and 21 [EARS](https://github.com/facebookresearch/ears_dataset) sentences, each recorded twice. We timed a single pass from sending a WAV path to receiving the transcript, after two warm-ups. Each delivery has 1,944 reference words. Empty transcripts count toward word error."
     let languages = "We scored the first clips in each FLEURS test split. Only the error counts are comparable across engines here. Cohere 2 Nano ran on CPU in blood-stt and on Metal in the other engines."
     let old_live = "We sent 20 ms frames at speaking speed and timed the wait from the last sample to final text. The p95 is the wait that 95% of requests finished within."
     let old_files = "We passed each recording to the loaded model in memory. Timings exclude file reading, model loading and scoring. Speed uses the total audio and processing times across all passes."
@@ -139,7 +183,7 @@ priv fn test_info(key: str) -> (str, str, str, str) {
         "earnings" => ("Earnings22", "English", "18 excerpts · 6 calls · 864 words", old_files)
         "mixed" => ("Common Voice", "Cantonese and English", "69 tuning clips · 886 mixed units", "$old_files Mixed error rate (MER) counts individual Chinese characters, English words and digit sequences.")
         "hk" => ("FLEURS", "Cantonese", "819 files · 28,997 characters", unified)
-        "mce" => ("MCE", "Mixed speech", "256 files · 6,840 mixed units", unified)
+        "mce" => ("MCE", "Cantonese and English", "256 files · 6,840 mixed units", "$unified Koelony used this corpus for training and development. Overlap with the test sample is unknown.")
         "voxpopuli" => ("VoxPopuli", "English", "1,842 files · 44,079 words", unified)
         "ami" => ("AMI", "Meetings", "12,643 files · 89,648 words", "$unified Normalization left 990 transcripts empty. We excluded those from scoring.")
         "calls" => ("Earnings22", "Calls", "2,741 files · 48,899 words", "$unified Normalization left four transcripts empty. We excluded those from scoring.")
@@ -155,7 +199,8 @@ priv fn test_info(key: str) -> (str, str, str, str) {
 priv fn test_rows(mut v: web.View<()>, rows: [Benchmark], archive: bool) {
     let key = rows[0].sample_id
     let (dataset, name, sample, method) = test_info(key)
-    assert !dataset.is_empty()
+    let url = corpus_url(dataset)
+    assert !url.is_empty()
     let clock = if !rows[0].wait.is_empty() { "Live dictation" }
         else if !rows[0].peak.is_empty() { "Fresh process" }
         else if !rows[0].speed.is_empty() { "Model loaded" }
@@ -174,11 +219,21 @@ priv fn test_rows(mut v: web.View<()>, rows: [Benchmark], archive: bool) {
                 v.attr("colspan", if archive { "3" } else { "6" })
                 v.el("details") { v =>
                     v.el("summary") { v =>
-                        v.el("strong") { v => v.text("$dataset · $name") }
+                        v.el("strong") { v =>
+                            v.link(url, web.Attrs { class: "corpus" }) { v => v.text(dataset) }
+                            v.text(" · $name")
+                        }
                         v.span { v => v.text(sample) }
                         v.el("small") { v => v.text(clock) }
                     }
-                    para(mut v, method)
+                    v.p { v =>
+                        View.rich(mut v, method)
+                        let (label, link) = test_source(key)
+                        if !link.is_empty() {
+                            v.text(" ")
+                            v.link(link) { v => v.text(label) }
+                        }
+                    }
                 }
             }
         }

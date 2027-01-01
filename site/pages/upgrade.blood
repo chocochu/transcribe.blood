@@ -84,7 +84,7 @@ priv fn upgrade_files(mut v: web.View<()>) {
             for five in [false, true] {
                 v.div { v =>
                     v.attr("data-files", if five { "five" } else { "three" })
-                    v.p { v => v.text("LibriSpeech · ${sample_size(five)}") }
+                    para(mut v, "[LibriSpeech]($LIBRISPEECH) · ${sample_size(five)}")
                     time_table(mut v, "Time and word errors · ${sample_size(five)}", "English files", { v =>
                         for model in ["base.en", "small.en", "TinyASR"] {
                             let ((before, old_errors), (after, new_errors)) = file_pair(model, five)
@@ -116,7 +116,7 @@ priv fn upgrade_files(mut v: web.View<()>) {
 priv fn upgrade_live(mut v: web.View<()>) {
     v.section(web.Attrs { id: "live" }) { v =>
         v.h2 { v => v.text("Live dictation") }
-        para(mut v, "We replayed 12 French clips at speaking speed with TinyASR `fr-de`. Version $VERSION returned the final text sooner and made 94% fewer edits per 100 characters. Its first preview appeared later.")
+        para(mut v, "We replayed 12 French [FLEURS]($FLEURS) clips at speaking speed with TinyASR `fr-de`. Version $VERSION returned the final text sooner and made 94% fewer edits per 100 characters. Its first preview appeared later.")
         pair_chart(mut v, "Median result", "French dictation", "TinyASR fr-de · 0.3.0 and $VERSION defaults", true, { v =>
             pair_row(mut v, "Wait at the last sound", "4 clips", "101.7 ms", "44.2 ms")
             pair_row(mut v, "Wait after 300 ms of silence", "Same 4 clips", "71.0 ms", "0.7 ms")
@@ -138,7 +138,7 @@ priv fn upgrade_live(mut v: web.View<()>) {
 priv fn loaded_models(mut v: web.View<()>) {
     v.section(web.Attrs { id: "loaded-models" }) { v =>
         v.h2 { v => v.text("Loaded models") }
-        para(mut v, "Processing time fell in 24 of 26 tests. Cohere 2 Nano took slightly longer on both inputs. We sent each recording to a loaded model as fast as possible.")
+        para(mut v, "Processing time fell in 24 of 26 tests. Cohere 2 Nano took slightly longer on both inputs. We sent each [FLEURS]($FLEURS) recording to a loaded model as fast as possible.")
         v.div(web.Attrs { class: "selectors duration-options" }) { v =>
             v.el("fieldset", web.Attrs { class: "pick stats" }) { v =>
                 v.el("legend", web.Attrs { class: "sr" }) { v => v.text("Recording length") }
@@ -189,7 +189,7 @@ priv fn loaded_models(mut v: web.View<()>) {
 priv fn upgrade_accuracy(mut v: web.View<()>) {
     v.section(web.Attrs { id: "accuracy" }) { v =>
         v.h2 { v => v.text("Accuracy") }
-        para(mut v, "On whispered speech, TinyASR en-es-it-pt returned five empty transcripts, down from 38. Both English Whisper models made more errors on whispers, even as their scores improved on English FLEURS.")
+        para(mut v, "On [whisperedAudio]($WHISPERED_AUDIO), TinyASR en-es-it-pt returned five empty transcripts on whispered recordings, down from 38. Both English Whisper models made more errors on whispers, even as their scores improved on English [FLEURS]($FLEURS).")
         pair_chart(mut v, "Word error rate", "164 whispered sentences", "Whispered English · 1,944 reference words", true, { v =>
             pair_row(mut v, "Whisper", "base.en", "7.46%", "8.28%")
             pair_row(mut v, "Whisper", "small.en", "4.99%", "5.71%")

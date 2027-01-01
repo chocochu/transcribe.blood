@@ -1,6 +1,6 @@
 # transcribe.blood 0.4.0 on Apple M4 Pro
 
-**Whisper `base.en` transcribed 23 min 52 s of English in 1.58 s (905× real time).** That took 20.7% less time than blood-stt v0.1.0 on the same three LibriSpeech files. Both used stock F16 weights. We included process launch, model loading, file I/O and exit.
+**Whisper `base.en` transcribed 23 min 52 s of English in 1.58 s (905× real time).** That took 20.7% less time than blood-stt v0.1.0 on the same three [LibriSpeech](https://www.openslr.org/12/) files. Both used stock F16 weights. We included process launch, model loading, file I/O and exit.
 
 | Model | **transcribe.blood 0.4.0** | blood-stt v0.1.0 | whisper.blood v2 `--chunks` | whisper.cpp v1.9.6 `-p 4` | transcribe.cpp v0.6.0 |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -292,7 +292,7 @@ Each fraction counts wins for 0.4.0 over blood-stt v0.1.0. Medians count model a
 
 The [TinyASR live decoder](../../native/tiny/live.blood) processes only new audio for voice detection. It keeps completed sentences, decodes the open sentence about every 200 ms during speech and prepares the full text after 80 ms of quiet. A word can stay hidden until the next word or a 240 ms pause. The final reply uses the complete decode, including words withheld from previews. Models that predict sentence endings use the same encoder pass for that decision. With other packs, a pause of 320 ms after eight seconds of speech lets the decoder keep the earlier text and move on.
 
-We replayed **12 French FLEURS clips** (132.66 s) at normal speed. Blood-stt’s README omits the clip IDs. We used the same recordings as the [original live test](readme-comparison-0.3.0.md#french-tinyasr-at-speaking-speed). Times are in **milliseconds**. Each cell is the median of three runs unless otherwise stated. Word columns give the median / mean delay from a word’s estimated end to its first appearance and to the point when every word through it stopped changing, ignoring case and punctuation. All 12 clips showed previews with each decoder. Parity had the shortest median time to a visible word. A few late words raised its mean, and it revised more text.
+We replayed **12 French [FLEURS](https://huggingface.co/datasets/google/fleurs) clips** (132.66 s) at normal speed. Blood-stt’s README omits the clip IDs. We used the same recordings as the [original live test](readme-comparison-0.3.0.md#french-tinyasr-at-speaking-speed). Times are in **milliseconds**. Each cell is the median of three runs unless otherwise stated. Word columns give the median / mean delay from a word’s estimated end to its first appearance and to the point when every word through it stopped changing, ignoring case and punctuation. All 12 clips showed previews with each decoder. Parity had the shortest median time to a visible word. A few late words raised its mean, and it revised more text.
 
 | TinyASR fr-de | First preview | Word visible | Word stable | Edits / 100 chars | Final wait | WER |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -457,7 +457,7 @@ A client sent one path at a time over pipes. Each wall time includes the WAV rea
 
 ### English speech and whispers
 
-WER on 100 FLEURS clips (2,144 reference words) and the same 164 sentences read and whispered (1,944 words per condition). The last column counts silent responses on the whispered recordings.
+WER on 100 [FLEURS](https://huggingface.co/datasets/google/fleurs) clips (2,144 reference words) and the same 164 [whisperedAudio](https://huggingface.co/datasets/Malfaro43/whisperedAudio-benchmark) sentences read aloud and whispered (1,944 words per condition). The last column counts silent responses on the whispered recordings.
 
 | Model | Engine | FLEURS 100 | Read | Whispered | Empty whispers |
 | --- | --- | ---: | ---: | ---: | ---: |

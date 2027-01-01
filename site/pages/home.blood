@@ -56,17 +56,17 @@ priv fn compare(mut v: web.View<()>, links: Links, rows: [Benchmark]) {
             tab(mut v, "bench", "footprint", "Memory", false)
         }
         tab_panel(mut v, "bench", "transcription", true, { v =>
-            para(mut v, "With Whisper `base.en`, [transcribe.blood $VERSION](${links.install}#setup) transcribed 23 min 52 s of English in 1.58 s. That’s 905× real time.")
+            para(mut v, "With Whisper `base.en`, [transcribe.blood $VERSION](${links.install}#setup) transcribed 23 min 52 s of [LibriSpeech]($LIBRISPEECH) audio in 1.58 s. That’s 905× real time.")
             file_chart(mut v, rows)
             note(mut v, "Median of five rounds including startup. Word error rate (WER) covers 4,010 words. [Compare models and recordings](${links.benchmarks}?dataset=files3#test-files3)")
         })
         tab_panel(mut v, "bench", "dictation", false, { v =>
-            para(mut v, "How long after you release the button does the final text appear? We replayed French speech with TinyASR at speaking speed.")
+            para(mut v, "How long after you release the button does the final text appear? We replayed French [FLEURS]($FLEURS) clips with TinyASR at speaking speed.")
             live_chart(mut v)
             note(mut v, "Use `--live --parity` for the earlier behavior. [TinyASR trials](${links.benchmarks}#tinyasr-live) · [Earlier Qwen and Parakeet tests](${links.benchmarks}#dictation)")
         })
         tab_panel(mut v, "bench", "footprint", false, { v =>
-            para(mut v, "How much memory does one transcription use? We measured the peak physical footprint across five English recordings, including Metal allocations.")
+            para(mut v, "How much memory does one transcription use? We measured the peak physical footprint across five [LibriSpeech]($LIBRISPEECH) files, including Metal allocations.")
             memory_chart(mut v, false)
             note(mut v, "[Compare memory across engines](${links.benchmarks}?metric=memory#memory) · [Earlier binary sizes](${links.benchmarks}#footprint)")
         })

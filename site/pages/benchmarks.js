@@ -70,6 +70,7 @@ function prepare(panel) {
       row.dataset.backend = button.lastChild.textContent;
       button.setAttribute("aria-expanded", "false");
       row.addEventListener("click", event => {
+        if (event.target.closest("a")) return;
         if (!event.target.closest("button") && !window.getSelection().isCollapsed) return;
         const expanded = row.classList.toggle("expanded");
         button.setAttribute("aria-expanded", expanded);
@@ -159,9 +160,14 @@ function choose(panel) {
 
 // With one model, put the dataset on each line instead of repeating the model name.
 function labelRow(row, group, focused) {
-  const button = row.cells[0].querySelector("button");
+  const cell = row.cells[0];
+  const button = cell.querySelector("button");
+  // Keep the source link outside the button that reveals the full measurements.
+  const source = cell.querySelector("strong");
+  if (focused && !source) cell.prepend(group.heading.querySelector("strong").cloneNode(true));
+  if (!focused) source?.remove();
   const title = focused ? group.title : row.dataset.model;
-  button.firstChild.textContent = title;
+  button.firstChild.textContent = focused ? "" : title;
   button.lastChild.textContent = focused ? group.sample + " · " + group.clock : row.dataset.backend;
   button.setAttribute("aria-label", title + " details");
 }

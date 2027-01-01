@@ -254,6 +254,13 @@ summary:hover, summary:hover::after { color: var(--hot); }
 .results.ready .reference { padding-left: 20px; }
 .results.focused .test-heading:not(:has(details[open])), .results.focused summary { display: none; }
 .results.focused details p { padding-top: 14px; }
+.results.focused [scope=row] { position: relative; }
+.results.focused [scope=row] strong { display: block; padding-left: 20px; font-weight: 550; }
+.results.focused [scope=row] button { position: static; min-height: 0; }
+.results.focused [scope=row] button::before { left: 18px; }
+.results a.corpus { text-decoration-color: var(--subtle); text-underline-offset: .16em; }
+.results a.corpus:hover, .results a.corpus:focus-visible { color: var(--hot); text-decoration-color: currentColor; }
+.results summary:has(a:hover) { color: var(--ink); }
 .results tr > :first-child { text-align: left; padding-left: 18px; }
 .results thead th { background: var(--surface); position: sticky; top: 0; z-index: 2; box-shadow: 0 1px var(--border); font-size: 1rem; overflow-wrap: anywhere; }
 .results thead th:first-child { width: 23%; border-top-left-radius: 11px; }
@@ -321,6 +328,7 @@ summary:hover, summary:hover::after { color: var(--hot); }
   .results summary { flex-wrap: wrap; gap: 3px 12px; font-size: 1.06rem; padding: 14px; }
   .results [data-model] th { padding: 10px 14px; text-align: left; background: var(--surface); }
   .results [data-model] th small { display: inline-block; margin: 0 0 0 .65em; }
+  .results.focused [data-model] th small { margin-left: 0; }
   .results [scope=row] button { min-height: 28px; }
   .results [data-model] td { text-align: right; padding: 10px 14px; display: flex; flex-wrap: wrap; column-gap: 15px; align-items: baseline; }
   .results td::before { content: attr(data-engine) "   " attr(data-version); margin-right: auto; color: var(--ink); font-weight: 550; }

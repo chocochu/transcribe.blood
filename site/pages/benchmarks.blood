@@ -130,11 +130,21 @@ priv fn measurements(mut v: web.View<()>, metric: Metric, build: str, label: str
     }
 }
 
+/// Earlier tables put the split after the corpus name in a single label.
+priv fn sample_label(mut v: web.View<()>, label: str) {
+    let parts = label.split(" ")
+    let name = if label.starts_with("Common Voice") { "Common Voice" } else { parts[0].clone() }
+    let url = corpus_url(name)
+    if url.is_empty() { v.text(label); return }
+    v.link(url) { v => v.text(name) }
+    v.text(label[name.len()..].clone())
+}
+
 priv fn subject(mut v: web.View<()>, title: str, description: str) {
     v.el("th") { v =>
         v.attr("scope", "row")
-        v.text(title)
-        if !description.is_empty() { v.el("small") { v => v.text(description) } }
+        sample_label(mut v, title)
+        if !description.is_empty() { v.el("small") { v => sample_label(mut v, description) } }
     }
 }
 
@@ -517,7 +527,7 @@ priv fn score(mut v: web.View<()>, dataset: str, sample: str, counts: Edits, uni
     v.el("tr") { v =>
         v.el("th") { v =>
             v.attr("scope", "row")
-            v.text(dataset)
+            sample_label(mut v, dataset)
             v.el("small") { v =>
                 v.text(sample)
                 v.span(web.Attrs { class: "unit" }) { v => v.text("${count_text(units)} $unit") }
@@ -557,7 +567,7 @@ priv fn accuracy(mut v: web.View<()>, links: Links) {
         })
         note(mut v, "We scored 39,048 recordings with usable transcripts. Rates count edits per reference unit. Differences are in percentage points (pp).")
         fold(mut v, "public", "Which files count toward accuracy?", { v =>
-            para(mut v, "The 1,218 unlabeled [Common Voice](https://huggingface.co/datasets/hon9kon9ize/commonvoice_16_1_bert_vits2) files count only toward speed and agreement. On 13,688 labeled files from speakers outside our tuning set, both engines scored 3.67% character error.")
+            para(mut v, "The 1,218 unlabeled [Common Voice]($COMMON_VOICE) files count only toward speed and agreement. On 13,688 labeled files from speakers outside our tuning set, both engines scored 3.67% character error.")
             para(mut v, "Normalization left 990 AMI and four Earnings22 transcripts empty. We excluded them from word error.")
             para(mut v, "We converted Common Voice and FLEURS text to Simplified Chinese. We skipped number conversion on FLEURS because it produced warnings.")
             note(mut v, "Koelony used MCE for training and development. Overlap with our sample is unknown.")
@@ -589,7 +599,7 @@ priv fn accuracy(mut v: web.View<()>, links: Links) {
             note(mut v, "Scored once per recording with the original scorer against the same 444 reference words as Unified and Qwen3-ASR.")
         })
         fold(mut v, "samples", "TDT and Whisper on FLEURS", { v =>
-            para(mut v, "TDT spans six languages. The Whisper samples are too small to compare languages.")
+            para(mut v, "The [FLEURS]($FLEURS) clips for TDT span six languages. The Whisper samples are too small to compare languages.")
             measurements(mut v, .ErrorRate, MEASURED, "FLEURS samples · each engine compared with human transcripts", { v =>
                 score(mut v, "Parakeet TDT v3", "8 files", .Same(5), 188, "words")
                 score(mut v, "Whisper · Japanese", "1 file", .Same(5), 38, "characters")

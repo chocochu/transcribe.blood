@@ -144,7 +144,7 @@ With Whisper `base.en`, [transcribe.blood 0.4.0](https://github.com/chocochu/tra
 
 ### English files
 
-Each cell shows **median time · word error rate** for the same three LibriSpeech files (23 min 52 s). Lower is better for both. We timed each CLI from launch to exit on one 48 GB M4 Pro, including model loading.
+Each cell shows **median time · word error rate** for the same three [LibriSpeech](https://www.openslr.org/12/) files (23 min 52 s). Lower is better for both. We timed each CLI from launch to exit on one 48 GB M4 Pro, including model loading.
 
 | Fastest tested mode | Whisper `base.en` | Whisper `small.en` | TinyASR (CPU) |
 | --- | ---: | ---: | ---: |
@@ -160,7 +160,7 @@ The links pin the tested code. blood-stt `932a5d5` has the same engine as v0.1.0
 
 ### TinyASR live dictation
 
-We replayed 12 French FLEURS clips at speaking speed with the `fr-de` pack. To measure the wait when you release the button immediately, we also cut four clips at the last audible frame. Each test ran three times.
+We replayed 12 French [FLEURS](https://huggingface.co/datasets/google/fleurs) clips at speaking speed with the `fr-de` pack. To measure the wait when you release the button immediately, we also cut four clips at the last audible frame. Each test ran three times.
 
 | Median result | transcribe.blood 0.4.0 | blood-stt v0.1.0 |
 | --- | ---: | ---: |
