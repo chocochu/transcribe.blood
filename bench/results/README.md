@@ -2,11 +2,13 @@
 
 **[Five engines compared with transcribe.blood 0.4.0](offline-sprint.md)** · [Changes from 0.3.0 to 0.4.0](0.4.0.md) · [File trials](files-0.4.0.tsv) · [Live trials](live-0.4.0.tsv)
 
+From the project root, run [`python3 -B bench/results/medians.py`](medians.py) to recompute the full-file and live results. Add `--upgrade` to compare the two transcribe.blood versions.
+
 ## Earlier benchmarks
 
 We compared [transcribe.blood 0.1.0 alpha](#tested-package) with [transcribe.cpp v0.6.0](https://github.com/handy-computer/transcribe.cpp/tree/fcdf11ce393741db1bf7a84c9d3b6d74c6684866) on a 48 GB M4 Pro running macOS 27.3 on AC power. Both engines used Metal, the same Q8_0 weights in memory and identical 16 kHz audio. We ran one request at a time with voice activity detection off.
 
-[Multilingual Qwen3-ASR](../tools/latency/dictation/README.md#multilingual-qwen3-asr) · [Current Parakeet build](#parakeet-after-010) · [Cohere and Whisper files](#cohere-and-whisper-files) · [Recompute results](#reproduce) · [Earlier package](#earlier-package)
+[Multilingual Qwen3-ASR](../tools/latency/dictation/README.md#multilingual-qwen3-asr) · [Parakeet update](#parakeet-after-010) · [Cohere and Whisper files](#cohere-and-whisper-files) · [Recompute results](#reproduce) · [Earlier package](#earlier-package)
 
 ## Dictation
 

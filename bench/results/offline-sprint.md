@@ -155,7 +155,7 @@ Over the full-file runs the ratio of CPU seconds to wall seconds was 4.6 for 0.4
 
 ### ACFT English checkpoints
 
-These are separate fine-tuned English weights. Each engine received the same learned weights within a model size. The whisper.blood row uses `--trim`.
+These are separate fine-tuned English weights. Each engine received the same learned weights within a model size. The whisper.blood v2 row uses `--trim`. FUTO used English FLEURS for training, so its scores here are not an independent test of ACFT.
 
 | ACFT | Engine | 3 full (s) | 5 full (s) | JFK (ms) | 5-file WER | FLEURS WER |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -515,6 +515,8 @@ blood-stt’s [package](https://github.com/forktheseguys/blood-stt/blob/932a5d53
 On Apple Silicon we enabled SDOT for blood-stt as in its [build script](https://github.com/forktheseguys/blood-stt/blob/932a5d53b619edc09993bd147e1174ee33981d34/build.sh#L16-L18) and linked Metal and Foundation for `bench.mac`. Local clients recorded preview times and served repeated requests against a loaded model. The file tables use the upstream benchmark entry points.
 
 ### Trial data
+
+Run `python3 -B bench/results/medians.py` from the repository root to [recompute the tables](medians.py) for full files and live releases. It reads the two TSVs with the Python standard library. No model weights, audio or GPU are needed.
 
 - [318 full-file trials](files-0.4.0.tsv). Group by model, engine and round. Sum wall times for readers 1284, 1995 and 260, then take the median of those totals. For five files use the first three rounds and include 1320 and 2094. Divide total audio samples by 16,000 to get seconds. Sum errors and reference words per round before calculating WER. Footprint is in bytes.
 - [900 real-time releases](live-0.4.0.tsv). The main table uses `later` and the four-worker control uses `later-4`. Each includes the default, the 0.4.0 `--parity` control and blood-stt. `fr_row` identifies the zero-based FLEURS French test row. For full clips take the median of the three round medians. Divide the total edits or errors in each round by its total final characters or reference words, then take the median rate. For each cut use the median of three repeats per clip, then the median over four clips. Cuts omit reference scores.
