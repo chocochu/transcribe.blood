@@ -257,7 +257,7 @@ ManifestVersion: {WINGET_SCHEMA_VERSION}
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--version", required=True, help="release version without leading v (e.g. 0.3.0)")
+    parser.add_argument("--version", required=True, help="release version in MAJOR.MINOR.PATCH form")
     parser.add_argument("--repo", default="chocochu/transcribe.blood", help="GitHub repository owner/name")
     parser.add_argument(
         "--release-base-url",
@@ -279,7 +279,7 @@ def main():
     args = parser.parse_args()
 
     version = args.version.lstrip("v")
-    require(SEMVER.fullmatch(version), f"Expected semantic version like 0.3.0, got {args.version!r}")
+    require(SEMVER.fullmatch(version), f"Expected MAJOR.MINOR.PATCH, got {args.version!r}")
     sums = parse_sums(args.checksums)
     release_base = (args.release_base_url or f"https://github.com/{args.repo}/releases/download/v{version}").rstrip("/")
     hb_macos_base = (args.homebrew_macos_base_url or release_base).rstrip("/")

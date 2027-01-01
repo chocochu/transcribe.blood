@@ -776,7 +776,7 @@ def rehearse(target_name, directory, temp):
 
 def assemble_release(tag, directory):
     """Merge multi-platform archives in directory into unified CHANGELOG.md, INSTALL.md, and SHA256SUMS."""
-    require(RELEASE_TAG.fullmatch(tag), f"Expected a release tag like v0.3.0, got {tag!r}")
+    require(RELEASE_TAG.fullmatch(tag), f"Expected a vMAJOR.MINOR.PATCH release tag, got {tag!r}")
     ver = tag[1:]
     base = f"transcribe-blood-{ver}"
     downloads = []
@@ -836,7 +836,7 @@ def main():
     spec = TARGETS[target_name]
     if args.release_tag is not None:
         if not RELEASE_TAG.fullmatch(args.release_tag):
-            parser.error("expected a release tag like v0.1.0")
+            parser.error("expected a vMAJOR.MINOR.PATCH release tag")
         args.verify_source = True
     destination = args.destination.absolute()
     require(not destination.exists(), f"{destination} already exists")
