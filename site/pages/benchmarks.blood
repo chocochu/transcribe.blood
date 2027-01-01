@@ -276,7 +276,7 @@ priv fn dictation_chart(mut v: web.View<()>) {
     })
 }
 
-pub fn add_benchmarks(mut site: web.build.Site, links: Links) {
+priv fn add_benchmarks(mut site: web.build.Site, links: Links, rows: [Benchmark]) {
     add_page(
         mut site,
         "/benchmarks/",
@@ -284,15 +284,12 @@ pub fn add_benchmarks(mut site: web.build.Site, links: Links) {
         links.benchmarks,
         "Benchmarks | transcribe.blood $VERSION",
         "Compare transcribe.blood $VERSION, blood-stt $STT_VERSION, whisper.blood $WB_VERSION, whisper.cpp v1.9.6 and transcribe.cpp v0.6.0 on Apple M4 Pro. File speed, word errors and live dictation.",
-        [],
+        [web.Head.Tag.script(links.filters).attr("defer", "")],
         false,
         { v =>
-            guide(mut v, "Benchmarks",
-                "We compared [transcribe.blood $VERSION](${links.install}#setup) with four other engines on one 48 GB Apple M4 Pro. [What changed from 0.3.0 to $VERSION?](${links.upgrade})",
-                "[English files](#english-files) [TinyASR live](#tinyasr-live) [Peak memory](#memory) [Test setup](#file-method) [Trial data](#trials) [Earlier tests](#earlier)",
-                { v =>
-                    english_files(mut v)
-                    live_comparison(mut v)
+            v.div(web.Attrs { class: "wrap benchmarks" }) { v =>
+                benchmark_browser(mut v, links, rows)
+                v.div(web.Attrs { class: "read benchmark-notes" }) { v =>
                     file_method(mut v, links)
                     fold(mut v, "earlier", "Earlier benchmarks · transcribe.blood $MEASURED vs transcribe.cpp", { v =>
                         para(mut v, "We ran transcribe.blood $MEASURED and transcribe.cpp v0.6.0 on the same M4 Pro with identical audio and weights. Voice activity detection was off. The tables include updated Parakeet results from `$PARAKEET_BUILD`, Cohere file results from `$COHERE_WHISPER_BUILD` and Whisper results from `$WHISPER_BUILD`.")
@@ -305,8 +302,8 @@ pub fn add_benchmarks(mut site: web.build.Site, links: Links) {
                             reproduce(mut v, links)
                         }
                     })
-                },
-            )
+                }
+            }
         },
     )
 }

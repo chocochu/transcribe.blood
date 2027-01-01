@@ -17,7 +17,11 @@ pub struct Links {
     pub old_files: str
     pub paired_live: str
     pub english_files: str
+    pub acft_files: str
     pub french_live: str
+    pub paired_speech: str
+    pub summary: str
+    pub filters: str
     pub base_trials: str
     pub live_trials: str
     pub file_trials: str

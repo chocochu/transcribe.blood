@@ -18,73 +18,23 @@ priv fn sample_size(five: bool) -> str {
     if five { "39 min 42 s · 6,825 words" } else { "23 min 52 s · 4,010 words" }
 }
 
-priv fn english_files(mut v: web.View<()>) {
-    v.section(web.Attrs { id: "english-files" }) { v =>
-        v.h2 { v => v.text("English files") }
-        para(mut v, "We timed each engine from launch to exit, including model loading. Each row shows the fastest mode we tested on the same audio and weights.")
-        v.div(web.Attrs { class: "selectors file-options" }) { v =>
-            v.el("fieldset", web.Attrs { class: "pick stats" }) { v =>
-                v.el("legend", web.Attrs { class: "sr" }) { v => v.text("Speech model") }
-                choice(mut v, "model", "base.en", "base.en", true)
-                choice(mut v, "model", "small.en", "small.en", false)
-                choice(mut v, "model", "TinyASR", "TinyASR", false)
-            }
-            file_options(mut v)
-        }
-        v.div(web.Attrs { class: "file-sets" }) { v =>
-            v.aria(.Live(.Polite))
-            for model in ["base.en", "small.en", "TinyASR"] {
-                for five in [false, true] {
-                    v.div { v =>
-                        v.attr("data-model", model)
-                        v.attr("data-files", if five { "five" } else { "three" })
-                        let rounds = if !five && model == "base.en" { "5 rounds" } else { "3 rounds" }
-                        let weights = if model == "TinyASR" { "TinyASR en-es-it-pt on CPU" } else { "Whisper $model on Metal" }
-                        v.p { v =>
-                            v.el("strong") { v => v.text(weights) }
-                            v.text("${sample_size(five)} · $rounds")
-                        }
-                        file_chart(mut v, model, five)
-                    }
-                }
-            }
-        }
-        note(mut v, "Speed is audio duration divided by elapsed time. Word error rate (WER) counts missing, added and substituted words against the human transcript. [All modes and timing ranges]($RESULTS#file-speed)")
-    }
-}
-
-priv fn live_comparison(mut v: web.View<()>) {
-    v.section(web.Attrs { id: "tinyasr-live" }) { v =>
-        v.h2 { v => v.text("TinyASR live dictation") }
-        para(mut v, "We replayed 12 French FLEURS clips at speaking speed with the `fr-de` pack. We also cut four at the last sound to test releasing the button immediately. We timed the wait from release to final text.")
-        live_chart(mut v)
-        para(mut v, "When the recording ended in silence, both engines returned text in about 1 ms. The difference was smaller than the 1 ms clock interval.")
-        note(mut v, "Each test ran three times. Edits count changes to text already on screen. [All 900 releases, including busy periods and the parity control]($RESULTS#live-dictation)")
-    }
-}
-
 priv fn file_method(mut v: web.View<()>, links: Links) {
-    v.section(web.Attrs { id: "memory" }) { v =>
-        v.h2 { v => v.text("Peak memory") }
-        para(mut v, "We measured the largest physical footprint of a single process across the five-file runs. This includes Metal allocations.")
-        memory_chart(mut v, false)
-        note(mut v, "The $VERSION CLI itself is 2.33 MB on this Mac, excluding model weights. [All five engines and memory measurements]($RESULTS#file-speed)")
-    }
     v.section(web.Attrs { id: "file-method" }) { v =>
         v.h2 { v => v.text("Test setup") }
-        para(mut v, "We built [transcribe.blood $VERSION · fe13e85]($CURRENT_BUILD) with Blood 0.0.28. Whisper used stock F16 weights on Metal. TinyASR ran on the CPU. Only transcribe.blood and blood-stt supported the TinyASR packs.")
-        para(mut v, "We used [blood-stt $STT_VERSION · 932a5d5](https://github.com/forktheseguys/blood-stt/tree/932a5d53b619edc09993bd147e1174ee33981d34) and [whisper.blood $WB_VERSION · 9d2bb14](https://github.com/Heman10x-NGU/whisper.blood/tree/9d2bb14a1a004902de43393d4eced2e2a5d3d0c3). The blood-stt code matches the $STT_VERSION tag. The whisper.blood README calls this version $WB_VERSION. There’s no corresponding release tag.")
+        para(mut v, "Each row uses the same audio and model weights across engines. Speed is audio duration divided by elapsed time. Word error rate (WER) counts added, missing and substituted words per 100 reference words. The bars share a scale within each test. A dash means we have no comparable run.")
+        para(mut v, "We built [transcribe.blood v$VERSION · fe13e85]($CURRENT_BUILD) with Blood 0.0.28. We used [blood-stt $STT_VERSION · 932a5d5](https://github.com/forktheseguys/blood-stt/tree/932a5d53b619edc09993bd147e1174ee33981d34) and [whisper.blood $WB_VERSION · 9d2bb14](https://github.com/Heman10x-NGU/whisper.blood/tree/9d2bb14a1a004902de43393d4eced2e2a5d3d0c3). The blood-stt code matches the $STT_VERSION tag. The whisper.blood README calls this version $WB_VERSION. There’s no corresponding release tag.")
         para(mut v, "We also tested [whisper.cpp v1.9.6 · 96ec4d9](https://github.com/ggml-org/whisper.cpp/tree/96ec4d9823e9d0211944172da35f9f29134af990) and [transcribe.cpp v0.6.0 · fcdf11c](https://github.com/handy-computer/transcribe.cpp/tree/fcdf11ce393741db1bf7a84c9d3b6d74c6684866).")
-        para(mut v, "We ran one CLI at a time and rotated the order. Each round sums the times for all files. We report the median round total. The five-file set adds two LibriSpeech readers to the original three.")
+        para(mut v, "For LibriSpeech we used the fastest tested mode of each engine on stock weights. The same run supplies the time, word errors and memory. We rotated the engine order. Only transcribe.blood and blood-stt ran TinyASR. [All modes and timing ranges]($RESULTS#file-speed)")
+        para(mut v, "English Whisper used stock F16 weights unless marked [ACFT](https://github.com/futo-org/whisper-acft). FUTO’s audio context fine-tuning lets Whisper process shorter audio windows. Only whisper.blood used `--trim` on these weights. FUTO used English FLEURS for training.")
         note(mut v, "Parallel decoding can change words and use more memory. Use [--parity](${links.cli}#flags) to restore the earlier decoder. [Accuracy tests]($RESULTS#accuracy) · [Reproduce the runs]($RESULTS#method)")
     }
     v.section(web.Attrs { id: "trials" }) { v =>
         v.h2 { v => v.text("Trial data") }
-        para(mut v, "Download timings, memory use and error counts. The live results include all five test sets. The main comparison uses `later`, with the usual CPU pool.")
+        para(mut v, "The summary includes all builds. The trial files contain individual measurements. For live dictation, the table uses the `later` run with the usual CPU pool.")
         v.nav(web.Attrs { class: "data-links", label: "Benchmark trials in TSV format" }) { v =>
-            View.rich(mut v, "[318 file trials](${links.english_files}) [900 live releases](${links.french_live})")
+            View.rich(mut v, "[Full comparison](${links.summary}) [318 file trials](${links.english_files}) [150 ACFT trials](${links.acft_files}) [4,592 paired requests](${links.paired_speech}) [900 live releases](${links.french_live})")
         }
-        note(mut v, "[How to calculate the medians]($RESULTS#trial-data)")
+        note(mut v, "[Recompute the results]($RESULTS#trial-data)")
     }
 }
 
@@ -97,27 +47,8 @@ priv fn current_files(model: str) -> ((f64, u32), (f64, u32)) {
     }
 }
 
-priv fn file_result(mut v: web.View<()>, five: bool, name: str, mode: str, three_files: (f64, u32), five_files: (f64, u32)) {
-    let (seconds, errors) = if five { five_files } else { three_files }
-    let (audio, words) = if five { (2381.6101875f64, 6825u32) } else { (1431.56025f64, 4010u32) }
-    let speed = (audio / seconds + 0.5).to_u32()
-    v.el("tr") { v =>
-        subject(mut v, name, mode)
-        v.el("td") { v =>
-            v.text("$speed×")
-            meter(mut v, speed.to_f32() / 1000.0)
-        }
-        v.el("td") { v => v.text("${std.text.fmt_f64_fixed(seconds, 2)} s") }
-        v.el("td") { v =>
-            v.text("${rate(errors, words)}%")
-            v.el("small") { v => v.text("$errors errors") }
-        }
-    }
-}
-
-priv fn file_chart(mut v: web.View<()>, model: str, five: bool) {
-    let weights = if model == "TinyASR" { "TinyASR en-es-it-pt · CPU" } else { "Whisper $model · Metal" }
-    let label = "$weights · ${sample_size(five)}"
+priv fn file_chart(mut v: web.View<()>, rows: [Benchmark]) {
+    let label = "Whisper base.en · Metal · ${sample_size(false)}"
     v.el("table", web.Attrs { class: "matrix file-runs", label }) { v =>
         v.el("thead") { v =>
             v.el("tr") { v =>
@@ -128,22 +59,22 @@ priv fn file_chart(mut v: web.View<()>, model: str, five: bool) {
             }
         }
         v.el("tbody") { v =>
-            let (three, all) = current_files(model)
-            file_result(mut v, five, "transcribe.blood", VERSION, three, all)
-            match model {
-                "base.en" => {
-                    file_result(mut v, five, "blood-stt", STT_VERSION, (1.994076, 109), (3.382379876, 214))
-                    file_result(mut v, five, "whisper.blood", "$WB_VERSION · --chunks", (2.319401667, 109), (3.879810001, 210))
-                    file_result(mut v, five, "whisper.cpp", "v1.9.6 · -p 4", (6.069165041, 168), (10.259935999, 285))
-                    file_result(mut v, five, "transcribe.cpp", "v0.6.0", (9.679257793, 128), (16.309866543, 234))
+            for r in rows {
+                if r.sample_id != "files3" || r.model != "Whisper base.en" { continue }
+                let mode = if r.mode.is_empty() { r.version.clone() } else { "${r.version} · ${r.mode}" }
+                v.el("tr") { v =>
+                    subject(mut v, r.engine, mode)
+                    v.el("td") { v =>
+                        v.text("${r.speed}×")
+                        let speed = std.num.parse_f64(r.speed) catch { _ => 0.0 }
+                        meter(mut v, speed.to_f32() / 1000.0)
+                    }
+                    v.el("td") { v => v.text("${r.elapsed} s") }
+                    v.el("td") { v =>
+                        v.text("${r.error_rate}%")
+                        v.el("small") { v => v.text("${r.errors} errors") }
+                    }
                 }
-                "small.en" => {
-                    file_result(mut v, five, "blood-stt", STT_VERSION, (5.684495584, 80), (9.636784792, 170))
-                    file_result(mut v, five, "whisper.blood", "$WB_VERSION · --chunks", (7.902814458, 72), (13.167571, 157))
-                    file_result(mut v, five, "whisper.cpp", "v1.9.6 · -p 4", (16.625478042, 104), (28.036251208, 209))
-                    file_result(mut v, five, "transcribe.cpp", "v0.6.0", (20.843879292, 76), (34.944353209, 167))
-                }
-                _ => file_result(mut v, five, "blood-stt", STT_VERSION, (6.685050750, 151), (10.328964208, 289))
             }
         }
     }

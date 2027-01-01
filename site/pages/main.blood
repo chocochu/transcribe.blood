@@ -16,7 +16,7 @@ priv fn add_missing(mut site: web.build.Site, links: Links) {
     })
 }
 
-priv fn build() needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+priv fn build() needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError, std.Malformed } {
     let args = std.os.args()
     let out = args.get_cloned(0) ?? "dist"
     let base = web.build.trim_trailing_slash(args.get_cloned(2) ?? "")
@@ -38,7 +38,11 @@ priv fn build() needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys
         old_files: site.add_asset("files-0.3.0.tsv", "../bench/results/files-0.3.0.tsv")?
         paired_live: site.add_asset("paired-live.tsv", "../bench/results/paired-live.tsv")?
         english_files: site.add_asset("files-$VERSION.tsv", "../bench/results/files-$VERSION.tsv")?
+        acft_files: site.add_asset("files-acft-$VERSION.tsv", "../bench/results/files-acft-$VERSION.tsv")?
         french_live: site.add_asset("live-$VERSION.tsv", "../bench/results/live-$VERSION.tsv")?
+        paired_speech: site.add_asset("whisperedAudio-$VERSION.tsv", "../bench/results/whisperedAudio-$VERSION.tsv")?
+        summary: site.add_asset("benchmarks.tsv", BENCHMARKS_TABLE)?
+        filters: site.add_asset("benchmarks.js", "pages/benchmarks.js")?
         base_trials: site.add_asset("qwen-live.tsv", "../bench/tools/latency/dictation/qwen-live.tsv")?
         live_trials: site.add_asset("dictation-$BUILD_ID.tsv", "../bench/results/rc-live.tsv")?
         file_trials: site.add_asset("transcription-$BUILD_ID.tsv", "../bench/results/rc-api.tsv")?
@@ -61,10 +65,11 @@ priv fn build() needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys
         share: site.url("/share.png")
         origin: site.origin.clone()
     }
-    add_home(mut site, links)
+    let rows = benchmark_data(std.sys.Fs.read_text(BENCHMARKS_TABLE)?)
+    add_home(mut site, links, rows)
     add_install(mut site, links)
     add_cli(mut site, links)
-    add_benchmarks(mut site, links)
+    add_benchmarks(mut site, links, rows)
     add_upgrade(mut site, links)
     add_missing(mut site, links)
     let report = site.build()?
@@ -77,6 +82,10 @@ pub fn main() -> u8 {
             build()?
             0
         } catch {
+            std.Malformed { .. } => {
+                std.sys.Stdio.eprintln("site: $BENCHMARKS_TABLE must be UTF-8")
+                1
+            }
             std.sys.IoError { path, kind } => {
                 std.sys.Stdio.eprintln("site: $path: ${kind.message()}")
                 1

@@ -1,6 +1,6 @@
 namespace pages
 
-pub fn add_home(mut site: web.build.Site, links: Links) {
+priv fn add_home(mut site: web.build.Site, links: Links, rows: [Benchmark]) {
     let extra = [
         web.Head.Tag.script(links.audio),
         web.Head.Tag.link("prefetch", links.english).attr("as", "fetch").attr("crossorigin", "anonymous"),
@@ -17,7 +17,7 @@ pub fn add_home(mut site: web.build.Site, links: Links) {
         { v =>
             hero(mut v, links)
             v.div(web.Attrs { class: "wrap overview" }) { v =>
-                compare(mut v, links)
+                compare(mut v, links, rows)
                 usage(mut v, links)
             }
             run(mut v, links)
@@ -47,7 +47,7 @@ priv fn hero(mut v: web.View<()>, links: Links) {
     }
 }
 
-priv fn compare(mut v: web.View<()>, links: Links) {
+priv fn compare(mut v: web.View<()>, links: Links, rows: [Benchmark]) {
     v.section(web.Attrs { class: "comparison" }) { v =>
         v.h2 { v => v.text("Speed & memory on M4 Pro") }
         v.div(web.Attrs { class: "pick", role: "tablist", label: "Benchmark" }) { v =>
@@ -57,8 +57,8 @@ priv fn compare(mut v: web.View<()>, links: Links) {
         }
         tab_panel(mut v, "bench", "transcription", true, { v =>
             para(mut v, "With Whisper `base.en`, [transcribe.blood $VERSION](${links.install}#setup) transcribed 23 min 52 s of English in 1.58 s. That’s 905× real time.")
-            file_chart(mut v, "base.en", false)
-            note(mut v, "Median of five rounds including startup. Word error rate (WER) covers 4,010 words. [Compare models and recordings](${links.benchmarks}#english-files)")
+            file_chart(mut v, rows)
+            note(mut v, "Median of five rounds including startup. Word error rate (WER) covers 4,010 words. [Compare models and recordings](${links.benchmarks}?dataset=files3#test-files3)")
         })
         tab_panel(mut v, "bench", "dictation", false, { v =>
             para(mut v, "How long after you release the button does the final text appear? We replayed French speech with TinyASR at speaking speed.")
@@ -68,7 +68,7 @@ priv fn compare(mut v: web.View<()>, links: Links) {
         tab_panel(mut v, "bench", "footprint", false, { v =>
             para(mut v, "How much memory does one transcription use? We measured the peak physical footprint across five English recordings, including Metal allocations.")
             memory_chart(mut v, false)
-            note(mut v, "[Compare memory across engines]($RESULTS#file-speed) · [Earlier binary sizes](${links.benchmarks}#footprint)")
+            note(mut v, "[Compare memory across engines](${links.benchmarks}?metric=memory#memory) · [Earlier binary sizes](${links.benchmarks}#footprint)")
         })
         v.link(links.benchmarks, web.Attrs { class: "next" }) { v => v.text("All benchmarks →") }
     }
