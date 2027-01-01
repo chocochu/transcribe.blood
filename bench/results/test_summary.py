@@ -10,7 +10,7 @@ from io import StringIO
 from pathlib import Path
 
 from collect import full_files, paired
-from medians import file_results, live_results, paired_speech, read
+from medians import file_results, groups, live_results, paired_speech, read
 from summary import (
     base_qwen_trials,
     comparison,
@@ -27,6 +27,11 @@ class SavedTrials(unittest.TestCase):
         table = read("benchmarks.tsv")
         cells = {(r["test"], r["model"], r["engine"]): r for r in table}
         self.assertEqual(len(cells), len(table))
+        for key, engines in groups(table, "test", "model").items():
+            self.assertGreater(len(engines), 1, key)
+            self.assertEqual(engines[0]["engine"], "transcribe.blood", key)
+            for field in ("recordings", "reference_units", "error_unit"):
+                self.assertEqual(len({r[field] for r in engines}), 1, (key, field))
         for r in table:
             if r["errors"]:
                 self.assertEqual(r["error_pct"], f'{100 * int(r["errors"]) / int(r["reference_units"]):.2f}')

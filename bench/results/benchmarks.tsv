@@ -95,6 +95,7 @@ en100	Whisper small.en ACFT	whisper.cpp	v1.9.6	greedy				5.78	124							WER	2144
 en100	Whisper small.en ACFT	transcribe.cpp	v0.6.0					5.78	124							WER	2144	100
 en100	TinyASR en-ru-uk	transcribe.blood	v0.4.0					6.44	138							WER	2144	100
 en100	TinyASR en-ru-uk	blood-stt	v0.1.0					6.76	145							WER	2144	100
+en55	TinyASR en-es-it-pt	transcribe.blood	v0.4.0					7.27	88							WER	1210	55
 en55	TinyASR en-es-it-pt	blood-stt	v0.1.0					7.85	95							WER	1210	55
 en55	Whisper base	transcribe.blood	v0.4.0					8.60	104							WER	1210	55
 en55	Whisper base	blood-stt	v0.1.0					8.84	107							WER	1210	55
@@ -124,6 +125,7 @@ en55	Parakeet v2	transcribe.cpp	v0.6.0					3.72	45							WER	1210	55
 en55	Cohere 2 Nano	transcribe.blood	v0.4.0					3.80	46							WER	1210	55
 en55	Cohere 2 Nano	blood-stt	v0.1.0					3.64	44							WER	1210	55
 en55	Cohere 2 Nano	transcribe.cpp	v0.6.0					3.80	46							WER	1210	55
+en55	TinyASR en-ru-uk	transcribe.blood	v0.4.0					5.87	71							WER	1210	55
 en55	TinyASR en-ru-uk	blood-stt	v0.1.0					5.95	72							WER	1210	55
 fr43	Whisper base	transcribe.blood	v0.4.0					27.69	337							WER	1217	43
 fr43	Whisper base	blood-stt	v0.1.0					27.03	329							WER	1217	43
