@@ -155,7 +155,7 @@ Over the full-file runs the ratio of CPU seconds to wall seconds was 4.6 for 0.4
 
 ### ACFT English checkpoints
 
-These are separate fine-tuned English weights. Each engine received the same learned weights within a model size. The whisper.blood v2 row uses `--trim`. FUTO used English FLEURS for training, so its scores here are not an independent test of ACFT.
+[FUTO’s audio context fine-tuning (ACFT)](https://github.com/futo-org/whisper-acft) lets Whisper work with shorter audio windows. In the [150 file trials](files-acft-0.4.0.tsv), each engine received the same fine-tuned English weights within a model size. Only whisper.blood v2 used `--trim`. FUTO used English FLEURS for training, so interpret the FLEURS scores with that overlap in mind.
 
 | ACFT | Engine | 3 full (s) | 5 full (s) | JFK (ms) | 5-file WER | FLEURS WER |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -540,6 +540,8 @@ blood-stt’s [package](https://github.com/forktheseguys/blood-stt/blob/932a5d53
 On Apple Silicon we enabled SDOT for blood-stt as in its [build script](https://github.com/forktheseguys/blood-stt/blob/932a5d53b619edc09993bd147e1174ee33981d34/build.sh#L16-L18) and linked Metal and Foundation for `bench.mac`. Local clients recorded preview times and served repeated requests against a loaded model. The file tables use the upstream benchmark entry points.
 
 ### Trial data
+
+The [website table](benchmarks.tsv) includes the selected modes, [ACFT file trials](files-acft-0.4.0.tsv) and [paired speech results](#speed-on-whisperedaudio). The raw [paired requests](whisperedAudio-0.4.0.tsv) include empty responses.
 
 Run `python3 -B bench/results/medians.py` from the repository root to [recompute the tables](medians.py) for full files and live releases. It reads the two TSVs with the Python standard library. No model weights, audio or GPU are needed.
 

@@ -1,0 +1,151 @@
+model	engine	round	reader	samples	wall_ms	reference_words	errors	footprint_bytes
+Whisper base.en ACFT	transcribe.blood v0.4.0	1	1284	7604241	559.203167	1460	27	377733960
+Whisper base.en ACFT	blood-stt v0.1.0	1	1284	7604241	888.243333	1460	40	606798832
+Whisper base.en ACFT	whisper.blood v2 --trim	1	1284	7604241	659.328333	1460	31	1029604264
+Whisper base.en ACFT	transcribe.cpp v0.6.0	1	1284	7604241	3327.921333	1460	27	253723584
+Whisper base.en ACFT	whisper.cpp v1.9.6 greedy	1	1284	7604241	3843.972625	1460	29	433308872
+Whisper base.en ACFT	blood-stt v0.1.0	1	1320	7633999	684.56075	1477	36	606733248
+Whisper base.en ACFT	whisper.blood v2 --trim	1	1320	7633999	630.559166	1477	40	1030292416
+Whisper base.en ACFT	transcribe.cpp v0.6.0	1	1320	7633999	3429.868041	1477	38	269468560
+Whisper base.en ACFT	whisper.cpp v1.9.6 greedy	1	1320	7633999	3839.298667	1477	33	433177824
+Whisper base.en ACFT	transcribe.blood v0.4.0	1	1320	7633999	568.061375	1477	42	390611808
+Whisper base.en ACFT	whisper.blood v2 --trim	1	1995	7650802	639.915166	1274	48	985301976
+Whisper base.en ACFT	transcribe.cpp v0.6.0	1	1995	7650802	3114.105125	1274	47	271254488
+Whisper base.en ACFT	whisper.cpp v1.9.6 greedy	1	1995	7650802	3555.07825	1274	52	434947272
+Whisper base.en ACFT	transcribe.blood v0.4.0	1	1995	7650802	533.013916	1274	49	388449024
+Whisper base.en ACFT	blood-stt v0.1.0	1	1995	7650802	624.36325	1274	41	607372296
+Whisper base.en ACFT	transcribe.cpp v0.6.0	1	2094	7566800	3256.356667	1338	70	269403096
+Whisper base.en ACFT	whisper.cpp v1.9.6 greedy	1	2094	7566800	3620.683041	1338	70	432194808
+Whisper base.en ACFT	transcribe.blood v0.4.0	1	2094	7566800	547.505916	1338	62	381846368
+Whisper base.en ACFT	blood-stt v0.1.0	1	2094	7566800	701.088084	1338	65	605078512
+Whisper base.en ACFT	whisper.blood v2 --trim	1	2094	7566800	618.078458	1338	65	1029522392
+Whisper base.en ACFT	transcribe.cpp v0.6.0	1	260	7649921	3044.94525	1276	100	270287808
+Whisper base.en ACFT	whisper.cpp v1.9.6 greedy	1	260	7649921	3496.568458	1276	44	434308272
+Whisper base.en ACFT	transcribe.blood v0.4.0	1	260	7649921	519.972875	1276	38	390677272
+Whisper base.en ACFT	blood-stt v0.1.0	1	260	7649921	644.317334	1276	39	607683592
+Whisper base.en ACFT	whisper.blood v2 --trim	1	260	7649921	623.116916	1276	37	1029751816
+Whisper small.en ACFT	transcribe.blood v0.4.0	1	1284	7604241	1764.220542	1460	22	701268856
+Whisper small.en ACFT	blood-stt v0.1.0	1	1284	7604241	2592.153125	1460	21	1351173392
+Whisper small.en ACFT	whisper.blood v2 --trim	1	1284	7604241	2264.855458	1460	20	1591297488
+Whisper small.en ACFT	transcribe.cpp v0.6.0	1	1284	7604241	7249.822625	1460	22	304792488
+Whisper small.en ACFT	whisper.cpp v1.9.6 greedy	1	1284	7604241	8397.145292	1460	23	886769224
+Whisper small.en ACFT	blood-stt v0.1.0	1	1320	7633999	1955.3655	1477	27	1350878528
+Whisper small.en ACFT	whisper.blood v2 --trim	1	1320	7633999	2272.088834	1477	25	1591379336
+Whisper small.en ACFT	transcribe.cpp v0.6.0	1	1320	7633999	7194.034291	1477	26	320013296
+Whisper small.en ACFT	whisper.cpp v1.9.6 greedy	1	1320	7633999	8369.114584	1477	25	886146680
+Whisper small.en ACFT	transcribe.blood v0.4.0	1	1320	7633999	1650.933875	1477	24	722584392
+Whisper small.en ACFT	whisper.blood v2 --trim	1	1995	7650802	2219.468625	1274	24	1591625168
+Whisper small.en ACFT	transcribe.cpp v0.6.0	1	1995	7650802	6858.383	1274	25	320422896
+Whisper small.en ACFT	whisper.cpp v1.9.6 greedy	1	1995	7650802	8022.556583	1274	29	886457904
+Whisper small.en ACFT	transcribe.blood v0.4.0	1	1995	7650802	1610.84925	1274	24	707838840
+Whisper small.en ACFT	blood-stt v0.1.0	1	1995	7650802	1885.770334	1274	27	1353712960
+Whisper small.en ACFT	transcribe.cpp v0.6.0	1	2094	7566800	6907.009167	1338	62	318489584
+Whisper small.en ACFT	whisper.cpp v1.9.6 greedy	1	2094	7566800	8060.785917	1338	59	886195808
+Whisper small.en ACFT	transcribe.blood v0.4.0	1	2094	7566800	1636.083	1338	58	712246112
+Whisper small.en ACFT	blood-stt v0.1.0	1	2094	7566800	1945.716875	1338	61	1348748560
+Whisper small.en ACFT	whisper.blood v2 --trim	1	2094	7566800	2227.236334	1338	58	1591494048
+Whisper small.en ACFT	transcribe.cpp v0.6.0	1	260	7649921	6674.324791	1276	34	320357360
+Whisper small.en ACFT	whisper.cpp v1.9.6 greedy	1	260	7649921	7868.316917	1276	27	887342688
+Whisper small.en ACFT	transcribe.blood v0.4.0	1	260	7649921	1581.071917	1276	23	714670896
+Whisper small.en ACFT	blood-stt v0.1.0	1	260	7649921	1859.75125	1276	27	1350944040
+Whisper small.en ACFT	whisper.blood v2 --trim	1	260	7649921	2167.971292	1276	25	1591494024
+Whisper small.en ACFT	blood-stt v0.1.0	2	1320	7633999	1934.25125	1477	27	1352664336
+Whisper small.en ACFT	whisper.blood v2 --trim	2	1320	7633999	2261.668375	1477	25	1591543200
+Whisper small.en ACFT	transcribe.cpp v0.6.0	2	1320	7633999	7284.014625	1477	26	320373720
+Whisper small.en ACFT	whisper.cpp v1.9.6 greedy	2	1320	7633999	8440.134125	1477	25	886654512
+Whisper small.en ACFT	transcribe.blood v0.4.0	2	1320	7633999	1648.36425	1477	24	722600752
+Whisper small.en ACFT	whisper.blood v2 --trim	2	1995	7650802	2239.401541	1274	24	1591576040
+Whisper small.en ACFT	transcribe.cpp v0.6.0	2	1995	7650802	6799.989917	1274	25	320046112
+Whisper small.en ACFT	whisper.cpp v1.9.6 greedy	2	1995	7650802	8046.502917	1274	29	886556232
+Whisper small.en ACFT	transcribe.blood v0.4.0	2	1995	7650802	1585.224709	1274	24	707773232
+Whisper small.en ACFT	blood-stt v0.1.0	2	1995	7650802	1885.994708	1274	27	1352025360
+Whisper small.en ACFT	transcribe.cpp v0.6.0	2	2094	7566800	6860.333875	1338	62	319620056
+Whisper small.en ACFT	whisper.cpp v1.9.6 greedy	2	2094	7566800	8049.779958	1338	59	886146584
+Whisper small.en ACFT	transcribe.blood v0.4.0	2	2094	7566800	1628.988791	1338	58	712426336
+Whisper small.en ACFT	blood-stt v0.1.0	2	2094	7566800	1942.064958	1338	61	1351189776
+Whisper small.en ACFT	whisper.blood v2 --trim	2	2094	7566800	2236.273292	1338	58	1591395840
+Whisper small.en ACFT	transcribe.cpp v0.6.0	2	260	7649921	6706.310833	1276	34	320291800
+Whisper small.en ACFT	whisper.cpp v1.9.6 greedy	2	260	7649921	7857.27275	1276	27	886408800
+Whisper small.en ACFT	transcribe.blood v0.4.0	2	260	7649921	1632.687208	1276	23	715047728
+Whisper small.en ACFT	blood-stt v0.1.0	2	260	7649921	1848.023708	1276	27	1351828680
+Whisper small.en ACFT	whisper.blood v2 --trim	2	260	7649921	2162.130542	1276	25	1591412104
+Whisper small.en ACFT	whisper.cpp v1.9.6 greedy	2	1284	7604241	8442.166542	1460	23	885982744
+Whisper small.en ACFT	transcribe.blood v0.4.0	2	1284	7604241	1610.348916	1460	22	701203248
+Whisper small.en ACFT	blood-stt v0.1.0	2	1284	7604241	1955.980584	1460	21	1351501072
+Whisper small.en ACFT	whisper.blood v2 --trim	2	1284	7604241	2277.495792	1460	20	1591313872
+Whisper small.en ACFT	transcribe.cpp v0.6.0	2	1284	7604241	7266.453375	1460	22	304612312
+Whisper base.en ACFT	blood-stt v0.1.0	2	1320	7633999	685.775375	1477	36	606815192
+Whisper base.en ACFT	whisper.blood v2 --trim	2	1320	7633999	626.899542	1477	40	1029669848
+Whisper base.en ACFT	transcribe.cpp v0.6.0	2	1320	7633999	3407.501625	1477	38	269812672
+Whisper base.en ACFT	whisper.cpp v1.9.6 greedy	2	1320	7633999	3869.247083	1477	33	434373856
+Whisper base.en ACFT	transcribe.blood v0.4.0	2	1320	7633999	554.471292	1477	42	390546224
+Whisper base.en ACFT	whisper.blood v2 --trim	2	1995	7650802	637.78075	1274	48	985301976
+Whisper base.en ACFT	transcribe.cpp v0.6.0	2	1995	7650802	3164.210959	1274	47	269321152
+Whisper base.en ACFT	whisper.cpp v1.9.6 greedy	2	1995	7650802	3576.742167	1274	52	434832608
+Whisper base.en ACFT	transcribe.blood v0.4.0	2	1995	7650802	528.096625	1274	49	388399920
+Whisper base.en ACFT	blood-stt v0.1.0	2	1995	7650802	648.590541	1274	41	606454744
+Whisper base.en ACFT	transcribe.cpp v0.6.0	2	2094	7566800	3230.548583	1338	70	268616640
+Whisper base.en ACFT	whisper.cpp v1.9.6 greedy	2	2094	7566800	3639.898167	1338	70	434701584
+Whisper base.en ACFT	transcribe.blood v0.4.0	2	2094	7566800	518.870958	1338	62	381960984
+Whisper base.en ACFT	blood-stt v0.1.0	2	2094	7566800	693.751458	1338	65	606684120
+Whisper base.en ACFT	whisper.blood v2 --trim	2	2094	7566800	635.04925	1338	65	1029407656
+Whisper base.en ACFT	transcribe.cpp v0.6.0	2	260	7649921	3043.377833	1276	100	269878232
+Whisper base.en ACFT	whisper.cpp v1.9.6 greedy	2	260	7649921	3510.330833	1276	44	434373832
+Whisper base.en ACFT	transcribe.blood v0.4.0	2	260	7649921	544.158209	1276	38	390611736
+Whisper base.en ACFT	blood-stt v0.1.0	2	260	7649921	654.085458	1276	39	608076808
+Whisper base.en ACFT	whisper.blood v2 --trim	2	260	7649921	592.935459	1276	37	1030341592
+Whisper base.en ACFT	whisper.cpp v1.9.6 greedy	2	1284	7604241	3814.493333	1460	29	434570488
+Whisper base.en ACFT	transcribe.blood v0.4.0	2	1284	7604241	540.229958	1460	27	377602840
+Whisper base.en ACFT	blood-stt v0.1.0	2	1284	7604241	699.623834	1460	40	607749128
+Whisper base.en ACFT	whisper.blood v2 --trim	2	1284	7604241	640.011042	1460	31	1029571520
+Whisper base.en ACFT	transcribe.cpp v0.6.0	2	1284	7604241	3384.224666	1460	27	254673856
+Whisper base.en ACFT	whisper.blood v2 --trim	3	1995	7650802	610.412666	1274	48	985318360
+Whisper base.en ACFT	transcribe.cpp v0.6.0	3	1995	7650802	3164.711875	1274	47	269697984
+Whisper base.en ACFT	whisper.cpp v1.9.6 greedy	3	1995	7650802	3577.903792	1274	52	435176696
+Whisper base.en ACFT	transcribe.blood v0.4.0	3	1995	7650802	519.1345	1274	49	388449120
+Whisper base.en ACFT	blood-stt v0.1.0	3	1995	7650802	659.114958	1274	41	605520904
+Whisper base.en ACFT	transcribe.cpp v0.6.0	3	2094	7566800	3240.434833	1338	70	269091824
+Whisper base.en ACFT	whisper.cpp v1.9.6 greedy	3	2094	7566800	3600.633583	1338	70	434734256
+Whisper base.en ACFT	transcribe.blood v0.4.0	3	2094	7566800	525.888541	1338	62	378045160
+Whisper base.en ACFT	blood-stt v0.1.0	3	2094	7566800	699.114292	1338	65	606716936
+Whisper base.en ACFT	whisper.blood v2 --trim	3	2094	7566800	632.274709	1338	65	1029587904
+Whisper base.en ACFT	transcribe.cpp v0.6.0	3	260	7649921	3038.977083	1276	100	269730752
+Whisper base.en ACFT	whisper.cpp v1.9.6 greedy	3	260	7649921	3517.609	1276	44	434668720
+Whisper base.en ACFT	transcribe.blood v0.4.0	3	260	7649921	535.434291	1276	38	391578368
+Whisper base.en ACFT	blood-stt v0.1.0	3	260	7649921	631.8005	1276	39	607880176
+Whisper base.en ACFT	whisper.blood v2 --trim	3	260	7649921	623.711917	1276	37	1029817352
+Whisper base.en ACFT	whisper.cpp v1.9.6 greedy	3	1284	7604241	3779.706916	1460	29	434619592
+Whisper base.en ACFT	transcribe.blood v0.4.0	3	1284	7604241	543.446459	1460	27	377652040
+Whisper base.en ACFT	blood-stt v0.1.0	3	1284	7604241	692.885833	1460	40	607093696
+Whisper base.en ACFT	whisper.blood v2 --trim	3	1284	7604241	643.416583	1460	31	1029637056
+Whisper base.en ACFT	transcribe.cpp v0.6.0	3	1284	7604241	3361.345958	1460	27	253657976
+Whisper base.en ACFT	transcribe.blood v0.4.0	3	1320	7633999	555.410042	1477	42	390546296
+Whisper base.en ACFT	blood-stt v0.1.0	3	1320	7633999	697.873375	1477	36	607601648
+Whisper base.en ACFT	whisper.blood v2 --trim	3	1320	7633999	646.069375	1477	40	1029669848
+Whisper base.en ACFT	transcribe.cpp v0.6.0	3	1320	7633999	3405.067583	1477	38	270009256
+Whisper base.en ACFT	whisper.cpp v1.9.6 greedy	3	1320	7633999	3832.67275	1477	33	434636000
+Whisper small.en ACFT	whisper.blood v2 --trim	3	1995	7650802	2224.126083	1274	24	1591543200
+Whisper small.en ACFT	transcribe.cpp v0.6.0	3	1995	7650802	6782.030041	1274	25	319128560
+Whisper small.en ACFT	whisper.cpp v1.9.6 greedy	3	1995	7650802	7942.481209	1274	29	887211592
+Whisper small.en ACFT	transcribe.blood v0.4.0	3	1995	7650802	1597.272208	1274	24	711803672
+Whisper small.en ACFT	blood-stt v0.1.0	3	1995	7650802	1889.167417	1274	27	1352615208
+Whisper small.en ACFT	transcribe.cpp v0.6.0	3	2094	7566800	6820.409125	1338	62	318899136
+Whisper small.en ACFT	whisper.cpp v1.9.6 greedy	3	2094	7566800	8045.841834	1338	59	885950048
+Whisper small.en ACFT	transcribe.blood v0.4.0	3	2094	7566800	1622.551125	1338	58	712180528
+Whisper small.en ACFT	blood-stt v0.1.0	3	2094	7566800	1946.981292	1338	61	1350714616
+Whisper small.en ACFT	whisper.blood v2 --trim	3	2094	7566800	2229.104625	1338	58	1591215568
+Whisper small.en ACFT	transcribe.cpp v0.6.0	3	260	7649921	6671.803666	1276	34	320029632
+Whisper small.en ACFT	whisper.cpp v1.9.6 greedy	3	260	7649921	7771.163041	1276	27	886162992
+Whisper small.en ACFT	transcribe.blood v0.4.0	3	260	7649921	1593.744459	1276	23	714359600
+Whisper small.en ACFT	blood-stt v0.1.0	3	260	7649921	1840.750125	1276	27	1351206112
+Whisper small.en ACFT	whisper.blood v2 --trim	3	260	7649921	2146.764459	1276	25	1591346640
+Whisper small.en ACFT	whisper.cpp v1.9.6 greedy	3	1284	7604241	8417.291083	1460	23	885884512
+Whisper small.en ACFT	transcribe.blood v0.4.0	3	1284	7604241	1626.069416	1460	22	701203296
+Whisper small.en ACFT	blood-stt v0.1.0	3	1284	7604241	1955.885709	1460	21	1353123064
+Whisper small.en ACFT	whisper.blood v2 --trim	3	1284	7604241	2255.689917	1460	20	1591149984
+Whisper small.en ACFT	transcribe.cpp v0.6.0	3	1284	7604241	7257.97125	1460	22	304186352
+Whisper small.en ACFT	transcribe.blood v0.4.0	3	1320	7633999	1652.196667	1477	24	722535216
+Whisper small.en ACFT	blood-stt v0.1.0	3	1320	7633999	1940.709458	1477	27	1353418000
+Whisper small.en ACFT	whisper.blood v2 --trim	3	1320	7633999	2263.15825	1477	25	1591477712
+Whisper small.en ACFT	transcribe.cpp v0.6.0	3	1320	7633999	7246.051333	1477	26	319259584
+Whisper small.en ACFT	whisper.cpp v1.9.6 greedy	3	1320	7633999	8392.270584	1477	25	885589576

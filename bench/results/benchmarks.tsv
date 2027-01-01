@@ -1,0 +1,223 @@
+test	model	engine	version	mode	speed_x	time_s	peak_mib	error_pct	errors	empty	median_ms	p95_ms	wait_ms	preview_ms	edits_per_100	error_unit	reference_units	recordings
+files5	Whisper base.en	transcribe.blood	v0.4.0		893	2.67	373	3.08	210							WER	6825	5
+files5	Whisper base.en	blood-stt	v0.1.0		704	3.38	580	3.14	214							WER	6825	5
+files5	Whisper base.en	whisper.blood	v2	--chunks	614	3.88	770	3.08	210							WER	6825	5
+files5	Whisper base.en	whisper.cpp	v1.9.6	-p 4	232	10.26	545	4.18	285							WER	6825	5
+files5	Whisper base.en	transcribe.cpp	v0.6.0		146	16.31	258	3.43	234							WER	6825	5
+files5	Whisper small.en	transcribe.blood	v0.4.0		297	8.03	689	2.17	148							WER	6825	5
+files5	Whisper small.en	blood-stt	v0.1.0		247	9.64	1292	2.49	170							WER	6825	5
+files5	Whisper small.en	whisper.blood	v2	--chunks	181	13.17	1519	2.30	157							WER	6825	5
+files5	Whisper small.en	whisper.cpp	v1.9.6	-p 4	85	28.04	1129	3.06	209							WER	6825	5
+files5	Whisper small.en	transcribe.cpp	v0.6.0		68	34.94	307	2.45	167							WER	6825	5
+files5	TinyASR en-es-it-pt	transcribe.blood	v0.4.0		422	5.64	657	4.12	281							WER	6825	5
+files5	TinyASR en-es-it-pt	blood-stt	v0.1.0		231	10.33	564	4.23	289							WER	6825	5
+files5	Whisper base.en ACFT	transcribe.blood	v0.4.0		887	2.69	373	3.19	218							WER	6825	5
+files5	Whisper base.en ACFT	blood-stt	v0.1.0		704	3.38	580	3.24	221							WER	6825	5
+files5	Whisper base.en ACFT	whisper.blood	v2	--trim	755	3.16	983	3.24	221							WER	6825	5
+files5	Whisper base.en ACFT	whisper.cpp	v1.9.6	greedy	130	18.36	415	3.34	228							WER	6825	5
+files5	Whisper base.en ACFT	transcribe.cpp	v0.6.0		147	16.21	259	4.13	282							WER	6825	5
+files5	Whisper small.en ACFT	transcribe.blood	v0.4.0		294	8.11	689	2.21	151							WER	6825	5
+files5	Whisper small.en ACFT	blood-stt	v0.1.0		249	9.57	1291	2.39	163							WER	6825	5
+files5	Whisper small.en ACFT	whisper.blood	v2	--trim	214	11.15	1518	2.23	152							WER	6825	5
+files5	Whisper small.en ACFT	whisper.cpp	v1.9.6	greedy	58	40.72	846	2.39	163							WER	6825	5
+files5	Whisper small.en ACFT	transcribe.cpp	v0.6.0		68	34.88	306	2.48	169							WER	6825	5
+files3	Whisper base.en	transcribe.blood	v0.4.0		905	1.58	378	2.74	110							WER	4010	3
+files3	Whisper base.en	blood-stt	v0.1.0		718	1.99	581	2.72	109							WER	4010	3
+files3	Whisper base.en	whisper.blood	v2	--chunks	617	2.32	770	2.72	109							WER	4010	3
+files3	Whisper base.en	whisper.cpp	v1.9.6	-p 4	236	6.07	545	4.19	168							WER	4010	3
+files3	Whisper base.en	transcribe.cpp	v0.6.0		148	9.68	258	3.19	128							WER	4010	3
+files3	Whisper small.en	transcribe.blood	v0.4.0		300	4.77	681	1.60	64							WER	4010	3
+files3	Whisper small.en	blood-stt	v0.1.0		252	5.68	1291	2.00	80							WER	4010	3
+files3	Whisper small.en	whisper.blood	v2	--chunks	181	7.90	1518	1.80	72							WER	4010	3
+files3	Whisper small.en	whisper.cpp	v1.9.6	-p 4	86	16.63	1129	2.59	104							WER	4010	3
+files3	Whisper small.en	transcribe.cpp	v0.6.0		69	20.84	307	1.90	76							WER	4010	3
+files3	TinyASR en-es-it-pt	transcribe.blood	v0.4.0		395	3.62	640	3.72	149							WER	4010	3
+files3	TinyASR en-es-it-pt	blood-stt	v0.1.0		214	6.69	524	3.77	151							WER	4010	3
+files3	Whisper base.en ACFT	transcribe.blood	v0.4.0		888	1.61	373	2.84	114							WER	4010	3
+files3	Whisper base.en ACFT	blood-stt	v0.1.0		715	2.00	580	2.99	120							WER	4010	3
+files3	Whisper base.en ACFT	whisper.blood	v2	--trim	762	1.88	983	2.89	116							WER	4010	3
+files3	Whisper base.en ACFT	whisper.cpp	v1.9.6	greedy	131	10.90	415	3.12	125							WER	4010	3
+files3	Whisper base.en ACFT	transcribe.cpp	v0.6.0		150	9.57	259	4.34	174							WER	4010	3
+files3	Whisper small.en ACFT	transcribe.blood	v0.4.0		296	4.83	682	1.72	69							WER	4010	3
+files3	Whisper small.en ACFT	blood-stt	v0.1.0		252	5.69	1291	1.87	75							WER	4010	3
+files3	Whisper small.en ACFT	whisper.blood	v2	--trim	215	6.65	1518	1.72	69							WER	4010	3
+files3	Whisper small.en ACFT	whisper.cpp	v1.9.6	greedy	59	24.29	846	1.97	79							WER	4010	3
+files3	Whisper small.en ACFT	transcribe.cpp	v0.6.0		69	20.77	306	2.02	81							WER	4010	3
+whispered	Whisper base.en	transcribe.blood	v0.4.0		185.9	4.21		8.28	161	0	18.6	67.7				WER	1944	164
+whispered	Whisper base.en	blood-stt	v0.1.0		104.9	7.46		16.62	323	8	30.5	107.8				WER	1944	164
+whispered	Whisper base.en	whisper.blood	v2	serve	101.2	7.74		8.28	161	0	40.1	88.0				WER	1944	164
+whispered	Whisper base.en	whisper.cpp	v1.9.6	greedy	79.9	9.80		7.51	146	0	48.0	136.3				WER	1944	164
+whispered	Whisper base.en	transcribe.cpp	v0.6.0		74.8	10.46		7.46	145	0	54.2	128.5				WER	1944	164
+whispered	Whisper small.en	transcribe.blood	v0.4.0		74.9	10.45		5.71	111	0	48.1	161.9				WER	1944	164
+whispered	Whisper small.en	blood-stt	v0.1.0		42.1	18.59		10.55	205	8	74.1	259.7				WER	1944	164
+whispered	Whisper small.en	whisper.blood	v2	serve	35.1	22.30		5.14	100	0	118.2	241.3				WER	1944	164
+whispered	Whisper small.en	whisper.cpp	v1.9.6	greedy	31.5	24.86		4.58	89	0	127.4	305.3				WER	1944	164
+whispered	Whisper small.en	transcribe.cpp	v0.6.0		30.8	25.43		4.99	97	0	135.3	274.4				WER	1944	164
+whispered	TinyASR en-es-it-pt	transcribe.blood	v0.4.0		225.0	3.48		7.77	151	5	14.4	60.4				WER	1944	164
+whispered	TinyASR en-es-it-pt	blood-stt	v0.1.0		120.7	6.49		8.18	159	6	26.3	111.5				WER	1944	164
+whispered	TinyASR en-ru-uk	transcribe.blood	v0.4.0		165.8	4.72		6.58	128	5	19.4	81.6				WER	1944	164
+whispered	TinyASR en-ru-uk	blood-stt	v0.1.0		101.5	7.71		6.58	128	5	31.6	131.1				WER	1944	164
+read	Whisper base.en	transcribe.blood	v0.4.0		182.7	4.08		4.99	97	0	18.5	68.8				WER	1944	164
+read	Whisper base.en	blood-stt	v0.1.0		93.4	7.98		12.40	241	0	30.2	109.5				WER	1944	164
+read	Whisper base.en	whisper.blood	v2	serve	95.5	7.81		4.22	82	0	39.9	92.1				WER	1944	164
+read	Whisper base.en	whisper.cpp	v1.9.6	greedy	75.8	9.84		4.32	84	0	47.1	137.3				WER	1944	164
+read	Whisper base.en	transcribe.cpp	v0.6.0		70.4	10.59		4.48	87	0	53.5	131.2				WER	1944	164
+read	Whisper small.en	transcribe.blood	v0.4.0		72.0	10.35		3.29	64	0	47.9	164.6				WER	1944	164
+read	Whisper small.en	blood-stt	v0.1.0		41.2	18.08		3.55	69	0	71.2	266.3				WER	1944	164
+read	Whisper small.en	whisper.blood	v2	serve	33.2	22.45		3.40	66	0	118.6	244.7				WER	1944	164
+read	Whisper small.en	whisper.cpp	v1.9.6	greedy	29.9	24.96		3.40	66	0	127.4	308.8				WER	1944	164
+read	Whisper small.en	transcribe.cpp	v0.6.0		29.2	25.52		3.24	63	0	134.9	277.6				WER	1944	164
+read	TinyASR en-es-it-pt	transcribe.blood	v0.4.0		225.3	3.31		5.76	112	0	13.4	61.4				WER	1944	164
+read	TinyASR en-es-it-pt	blood-stt	v0.1.0		121.5	6.13		5.76	112	1	24.5	115.1				WER	1944	164
+read	TinyASR en-ru-uk	transcribe.blood	v0.4.0		167.5	4.45		4.78	93	0	17.8	86.3				WER	1944	164
+read	TinyASR en-ru-uk	blood-stt	v0.1.0		101.2	7.37		4.99	97	0	29.8	144.0				WER	1944	164
+en100	Whisper base.en	transcribe.blood	v0.4.0					7.18	154							WER	2144	100
+en100	Whisper base.en	blood-stt	v0.1.0					7.74	166							WER	2144	100
+en100	Whisper base.en	whisper.blood	v2	--chunks				8.02	172							WER	2144	100
+en100	Whisper base.en	whisper.cpp	v1.9.6	greedy				7.60	163							WER	2144	100
+en100	Whisper base.en	transcribe.cpp	v0.6.0					7.51	161							WER	2144	100
+en100	Whisper small.en	transcribe.blood	v0.4.0					5.46	117							WER	2144	100
+en100	Whisper small.en	blood-stt	v0.1.0					5.50	118							WER	2144	100
+en100	Whisper small.en	whisper.blood	v2	--chunks				5.69	122							WER	2144	100
+en100	Whisper small.en	whisper.cpp	v1.9.6	greedy				5.78	124							WER	2144	100
+en100	Whisper small.en	transcribe.cpp	v0.6.0					5.60	120							WER	2144	100
+en100	TinyASR en-es-it-pt	transcribe.blood	v0.4.0					7.70	165							WER	2144	100
+en100	TinyASR en-es-it-pt	blood-stt	v0.1.0					7.98	171							WER	2144	100
+en100	Whisper base.en ACFT	transcribe.blood	v0.4.0					7.51	161							WER	2144	100
+en100	Whisper base.en ACFT	blood-stt	v0.1.0					7.23	155							WER	2144	100
+en100	Whisper base.en ACFT	whisper.blood	v2	--trim				7.56	162							WER	2144	100
+en100	Whisper base.en ACFT	whisper.cpp	v1.9.6	greedy				8.12	174							WER	2144	100
+en100	Whisper base.en ACFT	transcribe.cpp	v0.6.0					8.07	173							WER	2144	100
+en100	Whisper small.en ACFT	transcribe.blood	v0.4.0					5.55	119							WER	2144	100
+en100	Whisper small.en ACFT	blood-stt	v0.1.0					5.50	118							WER	2144	100
+en100	Whisper small.en ACFT	whisper.blood	v2	--trim				5.74	123							WER	2144	100
+en100	Whisper small.en ACFT	whisper.cpp	v1.9.6	greedy				5.78	124							WER	2144	100
+en100	Whisper small.en ACFT	transcribe.cpp	v0.6.0					5.78	124							WER	2144	100
+en100	TinyASR en-ru-uk	transcribe.blood	v0.4.0					6.44	138							WER	2144	100
+en100	TinyASR en-ru-uk	blood-stt	v0.1.0					6.76	145							WER	2144	100
+en55	TinyASR en-es-it-pt	blood-stt	v0.1.0					7.85	95							WER	1210	55
+en55	Whisper base	transcribe.blood	v0.4.0					8.60	104							WER	1210	55
+en55	Whisper base	blood-stt	v0.1.0					8.84	107							WER	1210	55
+en55	Whisper base	whisper.cpp	v1.9.6	greedy				9.17	111							WER	1210	55
+en55	Whisper base	transcribe.cpp	v0.6.0					9.17	111							WER	1210	55
+en55	Whisper small	transcribe.blood	v0.4.0					5.37	65							WER	1210	55
+en55	Whisper small	blood-stt	v0.1.0					5.95	72							WER	1210	55
+en55	Whisper small	whisper.cpp	v1.9.6	greedy				5.79	70							WER	1210	55
+en55	Whisper small	transcribe.cpp	v0.6.0					5.70	69							WER	1210	55
+en55	Whisper medium	transcribe.blood	v0.4.0					3.55	43							WER	1210	55
+en55	Whisper medium	blood-stt	v0.1.0					3.72	45							WER	1210	55
+en55	Whisper medium	whisper.cpp	v1.9.6	greedy				3.64	44							WER	1210	55
+en55	Whisper medium	transcribe.cpp	v0.6.0					3.64	44							WER	1210	55
+en55	Whisper large-v3-turbo	transcribe.blood	v0.4.0					4.55	55							WER	1210	55
+en55	Whisper large-v3-turbo	blood-stt	v0.1.0					4.55	55							WER	1210	55
+en55	Whisper large-v3-turbo	whisper.cpp	v1.9.6	greedy				4.21	51							WER	1210	55
+en55	Whisper large-v3-turbo	transcribe.cpp	v0.6.0					4.21	51							WER	1210	55
+en55	Parakeet v3	transcribe.blood	v0.4.0					4.55	55							WER	1210	55
+en55	Parakeet v3	blood-stt	v0.1.0					4.13	50							WER	1210	55
+en55	Parakeet v3	transcribe.cpp	v0.6.0					4.55	55							WER	1210	55
+en55	Parakeet Ultra	transcribe.blood	v0.4.0					4.05	49							WER	1210	55
+en55	Parakeet Ultra	blood-stt	v0.1.0					3.88	47							WER	1210	55
+en55	Parakeet Ultra	transcribe.cpp	v0.6.0					3.97	48							WER	1210	55
+en55	Parakeet v2	transcribe.blood	v0.4.0					3.39	41							WER	1210	55
+en55	Parakeet v2	blood-stt	v0.1.0					4.38	53							WER	1210	55
+en55	Parakeet v2	transcribe.cpp	v0.6.0					3.72	45							WER	1210	55
+en55	Cohere 2 Nano	transcribe.blood	v0.4.0					3.80	46							WER	1210	55
+en55	Cohere 2 Nano	blood-stt	v0.1.0					3.64	44							WER	1210	55
+en55	Cohere 2 Nano	transcribe.cpp	v0.6.0					3.80	46							WER	1210	55
+en55	TinyASR en-ru-uk	blood-stt	v0.1.0					5.95	72							WER	1210	55
+fr43	Whisper base	transcribe.blood	v0.4.0					27.69	337							WER	1217	43
+fr43	Whisper base	blood-stt	v0.1.0					27.03	329							WER	1217	43
+fr43	Whisper base	whisper.cpp	v1.9.6	greedy				28.02	341							WER	1217	43
+fr43	Whisper base	transcribe.cpp	v0.6.0					28.92	352							WER	1217	43
+fr43	Whisper small	transcribe.blood	v0.4.0					14.87	181							WER	1217	43
+fr43	Whisper small	blood-stt	v0.1.0					15.04	183							WER	1217	43
+fr43	Whisper small	whisper.cpp	v1.9.6	greedy				14.30	174							WER	1217	43
+fr43	Whisper small	transcribe.cpp	v0.6.0					14.30	174							WER	1217	43
+fr43	Whisper medium	transcribe.blood	v0.4.0					9.12	111							WER	1217	43
+fr43	Whisper medium	blood-stt	v0.1.0					8.87	108							WER	1217	43
+fr43	Whisper medium	whisper.cpp	v1.9.6	greedy				9.29	113							WER	1217	43
+fr43	Whisper medium	transcribe.cpp	v0.6.0					9.12	111							WER	1217	43
+fr43	Whisper large-v3-turbo	transcribe.blood	v0.4.0					7.31	89							WER	1217	43
+fr43	Whisper large-v3-turbo	blood-stt	v0.1.0					6.74	82							WER	1217	43
+fr43	Whisper large-v3-turbo	whisper.cpp	v1.9.6	greedy				6.16	75							WER	1217	43
+fr43	Whisper large-v3-turbo	transcribe.cpp	v0.6.0					6.33	77							WER	1217	43
+fr43	Parakeet v3	transcribe.blood	v0.4.0					4.85	59							WER	1217	43
+fr43	Parakeet v3	blood-stt	v0.1.0					5.42	66							WER	1217	43
+fr43	Parakeet v3	transcribe.cpp	v0.6.0					4.68	57							WER	1217	43
+fr43	Parakeet Ultra	transcribe.blood	v0.4.0					4.93	60							WER	1217	43
+fr43	Parakeet Ultra	blood-stt	v0.1.0					5.75	70							WER	1217	43
+fr43	Parakeet Ultra	transcribe.cpp	v0.6.0					5.09	62							WER	1217	43
+fr43	Cohere 2 Nano	transcribe.blood	v0.4.0					4.85	59							WER	1217	43
+fr43	Cohere 2 Nano	blood-stt	v0.1.0					4.68	57							WER	1217	43
+fr43	Cohere 2 Nano	transcribe.cpp	v0.6.0					4.85	59							WER	1217	43
+fr43	TinyASR fr-de	transcribe.blood	v0.4.0					8.13	99							WER	1217	43
+fr43	TinyASR fr-de	blood-stt	v0.1.0					8.30	101							WER	1217	43
+es40	TinyASR en-es-it-pt	transcribe.blood	v0.4.0					3.92	39							WER	996	40
+es40	TinyASR en-es-it-pt	blood-stt	v0.1.0					4.32	43							WER	996	40
+es40	Whisper base	transcribe.blood	v0.4.0					10.54	105							WER	996	40
+es40	Whisper base	blood-stt	v0.1.0					11.24	112							WER	996	40
+es40	Whisper base	whisper.cpp	v1.9.6	greedy				11.24	112							WER	996	40
+es40	Whisper base	transcribe.cpp	v0.6.0					11.35	113							WER	996	40
+es40	Whisper small	transcribe.blood	v0.4.0					5.72	57							WER	996	40
+es40	Whisper small	blood-stt	v0.1.0					5.22	52							WER	996	40
+es40	Whisper small	whisper.cpp	v1.9.6	greedy				5.32	53							WER	996	40
+es40	Whisper small	transcribe.cpp	v0.6.0					5.32	53							WER	996	40
+es40	Whisper medium	transcribe.blood	v0.4.0					3.41	34							WER	996	40
+es40	Whisper medium	blood-stt	v0.1.0					3.82	38							WER	996	40
+es40	Whisper medium	whisper.cpp	v1.9.6	greedy				4.72	47							WER	996	40
+es40	Whisper medium	transcribe.cpp	v0.6.0					3.61	36							WER	996	40
+es40	Whisper large-v3-turbo	transcribe.blood	v0.4.0					3.31	33							WER	996	40
+es40	Whisper large-v3-turbo	blood-stt	v0.1.0					4.12	41							WER	996	40
+es40	Whisper large-v3-turbo	whisper.cpp	v1.9.6	greedy				2.51	25							WER	996	40
+es40	Whisper large-v3-turbo	transcribe.cpp	v0.6.0					2.51	25							WER	996	40
+es40	Parakeet v3	transcribe.blood	v0.4.0					2.91	29							WER	996	40
+es40	Parakeet v3	blood-stt	v0.1.0					3.11	31							WER	996	40
+es40	Parakeet v3	transcribe.cpp	v0.6.0					3.01	30							WER	996	40
+es40	Parakeet Ultra	transcribe.blood	v0.4.0					2.31	23							WER	996	40
+es40	Parakeet Ultra	blood-stt	v0.1.0					2.51	25							WER	996	40
+es40	Parakeet Ultra	transcribe.cpp	v0.6.0					2.41	24							WER	996	40
+es40	Cohere 2 Nano	transcribe.blood	v0.4.0					2.81	28							WER	996	40
+es40	Cohere 2 Nano	blood-stt	v0.1.0					2.81	28							WER	996	40
+es40	Cohere 2 Nano	transcribe.cpp	v0.6.0					2.81	28							WER	996	40
+live	TinyASR fr-de	transcribe.blood	v0.4.0					8.82	33				1.23	1671	2.09	WER	374	12
+live	TinyASR fr-de	blood-stt	v0.1.0					9.63	36				1.07	2056	3.18	WER	374	12
+release	TinyASR fr-de	transcribe.blood	v0.4.0										43.0					4
+release	TinyASR fr-de	blood-stt	v0.1.0										102.8					4
+pause	TinyASR fr-de	transcribe.blood	v0.4.0										1.0					4
+pause	TinyASR fr-de	blood-stt	v0.1.0										1.2					4
+clean	Parakeet Unified EN 0.6B	transcribe.blood	v0.1.0 alpha		121.1			1.62	860		49	132				WER	53029	2620
+clean	Parakeet Unified EN 0.6B	transcribe.cpp	v0.6.0		117.3			1.62	860		54	126				WER	53029	2620
+cantonese	Qwen3-ASR 1.7B · Koelony HK	transcribe.blood	v0.1.0 alpha		28.2			3.84	6434		138	269				CER	167397	17400
+cantonese	Qwen3-ASR 1.7B · Koelony HK	transcribe.cpp	v0.6.0		22.9			3.84	6434		173	318				CER	167397	17400
+short	Qwen3-ASR 1.7B	transcribe.blood	v0.1.0 alpha		21.2			2.25	10		183	396				WER	444	35
+short	Qwen3-ASR 1.7B	transcribe.cpp	v0.6.0		17.9			2.25	10		219	455				WER	444	35
+short	Parakeet Unified EN 0.6B	transcribe.blood	57fe6d9		109.6						37	70						35
+short	Parakeet Unified EN 0.6B	transcribe.cpp	v0.6.0		80.2						48	116						35
+other	Qwen3-ASR 1.7B	transcribe.blood	v0.1.0 alpha		20.5			2.65	12		192	389				WER	452	33
+other	Qwen3-ASR 1.7B	transcribe.cpp	v0.6.0		16.6			2.65	12		247	476				WER	452	33
+earnings	Qwen3-ASR 1.7B	transcribe.blood	v0.1.0 alpha		27.9			7.06	61		720	1304				WER	864	18
+earnings	Qwen3-ASR 1.7B	transcribe.cpp	v0.6.0		24.2			7.06	61		820	1401				WER	864	18
+mixed	Qwen3-ASR 1.7B · Koelony HK	transcribe.blood	v0.1.0 alpha		23.8			4.85	43		166	309				MER	886	69
+mixed	Qwen3-ASR 1.7B · Koelony HK	transcribe.cpp	v0.6.0		20.0			4.85	43		198	353				MER	886	69
+hk	Qwen3-ASR 1.7B · Koelony HK	transcribe.blood	v0.1.0 alpha					5.78	1676							CER	28997	819
+hk	Qwen3-ASR 1.7B · Koelony HK	transcribe.cpp	v0.6.0					5.78	1676							CER	28997	819
+mce	Qwen3-ASR 1.7B · Koelony HK	transcribe.blood	v0.1.0 alpha					7.89	540							MER	6840	256
+mce	Qwen3-ASR 1.7B · Koelony HK	transcribe.cpp	v0.6.0					7.89	540							MER	6840	256
+voxpopuli	Parakeet Unified EN 0.6B	transcribe.blood	v0.1.0 alpha					5.76	2540							WER	44079	1842
+voxpopuli	Parakeet Unified EN 0.6B	transcribe.cpp	v0.6.0					5.76	2540							WER	44079	1842
+ami	Parakeet Unified EN 0.6B	transcribe.blood	v0.1.0 alpha					9.99	8958							WER	89648	12643
+ami	Parakeet Unified EN 0.6B	transcribe.cpp	v0.6.0					9.99	8958							WER	89648	12643
+calls	Parakeet Unified EN 0.6B	transcribe.blood	v0.1.0 alpha					11.31	5530							WER	48899	2741
+calls	Parakeet Unified EN 0.6B	transcribe.cpp	v0.6.0					11.31	5530							WER	48899	2741
+ls-other	Parakeet Unified EN 0.6B	transcribe.blood	v0.1.0 alpha					3.10	1640							WER	52884	2939
+ls-other	Parakeet Unified EN 0.6B	transcribe.cpp	v0.6.0					3.10	1640							WER	52884	2939
+short-live	Qwen3-ASR 1.7B	transcribe.blood	v0.1.0 alpha					2.25	10			202	93			WER	444	35
+short-live	Qwen3-ASR 1.7B	transcribe.cpp	v0.6.0					2.25	10			1136	350			WER	444	35
+short-live	Parakeet Unified EN 0.6B	transcribe.blood	57fe6d9									97	54					35
+short-live	Parakeet Unified EN 0.6B	transcribe.cpp	v0.6.0									147	62					35
+other-live	Qwen3-ASR 1.7B	transcribe.blood	v0.1.0 alpha					2.65	12			129	77			WER	452	33
+other-live	Qwen3-ASR 1.7B	transcribe.cpp	v0.6.0					2.65	12			724	354			WER	452	33
+earnings-live	Qwen3-ASR 1.7B	transcribe.blood	v0.1.0 alpha					7.06	61			601	293			WER	864	18
+earnings-live	Qwen3-ASR 1.7B	transcribe.cpp	v0.6.0					7.06	61			2190	1265			WER	864	18
+mixed-live	Qwen3-ASR 1.7B · Koelony HK	transcribe.blood	v0.1.0 alpha					4.85	43			137	79			MER	886	69
+mixed-live	Qwen3-ASR 1.7B · Koelony HK	transcribe.cpp	v0.6.0					4.85	43			505	234			MER	886	69

@@ -4,6 +4,10 @@
 
 From the project root, run [`python3 -B bench/results/medians.py`](medians.py) to recompute the full-file and live results. Add `--upgrade` to compare the two transcribe.blood versions or `--whispers` to recompute [paired speech speed and error rates](offline-sprint.md#speed-on-whisperedaudio) from [4,592 timed requests](whisperedAudio-0.4.0.tsv).
 
+The [website table](benchmarks.tsv) has one row per test, model and engine. Each row keeps the speed, memory and error rate of the same decoder mode. Blank cells mean no comparable measurement. The five-file set includes the three-file subset. `en100`, `en55`, `fr43` and `es40` identify [FLEURS samples](offline-sprint.md#accuracy) by language and clip count. Their error rates use the aggregate edit counts. The [FUTO file trials](files-acft-0.4.0.tsv) use separate weights. Qwen and Parakeet Unified results retain their earlier build IDs.
+
+After updating the table, run `python3 -B -m unittest discover -s bench/results` to check the scores and the links between the displayed metrics and their underlying trials.
+
 ## Earlier benchmarks
 
 We compared [transcribe.blood 0.1.0 alpha](#tested-package) with [transcribe.cpp v0.6.0](https://github.com/handy-computer/transcribe.cpp/tree/fcdf11ce393741db1bf7a84c9d3b6d74c6684866) on a 48 GB M4 Pro running macOS 27.3 on AC power. Both engines used Metal, the same Q8_0 weights in memory and identical 16 kHz audio. We ran one request at a time with voice activity detection off.

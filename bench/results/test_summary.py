@@ -10,7 +10,7 @@ from io import StringIO
 from pathlib import Path
 
 from collect import full_files, paired
-from medians import paired_speech, read
+from medians import file_results, live_results, paired_speech, read
 from summary import (
     base_qwen_trials,
     comparison,
@@ -23,6 +23,38 @@ from summary import (
 
 
 class SavedTrials(unittest.TestCase):
+    def test_benchmark_table_matches_the_downloadable_trials(self):
+        table = read("benchmarks.tsv")
+        cells = {(r["test"], r["model"], r["engine"]): r for r in table}
+        self.assertEqual(len(cells), len(table))
+        for r in table:
+            if r["errors"]:
+                self.assertEqual(r["error_pct"], f'{100 * int(r["errors"]) / int(r["reference_units"]):.2f}')
+            self.assertTrue(r["speed_x"] or r["error_pct"] or r["wait_ms"])
+
+        def check(test, model, engine, **fields):
+            name, version, *mode = engine.split()
+            r = cells[test, model, name]
+            self.assertEqual(r["version"], "v" + version.lstrip("v"))
+            self.assertEqual(r["mode"], " ".join(mode))
+            for key, value in fields.items():
+                self.assertEqual(r[key], str(value), (test, model, engine, key))
+
+        files = read("files-0.4.0.tsv") + read("files-acft-0.4.0.tsv")
+        for m, n, e, seconds, speed, errors, wer, peak in file_results(files):
+            if e.endswith("default") or (e.endswith("greedy") and "ACFT" not in m):
+                continue
+            check(f"files{n}", m, e, time_s=f"{seconds:.2f}", speed_x=f"{speed:.0f}",
+                  errors=errors, error_pct=f"{wer:.2f}", peak_mib=f"{peak:.0f}")
+        for m, style, e, seconds, speed, p50, p95, errors, wer, empty in paired_speech(read("whisperedAudio-0.4.0.tsv")):
+            check(style, m, e, time_s=f"{seconds:.2f}", speed_x=f"{speed:.1f}", errors=errors,
+                  error_pct=f"{wer:.2f}", median_ms=f"{p50:.1f}", p95_ms=f"{p95:.1f}", empty=empty)
+        for run, e, full, now, later, edits, wer in live_results(read("live-0.4.0.tsv")):
+            if run == "later" and "parity" not in e:
+                check("live", "TinyASR fr-de", e, wait_ms=f"{full:.2f}", edits_per_100=f"{edits:.2f}", error_pct=f"{wer:.2f}")
+                check("release", "TinyASR fr-de", e, wait_ms=f"{now:.1f}")
+                check("pause", "TinyASR fr-de", e, wait_ms=f"{later:.1f}")
+
     def test_paired_speech_includes_blank_responses_and_matches_inputs(self):
         rows = read("whisperedAudio-0.4.0.tsv")
         results = list(paired_speech(rows))
