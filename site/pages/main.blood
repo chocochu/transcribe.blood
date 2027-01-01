@@ -21,6 +21,8 @@ priv fn site(rows: [Benchmark]) -> bloody.Site {
         title: "transcribe.blood"
         title_template: "%s | transcribe.blood"
         description: ABOUT.clone()
+        image: "/share.png"
+        image_alt: "transcribe.blood — Speech to text, on your machine."
         theme
         head: r#"<script type="module" src="/browser.js" data-bd-page></script>"#
         content: "content"
