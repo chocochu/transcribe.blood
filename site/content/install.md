@@ -5,32 +5,32 @@ searchTitle: Install | transcribe.blood
 icon: download
 ---
 
-Run transcribe.blood on Apple Silicon (macOS 15+, Metal 3.2), Linux `x86_64` (NVIDIA CUDA 7.5+ or CPU) or Windows `x86_64` (CPU: TinyASR and Silero VAD). It’s [MIT licensed](/licenses/transcribe.blood-LICENSE.txt).
+Run transcribe.blood on Apple Silicon (macOS 15+, Metal 3.2), Linux `x86_64` (NVIDIA CUDA 7.5+ or CPU) or Windows `x86_64` (TinyASR and Silero VAD on CPU).It’s [MIT licensed](/licenses/transcribe.blood-LICENSE.txt).
 
 ## Get the CLI [#setup]
 
-On macOS or Linux, install the CLI with curl or [Homebrew](https://brew.sh/). Models download separately on first use.
+Choose [Homebrew](https://brew.sh/) or curl on macOS and Linux. On Windows, use WinGet or [Scoop](https://scoop.sh/).
 
-```sh title="curl"
-curl -fsSL https://transcribe-blood.chocology.dev/install.sh | sh
-```
-
-The [installer](https://transcribe-blood.chocology.dev/install.sh) verifies the release checksum and installs `transcribe` in `~/.local/bin`. Follow the printed `PATH` instructions if needed. Run it again to update.
-
-```sh title="Homebrew"
+```sh tab="Homebrew" tab-group="install"
 brew install chocochu/tap/transcribe-blood
 ```
-
-The [transcribe.blood v0.4.0 release](https://github.com/chocochu/transcribe.blood/releases/tag/v0.4.0) includes the Windows CLI, C SDKs and full packages for all three platforms.
-
-:::details[Windows (Scoop / WinGet)]{#windows}
-Download the [Windows v0.4.0 ZIP](https://github.com/chocochu/transcribe.blood/releases/download/v0.4.0/transcribe-blood-0.4.0-x86_64-windows.zip) or use [Scoop](https://scoop.sh/) or [WinGet](https://learn.microsoft.com/windows/package-manager/winget/). The Windows CLI runs TinyASR and Silero VAD on CPU.
-
-```sh
+```sh tab="curl"
+curl -fsSL https://transcribe-blood.chocology.dev/install.sh | sh
+```
+```sh tab="WinGet"
+winget install chocochu.transcribe-blood
+```
+```sh tab="Scoop"
 scoop bucket add transcribe-blood https://github.com/chocochu/transcribe.blood
 scoop install transcribe-blood
-# or: winget install chocochu.transcribe-blood
 ```
+
+The [curl installer](https://transcribe-blood.chocology.dev/install.sh) verifies the release checksum and installs `transcribe` in `~/.local/bin`. Follow the printed `PATH` instructions if needed. Run it again to update.
+
+The [v0.4.0 release](https://github.com/chocochu/transcribe.blood/releases/tag/v0.4.0) includes full packages for all three platforms and the C SDKs.
+
+:::details[Windows ZIP]{#windows}
+Download the [Windows v0.4.0 ZIP](https://github.com/chocochu/transcribe.blood/releases/download/v0.4.0/transcribe-blood-0.4.0-x86_64-windows.zip). The Windows CLI runs TinyASR and Silero VAD on CPU.
 :::
 
 :::details[Build from source]{#build}
@@ -72,14 +72,16 @@ shasum -a 256 -c "$archive.sha256" &&
 
 Stop on any error. Keep the CLI, library, `lib/` links and headers together.
 
-A checksum verifies the contents. Only use an archive and checksum from a source you trust.
+:::warning[Check the source]
+Use an archive and checksum from a source you trust.
+:::
 :::
 
 ## Choose a model [#model]
 
 Start with `parakeet` for English (731 MB). Use `qwen` for automatic language detection or `qwen-hk` for Cantonese mixed with English (2.19 GB each). `cohere-nano` is fast in 14 languages (528 MB), and [TinyASR](/cli/#models) is the smallest download (33–41 MB).
 
-The first run downloads your chosen model from Hugging Face and verifies its SHA-256 checksum. Later runs work offline. Your audio stays on your Mac.
+The first run downloads your chosen model from Hugging Face and verifies its SHA-256 checksum. Later runs work offline. Your audio stays on your device.
 
 :::details[Manage model downloads]{#downloads}
 Check download sizes and see which models are installed.
@@ -127,24 +129,46 @@ Qwen requests a new preview every 400 ms. Unified uses 160 ms chunks with 160 ms
 
 ## Transcribe a WAV [#transcribe]
 
-Use a 16 kHz mono `english.wav` or [save the English demo](/voices/english.mp3) as `english.mp3` and convert it in the same directory.
+:::steps
+### Prepare the file
 
-```sh
+Use your own 16 kHz mono `english.wav`, or save the [English sample](/voices/english.mp3) as `english.mp3` and convert it.
+
+```sh tab="macOS"
 afconvert -f WAVE -d LEI16@16000 -c 1 english.mp3 english.wav
 ```
-
-On Linux or Windows, convert with `ffmpeg -i english.mp3 -ar 16000 -ac 1 -c:a pcm_s16le english.wav`.
-
-Run once as a file, then at speaking speed with `--live` (on CPU-only Linux or Windows, use `transcribe -m tinyasr-en-es-it-pt -l en english.wav`).
-
-```sh
-transcribe -m parakeet english.wav
-transcribe -m parakeet --live english.wav
+```sh tab="FFmpeg"
+ffmpeg -i english.mp3 -ar 16000 -ac 1 -c:a pcm_s16le english.wav
 ```
+
+### Run the model
+
+Parakeet uses Metal or CUDA. Use TinyASR on a CPU.
+
+```sh tab="Parakeet"
+transcribe -m parakeet english.wav
+```
+```sh tab="TinyASR"
+transcribe -m tinyasr-en-es-it-pt -l en english.wav
+```
+
+With the sample, Parakeet prints the following transcript.
 
 > We’ll be quite comfortable here, I told Conseil.
 
-Final text goes to stdout. `--live` also sends partial results to stderr. The CLI never opens your mic. For the earlier file decoder or TinyASR dictation behavior, add [--parity](/cli/#flags). [What changed in v0.4.0?](/benchmarks/0.4.0/)
+### Try live dictation
+
+Replay the same audio at speaking speed. The CLI reads the file without opening your microphone.
+
+```sh tab="Parakeet"
+transcribe -m parakeet --live english.wav
+```
+```sh tab="TinyASR"
+transcribe -m tinyasr-en-es-it-pt -l en --live english.wav
+```
+
+Final text goes to stdout. `--live` also sends partial results to stderr. For the earlier file decoder or TinyASR dictation behavior, add [--parity](/cli/#flags). [What changed in v0.4.0?](/benchmarks/0.4.0/)
+:::
 
 ### Transcribe with multilingual Qwen3-ASR [#qwen]
 
@@ -177,7 +201,7 @@ Silero runs on the CPU. If it detects speech, the engine transcribes the entire 
 
 ### Switch a transcribe.cpp v0.6.0 app [#swap]
 
-Exports all 171 public C symbols (`arm64`). Keep your original app and settings intact; test the same GGUF and audio before and after.
+The library exports all 171 public C symbols (`arm64`). Keep your original app and settings intact. Test with the same GGUF and audio before and after.
 
 #### Python
 

@@ -13,11 +13,5 @@ Package {
             source: .Git { url: "https://github.com/madster456/bloody.git", tag: "v0.3.3", path: "packages/ui" }
             caps: [.Clock, .Env, .Fs, .Net, .Process, .Stdio]
         }
-        Dep {
-            name: "web"
-            source: .Git { url: "https://github.com/anomalyco/blood-web.git", rev: "7455e0ebf55a8fe4691380ed100dc1eef2054687", path: "pkg/web" }
-            caps: []
-        }
-        Dep { name: "replay", caps: [], allow_ffi: true }
     ]
 }

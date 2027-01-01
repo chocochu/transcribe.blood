@@ -1,5 +1,5 @@
-/// SerumUI's data grid, copied from https://github.com/rishabhx29/serumui at f3f95c4 (MIT) and
-/// changed here. The comment at the top of data_grid.blood lists the changes.
+/// Data grid, tabs, badge and empty state adapted from SerumUI f3f95c4 (MIT).
+/// https://github.com/rishabhx29/serumui
 Package {
     name: "serumui"
     caps: []

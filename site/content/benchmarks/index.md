@@ -8,7 +8,7 @@ image: /benchmarks/whisper-base-en.png
 imageAlt: Whisper base.en on an Apple M4 Pro. For 23 min 52 s of English, transcribe.blood v0.4.0 took 1.58 s, blood-stt v0.1.0 took 1.99 s and whisper.blood v2 took 2.32 s.
 ---
 
-::benchmarks
+::ui[benchmarks]{height=662 title="Compare engines" nosource}
 
 WER is word error rate. A dash means we have no comparable run. [Every result as plain tables](/benchmarks/results/) also has the test methods, all measurements of each run and a smaller LibriSpeech test. [Download the results (TSV)](/data/benchmarks.tsv).
 

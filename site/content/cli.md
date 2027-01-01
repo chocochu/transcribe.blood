@@ -14,12 +14,16 @@ transcribe -m <MODEL> [-l <CODE>] [--live] [--parity] [--vad <VAD_GGUF>] <FILE.w
 transcribe models <list | pull <NAME> | remove <NAME>>
 ```
 
-Common invocations:
-
-```sh
+```sh tab="English"
 transcribe -m parakeet english.wav
+```
+```sh tab="Multilingual"
 transcribe -m qwen english.wav
+```
+```sh tab="Cantonese"
 transcribe -m qwen-hk -l yue recording.wav
+```
+```sh tab="Live with VAD"
 transcribe -m parakeet --live --vad vad.gguf english.wav
 ```
 
@@ -70,7 +74,7 @@ TinyASR sizes include the 1 MB Silero voice detector it needs. Passing a local G
 
 ## Audio input [#audio]
 
-The CLI requires a non-empty 16 kHz, 1-channel (mono) PCM WAV file. Stereo files and other sample rates are rejected rather than implicitly resampled or downmixed.
+The CLI requires a non-empty 16 kHz, 1-channel (mono) PCM WAV file. Convert stereo audio or other sample rates before transcription.
 
 Convert MP3, M4A, AAC or stereo WAV with macOS’s built-in `afconvert` (no extra install):
 
@@ -106,10 +110,15 @@ Silero suppresses silence and desk noise, but can reject very short or quiet rep
 
 ## Streams, exit codes & scripting [#scripting]
 
-| Channel / code | Meaning |
+:::compare
+::side[stdout]
+The final transcript followed by a newline. Model management commands print a table, a path or the removal status.
+::side[stderr]
+Live drafts, download and verification progress, and error messages.
+:::
+
+| Exit code | Meaning |
 | --- | --- |
-| `stdout`<small>Data</small> | Final transcript followed by a newline (`models` commands write tables, paths or removal status). |
-| `stderr`<small>Diagnostics</small> | Live partial drafts (`--live`), download/SHA-256 progress and `transcribe: ...` error messages. |
 | Exit `0`<small>Success</small> | Transcription or model command completed cleanly. |
 | Exit `1`<small>Error</small> | Invalid WAV format, missing file, `--vad` without `--live`, SHA-256 mismatch or inference failure. |
 | Exit `130`<small>Cancelled</small> | Interrupted by `SIGINT` (`Ctrl-C`); in-progress model downloads discard their staging file. |

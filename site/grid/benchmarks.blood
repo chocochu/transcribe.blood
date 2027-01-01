@@ -59,10 +59,10 @@ fn metric_name(metric: Metric) -> str {
 
 fn metric_hint(metric: Metric) -> str {
     match metric {
-        .Speed => "Audio length divided by processing time. Higher is faster, best in bold."
-        .Error => "Errors per 100 reference words. Lower is better, best in bold."
-        .Memory => "Largest footprint of one process, with Metal. Lower is better, best in bold."
-        .Wait => "Median time from release to final text. Lower is faster, best in bold."
+        .Speed => "Audio length ÷ processing time. Higher is faster."
+        .Error => "Errors per 100 reference units. Lower is better."
+        .Memory => "Peak footprint including Metal. Lower is better."
+        .Wait => "Time from release to final text. Lower is faster."
     }
 }
 
@@ -105,42 +105,35 @@ fn colors(theme: ui.tokens.Theme) -> serumui.Palette {
         .Dark => serumui.Palette {
             bg: c(0x0d0d0du32), sunken: c(0x141414u32), surface: c(0x141414u32), raised: c(0x1e1e1eu32), overlay: c(0x1e1e1eu32)
             selected: c(0x2b2b2bu32), border: c(0x303030u32), subtle: c(0x303030u32), text: c(0xedededu32), muted: c(0xa3a3a3u32)
-            faint: c(0x8c8c8cu32), accent: c(0xff5a5fu32), ..base
+            faint: c(0x8c8c8cu32), accent: c(0xff6944u32), ..base
         }
         .Light => serumui.Palette {
             bg: c(0xffffffu32), sunken: c(0xffffffu32), surface: c(0xffffffu32), raised: c(0xf4f4f4u32), overlay: c(0xf4f4f4u32)
             selected: c(0xe8e8e8u32), border: c(0xdcdcdcu32), subtle: c(0xdcdcdcu32), text: c(0x141414u32), muted: c(0x575757u32)
-            faint: c(0x646464u32), accent: c(0xd3001fu32), ..base
+            faint: c(0x646464u32), accent: c(0xb62d12u32), ..base
         }
     }
 }
 
 pub fn draw(s: Model, mut v: ui.View<Msg>) {
     let p = colors(s.theme)
-    let narrow = v.width() < NARROW
-    let hint = v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: .Some(p.muted), text_align: .Some(if narrow { .Left } else { .Right }) })
+    let width = v.width()
+    let narrow = width < NARROW
+    let small = width < 790.0
+    let hint = v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: .Some(p.muted), text_align: .Some(if small { .Left } else { .Right }) })
     v.col("page", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
         v.row("metrics", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 }, gap: 4.0, align: .Center }) { mut v =>
-            for i in 0..METRICS.len() {
-                let on = METRICS[i] == s.metric
-                let tab = v.style(ui.Style {
-                    bg: .Some(if on { p.selected } else { p.surface })
-                    hover_bg: .Some(p.selected)
-                    radius: 6.0
-                    color: .Some(if on { p.text } else { p.muted })
-                    font: ui.Font.sized(13.0, if on { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR })
-                    // A button is measured with equal letters, and is wider than words such as “Error rate”.
-                    text_align: .Some(.Center)
-                    pad: ui.Insets.xy(if narrow { 7.0 } else { 12.0 }, 6.0)
-                })
-                v.button_box("metric-$i", metric_name(METRICS[i]), .Hug, .Fill, tab, Msg.Show { metric: METRICS[i] })
-                v.describe_radio(on)
+            let selected = for i in 0..METRICS.len() { if METRICS[i] == s.metric { break i } } else { 0u64 }
+            let labels = if narrow { ["Speed", "Error", "Memory", "Live wait"] } else {
+                ["Speed", "Error rate", "Peak memory", "Live wait"]
             }
-            if !narrow {
+            serumui.components.tabs(mut v, "choose", labels, selected, if narrow { width } else { 382.0 }, p,
+                |i| Msg.Show { metric: METRICS[i] })
+            if !small {
                 v.text_box("hint", metric_hint(s.metric), .Fill, .Fixed { pt: 20.0 }, hint)
             }
         }
-        if narrow { v.text_box("hint", metric_hint(s.metric), .Fill, .Fixed { pt: 34.0 }, hint) }
+        if small { v.text_box("hint", metric_hint(s.metric), .Fill, .Fixed { pt: 34.0 }, hint) }
         serumui.components.data_grid(
             mut v, "results", columns(s.runs, s.metric, narrow), grid_rows(s.runs, s.metric, narrow),
             if narrow { s.narrow } else { s.grid }, p, |action| Msg.Grid { narrow, action: action.clone() },

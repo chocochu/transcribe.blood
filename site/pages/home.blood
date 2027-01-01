@@ -1,194 +1,87 @@
-/// The home page: the recorded dictation, how fast it is, how to start, and a live correction.
 namespace pages
 
-priv const LIBRI: str = "[LibriSpeech]($LIBRISPEECH)"
-
-/// The rows of the speed table. `main` keeps them in the site's `speed` variable, since a route is drawn
-/// from the site alone.
-priv fn speed_rows(rows: [Benchmark]) -> str {
-    let out = ""
+/// The homepage uses the same measured run as the downloadable comparison.
+priv fn featured_result(rows: [Benchmark]) -> Vec<bloody.Attr> {
     for r in rows {
-        if r.sample_id != "files3" || r.model != "Whisper base.en" { continue }
-        let mode = if r.mode.is_empty() { r.version.clone() } else { "${r.version} · ${r.mode}" }
-        // The fastest one, at about 900×, fills its cell.
-        let share = (std.num.parse_f64(r.speed) catch { _ => 0.0 }) / 9.5
-        out.push("| ${r.engine} <small>$mode</small> | ${r.speed}× <i class=\"meter\" style=\"--v:${std.text.fmt_f64_fixed(share, 1)}%\"></i> | ${r.elapsed} s | ${r.error_rate}% <small>${r.errors} errors</small> |\n")
+        if r.sample_id == "files3" && r.model == "Whisper base.en" && r.engine == "transcribe.blood" {
+            assert r.version == "v$VERSION"
+            return [
+                bloody.Attr { name: "speed", value: r.speed.clone() }
+                bloody.Attr { name: "time", value: r.elapsed.clone() }
+                bloody.Attr { name: "wer", value: r.error_rate.clone() }
+            ]
+        }
     }
-    out
+    []
 }
 
-/// What the page says between its two demos, in Markdown, for the page and for programs.
-priv fn speed_text(site: bloody.Site) -> str {
-    let rows = ""
-    for v in site.vars { if v.name == "speed" { rows = v.value.clone() } }
-    """
-## Speed & memory on M4 Pro
-
-:::tabs
-::tab[Transcription]
-With Whisper `base.en`, [transcribe.blood v$VERSION](/install/#setup) transcribed 23&nbsp;min 52&nbsp;s of $LIBRI audio in 1.58&nbsp;s. That’s 905× real time.
-
-| Engine | Speed <small>vs real time</small> | Time <small>Median</small> | WER <small>Word error</small> |
-| --- | --- | --- | --- |
-$rows
-Median of five rounds including startup, on 4,010 words. [Compare models and recordings](/benchmarks/results/#test-files3)
-
-::tab[Dictation]
-How long after you release the button does the final text appear? We replayed French [FLEURS]($FLEURS) clips with TinyASR at speaking speed.
-
-| Median result <small>Lower is better</small> | transcribe.blood <small>v$VERSION</small> | blood-stt <small>v0.1.0</small> |
-| --- | --- | --- |
-| At the last sound <small>4 clips</small> | 43.0 ms | 102.8 ms |
-| After 300 ms of silence <small>Same 4 clips</small> | 1.0 ms | 1.2 ms |
-| At the end of the clip <small>12 full clips</small> | 1.23 ms | 1.07 ms |
-| Preview edits <small>Per 100 characters</small> | 2.09 | 3.18 |
-| Word error rate <small>374 reference words</small> | 8.82% | 9.63% |
-
-Use `--live --parity` for the earlier behavior. [TinyASR trials](/benchmarks/results/#tinyasr-live) · [Earlier Qwen and Parakeet tests](/benchmarks/earlier/#dictation)
-
-::tab[Memory]
-How much memory does one transcription use? We measured the peak physical footprint across five $LIBRI files, including Metal allocations.
-
-| Peak footprint <small>Lower is better</small> | transcribe.blood <small>v$VERSION</small> | blood-stt <small>v0.1.0</small> |
-| --- | --- | --- |
-| Whisper base.en <small>Metal</small> | 373 MiB | 580 MiB |
-| Whisper small.en <small>Metal</small> | 689 MiB | 1,292 MiB |
-| TinyASR <small>CPU</small> | 657 MiB | 564 MiB |
-
-[Compare memory across engines](/benchmarks/?metric=memory) · [Earlier binary sizes](/benchmarks/earlier/#footprint)
-:::
-
-[All benchmarks](/benchmarks/)
-
-"""
-}
-
-priv fn usage_text() -> str {
-    let take = replay.unified()
-    let live = ""
-    for guess in take.guesses { live.push("${guess.text}\n") }
-    live.push(take.text)
-    """
-## Try it locally
-
-```sh title="Homebrew · v$VERSION"
+priv const INSTALL: str = """
+```sh tab="Homebrew" tab-group="install"
 brew install chocochu/tap/transcribe-blood
 ```
-
-[Install with curl or another method](/install/) · [What changed in v$VERSION?](/benchmarks/$VERSION/) · [Release notes and downloads]($REPOSITORY/releases/tag/v$VERSION)
-
-:::tabs
-::tab[File]
-Transcribe the [English demo](/install/#transcribe) or your own 16 kHz mono WAV with Parakeet.
-
-```sh
-transcribe -m parakeet english.wav
+```sh tab="curl"
+curl -fsSL https://transcribe-blood.chocology.dev/install.sh | sh
 ```
-
-```text title="Output"
-${take.text}
+```sh tab="WinGet"
+winget install chocochu.transcribe-blood
 ```
-::tab[Live]
-[Replay a WAV](/install/#transcribe) at speaking speed. Partial results go to stderr and final text to stdout.
-
-```sh
-transcribe -m parakeet --live english.wav
-```
-
-```text title="Output"
-$live
-```
-::tab[Switch]
-[Check the v0.6.0 Python binding](/install/#swap), switch for one run, then [roll back](/install/#rollback).
-
-```sh
-TRANSCRIBE_LIBRARY="$$lib" python3 app.py
-python3 app.py
-```
-::tab[Blood]
-Feed frames to a [Blood session](/install/#embed). Each update replaces the last.
-
-```blood
-let _ = session.begin("auto", .Live)?
-for frame in frames {
-    session.feed(frame)?
-    if session.poll()? is .Some(update) {
-        show(update.text)
-    }
-}
-let result = session.finish(tail)?
-show(result.text)
-```
-:::
-
-The first run downloads and verifies your model. Later runs work offline. Try [qwen](/install/#qwen) for multilingual audio, [qwen-hk](/install/#cantonese) for Cantonese and English, [another model](/cli/#models), or read the [CLI guide](/cli/).
-
 """
+
+priv const GUIDES: str = """
+:::cards{cols=3}
+::card[Get started](/install/){icon=download}
+Install the CLI, choose a model and transcribe your first file.
+::card[CLI reference](/cli/){icon=terminal}
+Stream live text, choose a language or skip silence.
+::card[Benchmarks](/benchmarks/){icon=zap}
+Compare speed, accuracy and memory across five engines.
+:::
+"""
+
+priv fn prose(site: bloody.Site, source: str) -> str {
+    bloody.markdown.render(source, bloody.markdown.Options {
+        vars: site.vars.clone(), components: site.all_components()
+    }).html
 }
 
-/// The home page for search and for programs.
 priv fn home_text(site: bloody.Site, _: bloody.Source) -> str {
-    "Live dictation and file transcription. Built in Blood and Metal for Apple Silicon.\n\n${speed_text(site)}${usage_text()}"
-}
+    assert site.vars.len() == 3
+    """
+# transcribe.blood v$VERSION
 
-priv fn prose(site: bloody.Site, text: str) -> str {
-    bloody.markdown.render(text, bloody.markdown.Options { components: site.all_components() }).html
-}
+$ABOUT
 
-/// The name across the foot of the page, each letter as loud as it likes. Widths follow the font.
-priv fn wordmark() -> str {
-    let name = "transcribe.blood"
-    let widths: [u32; 16] = [57, 51, 69, 72, 69, 72, 51, 30, 78, 74, 29, 78, 30, 76, 76, 78]
-    let heights: [u32; 16] = [7, 9, 13, 17, 15, 11, 9, 13, 17, 13, 13, 15, 17, 13, 11, 15]
-    web.render_html({ v =>
-        v.div(web.Attrs { class: "wrap voice wordmark", decorative: true }) { v =>
-            for i in 0..name.len() {
-                v.el("svg") { v =>
-                    v.attr("style", "--w:${widths[i]};--n:${heights[i]}")
-                    replay.stretched<()>(mut v, name[i..i + 1].clone())
-                }
-            }
-        }
-    })
-}
+$INSTALL
 
-priv fn player(scrub: bool) -> str {
-    web.render_html({ v =>
-        v.mount(
-            replay.app().with(replay.Props { clip: if scrub { "" } else { "/voices/english.mp3" }, scrub }),
-            web.MountOptions { src: "/player/replay.wasm", class: if scrub { "revision" } else { "demo" } },
-        )
-    })
+[Whisper base.en on an M4 Pro](/benchmarks/results/#test-files3) ran at ${site.vars[0].value}× real time. The median time for 23 min 52 s of audio was ${site.vars[1].value} s, with a ${site.vars[2].value}% word error rate.
+
+$GUIDES
+"""
 }
 
 pub fn home(site: bloody.Site, _: bloody.Source) -> str {
+    assert site.vars.len() == 3
+    let speed = site.vars[0].value
+    let elapsed = site.vars[1].value
+    let wer = site.vars[2].value
     """
-<style>$HOME_STYLE</style>
-<div class="home" data-bd-load>
-<section class="hero">
-<div class="wrap hero-top">
-<h1>Speech to text,<br>right on your Mac<span>.</span></h1>
-<p>Live dictation and file transcription.<br>Built in Blood and Metal for Apple Silicon.</p>
+<div class="launch" data-bd-load>
+  <section aria-labelledby="intro" class="intro">
+    <div class="pitch">
+      <a class="release" href="/benchmarks/$VERSION/">v$VERSION · What’s new ${bloody.icon("arrow-right")}</a>
+      <h1 id="intro">Speech to text.<br>On your device.</h1>
+      <p>Transcribe recordings and stream live dictation. Run the open-source CLI or embed the library in your app.</p>
+      <div class="bd-prose">${prose(site, INSTALL)}</div>
+      <p class="platforms">macOS · Linux · Windows</p>
+    </div>
+    <a class="proof" href="/benchmarks/results/#test-files3" aria-label="Read the Whisper base.en benchmark on an Apple M4 Pro">
+      <span class="proof-title">Whisper base.en <span>Apple M4 Pro</span></span>
+      <span class="proof-value"><strong>${speed}×</strong> real time</span>
+      <span class="proof-note">23 min 52 s of speech in ${elapsed} s</span>
+      <span class="proof-footer">${wer}% word error rate <span>View test ${bloody.icon("arrow-up-right")}</span></span>
+    </a>
+  </section>
+  <nav class="bd-prose" aria-label="Documentation">${prose(site, GUIDES)}</nav>
 </div>
-${player(false)}
-</section>
-<div class="wrap overview">
-<section class="bd-prose">${prose(site, speed_text(site))}</section>
-<section class="bd-prose">${prose(site, usage_text())}</section>
-</div>
-<section class="wrap run">
-<div class="bd-prose">
-<h2>A live correction</h2>
-<p class="change"><s>Will be</s> <span aria-hidden="true">→</span> We’ll be</p>
-<p>Drag the slider past 2.165 seconds. As the speaker continues, Qwen changes “Will be” to “We’ll be”. You can use the arrows to step through each update.</p>
-<p>A <a href="/install/#live">live session</a> sends the full text on each update. Replace the current draft and wait for the final result before inserting it into another app.</p>
-</div>
-${player(true)}
-</section>
-${wordmark()}
-</div>
-<script type="module" src="/player/blood-audio.min.js"></script>
-<script type="module" src="/player/blood-boot.min.js"></script>
-
 """
 }

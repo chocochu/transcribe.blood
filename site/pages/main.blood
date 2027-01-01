@@ -1,46 +1,49 @@
-/// The website of transcribe.blood, a Bloody site. Run through build.sh and dev.sh. The pages are in
-/// content/, except the home page (home.blood) and the one with all results (results.blood).
+/// Bloody owns navigation, search, documentation, live views and static output.
 namespace pages
 
 priv const VERSION: str = "0.4.0"
 priv const REPOSITORY: str = "https://github.com/chocochu/transcribe.blood"
-priv const ABOUT: str = "Run Qwen3-ASR, Parakeet, Cohere Transcribe 2, Whisper and TinyASR locally on Apple Silicon. An MIT-licensed speech recognition engine for live dictation and file transcription."
+priv const ABOUT: str = "Transcribe recordings or stream dictation on your own machine. An open-source CLI and library for macOS, Linux and Windows."
 
-priv const LOGO: str = r##"<svg width="22" height="22" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#e81728"/><g fill="#0a080a"><rect x="9" y="26" width="8" height="12" rx="4"/><rect x="41" y="12" width="8" height="12" rx="4"/><rect x="41" y="26" width="8" height="12" rx="4"/><rect x="41" y="40" width="8" height="12" rx="4"/><rect x="51" y="26" width="8" height="12" rx="4"/></g><g fill="#fff"><rect x="20" y="19" width="8" height="12" rx="4"/><rect x="20" y="33" width="8" height="12" rx="4"/><rect x="30" y="12" width="8" height="12" rx="4"/><rect x="30" y="26" width="8" height="12" rx="4"/><rect x="30" y="40" width="8" height="12" rx="4"/></g></svg>"##
+/// A plain Markdown export should link to the numbers instead of embedding the UI source.
+priv fn grid_text(_: bloody.Props) -> str { "[All benchmark results](/benchmarks/results/)" }
 
-priv fn site(rows: [Benchmark]) -> bloody.Site {
+priv fn site(rows: [Benchmark]) -> bloody.Site needs { std.sys.Fs } {
     let theme = bloody.ui.with(bloody.ui.Options {
-        sans: bloody.ui.Face { name: "Special Gothic", file: "/fonts/special-gothic.woff2" }
+        layout: .Notebook
         radius: .Small
+        neutral: .Warm
+        accent: "light-dark(#b63519, #ff8768)"
+        accent_fill: "#be381a"
     })
-    theme.script.push(bloody.ui.in_place(TABLE_SCRIPT))
+    for component in mut theme.components {
+        if component.name == "ui" { component.markdown = .Some(grid_text) }
+    }
+    theme.script.push(bloody.ui.in_place(BOOKMARKS))
     bloody.Site {
         title: "transcribe.blood"
         title_template: "%s | transcribe.blood"
         description: ABOUT.clone()
         theme
         content: "content"
+        ui: "grid"
         base_url: ""
         trailing_slash: true
-        image: "/share.png"
-        image_alt: "transcribe.blood. Speech to text, right on your Mac. An English transcript follows the shape of the audio waveform."
-        cards: bloody.Cards { on: false }
-        logo: LOGO.clone()
+        logo: std.sys.Fs.read_text("public/favicon.svg") catch { _ => "" }
         favicon: ["/favicon.svg"]
         github: REPOSITORY.clone()
         links: [
             bloody.Link { text: "CLI", url: "/cli", on: .Home }
             bloody.Link { text: "Benchmarks", url: "/benchmarks", on: .Home }
-            bloody.Link { text: "Install", url: "/install", button: true, on: .Home }
+            bloody.Link { text: "Get started", url: "/install", button: true, on: .Home }
         ]
-        footer_html: "<a href=\"/licenses/transcribe.blood-LICENSE.txt\">MIT licensed</a>. Built with <a href=\"https://blood-lang.org/\">Blood</a>, <a href=\"https://bloodydocs.com/\">Bloody</a> and <a href=\"https://serumui.pages.dev/\">SerumUI</a>. <a href=\"/credits/\">Credits and licenses</a>"
+        footer_html: "<a href=\"/credits/\">Credits and licenses</a> · <a href=\"$REPOSITORY/releases/tag/v$VERSION\">v$VERSION</a>"
         style: STYLE.clone()
-        vars: [bloody.Attr { name: "speed", value: speed_rows(rows) }]
-        components: [bloody.Component { name: "benchmarks", render: benchmark_table, markdown: .Some(benchmark_link) }]
+        vars: featured_result(rows)
         files: [bloody.File { path: "benchmarks/results.md", text: results_page(rows) }]
         routes: [bloody.Route {
             url: "/"
-            search_title: "transcribe.blood | Fast local speech to text for Mac"
+            search_title: "transcribe.blood | Local speech to text"
             description: ABOUT.clone()
             render: home
             markdown: .Some(home_text)
@@ -55,7 +58,15 @@ pub fn main() -> u8 needs { bloody.System } {
         return 1
     }
     let whole = site(benchmark_data(input))
-    // Set for a published build. Without it there are no canonical addresses and no sitemap.
     whole.origin = std.sys.Env.var("SITE_ORIGIN") ?? ""
     bloody.run(whole)
 }
+
+/// Preserve links into the former combined results page.
+priv const BOOKMARKS: str = r#"(function () {
+  if (location.pathname !== '/benchmarks/' && location.pathname !== '/benchmarks') return;
+  var url = new URL(location.href), id = url.hash.slice(1);
+  if (url.searchParams.get('dataset') === 'files3') id = 'test-files3';
+  if (/^(test-|english-files$|tinyasr-live$)/.test(id)) location.replace('/benchmarks/results/#' + id);
+  else if (id && !/^(archive|compare|memory)$/.test(id) && !document.getElementById(id)) location.replace('/benchmarks/earlier/#' + id);
+})();"#

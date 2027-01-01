@@ -1787,7 +1787,7 @@ pub fn data_grid<Msg>(
                     ui.FieldSpec { w: .Fill, h: .Fixed { pt: 32.0 }, style: query_sid },
                     |move text| on_action(.Query { text }),
                 )
-                v.text("visible", if normalized.selection is .None { "${visible_count} rows" } else { "${visible_count} rows  ·  ${normalized.selected.len()} selected" }, muted_sid)
+                badge(mut v, "visible", if normalized.selection is .None { "${visible_count} rows" } else { "${visible_count} rows  ·  ${normalized.selected.len()} selected" }, p)
                 if normalized.panels || normalized.export {
                     v.row("toolbar-actions", ui.Box {
                         w: .Fill
@@ -1824,7 +1824,7 @@ pub fn data_grid<Msg>(
                     |move text| on_action(.Query { text }),
                 )
                 v.spacer("toolbar-grow", .Fill, .Fill)
-                v.text("visible", if normalized.selection is .None { "${visible_count} rows" } else { "${visible_count} rows  ·  ${normalized.selected.len()} selected" }, muted_sid)
+                badge(mut v, "visible", if normalized.selection is .None { "${visible_count} rows" } else { "${visible_count} rows  ·  ${normalized.selected.len()} selected" }, p)
                 if normalized.query.len() > 0u64 {
                     grid_button(mut v, "clear", "Clear", true, p, on_action(.ClearFilters))
                 }
@@ -1874,13 +1874,8 @@ pub fn data_grid<Msg>(
         v.scroll("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.col("table", ui.Box { w: .Fill, h: .Hug }) { mut v =>
                 if page.len() == 0u64 {
-                    v.text_box(
-                        "empty",
-                        "No matching rows",
-                        .Fill,
-                        .Fixed { pt: 96.0 },
-                        muted_sid,
-                    )
+                    empty_state(mut v, "empty", "No matching results", "Try another model or dataset.", p,
+                        on_action(.ClearFilters), "Clear filters")
                 } else {
                     for i in 0..page.len() {
                         grid_draw_row(

@@ -1,19 +1,18 @@
 ---
 title: Credits and licenses
-description: What transcribe.blood’s website is made of, and the recording in its demos.
+description: The projects and recordings behind transcribe.blood.
 ---
 
-transcribe.blood is [MIT licensed](/licenses/transcribe.blood-LICENSE.txt).
+[transcribe.blood](/) is available under the [MIT license](/licenses/transcribe.blood-LICENSE.txt).
 
-## The recording
+## Website
 
-Both demos on the [home page](/) replay a single M4 Pro run per model on the same English recording. We trimmed and resampled [LibriSpeech test-clean](https://www.openslr.org/12/) `8463-294828-0034` and encoded it as MP3. Read by Michele Fry (© 2014 Vassil Panayotov, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)).
+- [Bloody](https://bloodydocs.com/) supplies the documentation, navigation and live view host. [MIT license](/licenses/bloody-LICENSE.txt)
+- [SerumUI](https://serumui.pages.dev/site/#/components/) supplies the data grid, tabs, badges and empty state. [MIT license](/licenses/serumui-LICENSE.txt)
+- [Blood](https://blood-lang.org/) runs the view in the browser. [MIT license](/licenses/blood-LICENSE.txt)
 
-## The website
+## Sample recording
 
-- [Bloody](https://bloodydocs.com/) builds the pages, and [blood-web](https://github.com/anomalyco/blood-web) ([MIT](/licenses/blood-web-LICENSE.txt)) runs the demos.
-- The benchmark table is the data grid of [SerumUI](https://serumui.pages.dev/) ([MIT](/licenses/serumui-LICENSE.txt)), drawn by [Blood’s](https://blood-lang.org/) UI library ([MIT](/licenses/blood-LICENSE.txt)) in a frame from Bloody ([MIT](/licenses/bloody-LICENSE.txt)).
-- The design of the demos draws on [llama.blood](https://github.com/Heman10x-NGU/llama.blood/tree/43d65dd4480de96d230c98014667d6a70b69ea11) (© 2026 Hemant, [MIT](/licenses/llama.blood-LICENSE.txt)).
-- Special Gothic is under the [Open Font License](/fonts/OFL.txt).
+The [English sample](/voices/english.mp3) in the [installation guide](/install/#transcribe) is a trimmed, resampled MP3 of [LibriSpeech test-clean](https://www.openslr.org/12/) `8463-294828-0034`. Read by Michele Fry. © 2014 Vassil Panayotov, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) is a separate project and doesn’t endorse this one.
