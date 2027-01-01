@@ -1,4 +1,4 @@
-# Install transcribe.blood 0.3.0 alpha
+# Install transcribe.blood 0.4.0
 
 Run speech recognition locally on:
 
@@ -23,7 +23,7 @@ The script installs `~/.local/bin/transcribe` without sudo or changes to your sh
 Use `--version` to pin a release or `--prefix` to choose an absolute install path. This example installs `$HOME/tools/bin/transcribe`.
 
 ```sh
-curl -fsSL https://transcribe-blood.chocology.dev/install.sh | sh -s -- --version 0.3.0 --prefix "$HOME/tools"
+curl -fsSL https://transcribe-blood.chocology.dev/install.sh | sh -s -- --version 0.4.0 --prefix "$HOME/tools"
 ```
 
 To uninstall, remove `~/.local/bin/transcribe` and `~/.local/share/doc/transcribe-blood` under the default prefix. [Cached models](#manage-downloaded-models) are separate.
@@ -34,14 +34,16 @@ Alternatively, install the CLI with [Homebrew](https://brew.sh/).
 brew install chocochu/tap/transcribe-blood
 ```
 
-**Windows ([Scoop](https://scoop.sh/) or [WinGet](https://learn.microsoft.com/windows/package-manager/winget/)):**
+**Windows**
+
+Download the [0.4.0 CLI ZIP](https://github.com/chocochu/transcribe.blood/releases/download/v0.4.0/transcribe-blood-0.4.0-x86_64-windows.zip) or install with [Scoop](https://scoop.sh/) or [WinGet](https://learn.microsoft.com/windows/package-manager/winget/).
 
 ```powershell
 # Scoop
 scoop bucket add transcribe-blood https://github.com/chocochu/transcribe.blood
 scoop install transcribe-blood
 
-# WinGet (once published to winget-pkgs)
+# WinGet
 winget install chocochu.transcribe-blood
 ```
 
@@ -122,6 +124,8 @@ Choose one command for your recording. On first use, the CLI downloads the selec
 | English, Spanish, Italian, Portuguese | `transcribe -m tinyasr-en-es-it-pt -l en recording.wav` | CPU | 33 MB |
 
 Add `--live` to replay the file at speaking speed with Parakeet Unified, Qwen or TinyASR. Replaceable previews go to stderr and the final transcript goes to stdout. Silence can produce text.
+
+Version 0.4.0 enables faster decoding for eligible files and TinyASR dictation. Words and punctuation can change. For the previous behavior, add `--parity` to a file command or use `--live --parity` with TinyASR.
 
 To use your own GGUF without a download, run `transcribe -m ./model.gguf recording.wav`.
 
