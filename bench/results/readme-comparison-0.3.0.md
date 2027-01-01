@@ -1,6 +1,6 @@
 # transcribe.blood 0.3.0 compared with four speech engines
 
-This report measures the 0.3.0 release. The [follow-up comparison](offline-sprint.md) reruns the benchmarks with the faster file and live decoders.
+**Archived results.** These runs used transcribe.blood 0.3.0, blood-stt v0.1.0 (`932a5d5`) and whisper.blood v2 (`9d2bb14`). For the latest measurements see the [0.4.0 comparison](offline-sprint.md) or [what changed between versions](0.4.0.md).
 
 **On 23.9 minutes of English audio, transcribe.blood finished in 6.97 s (205× real time).** That took 28% less time than transcribe.cpp and 37% less time than whisper.cpp greedy. On the same stock `base.en` weights, blood-stt took 2.02 s and whisper.blood took 3.20 s in its default mode.
 
@@ -560,8 +560,8 @@ Testing began 31 December 2026 on a 14-core Apple M4 Pro with 48 GB unified memo
 | [transcribe.blood](https://github.com/chocochu/transcribe.blood/tree/8c5d7c91ee8b8f6937eede041bed8a878a152caa) | 0.3.0 alpha | Blood 0.0.28 release CLI and C API, Metal or CPU TinyASR |
 | [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp/tree/fcdf11ce393741db1bf7a84c9d3b6d74c6684866) | 0.6.0 | Release CLI and shared C API, Metal or explicit CPU |
 | [whisper.cpp](https://github.com/ggml-org/whisper.cpp/tree/96ec4d9823e9d0211944172da35f9f29134af990) | 1.9.6 | Release CLI and library, Metal with flash attention or explicit CPU |
-| [blood-stt](https://github.com/forktheseguys/blood-stt/tree/932a5d53b619edc09993bd147e1174ee33981d34) | 932a5d5 | Blood 0.0.23, bench.mac on Metal, bench.big and bench.whole on CPU |
-| [whisper.blood](https://github.com/Heman10x-NGU/whisper.blood/tree/9d2bb14a1a004902de43393d4eced2e2a5d3d0c3) | 9d2bb14 | Blood 0.0.22, Metal CLI and native serve |
+| [blood-stt](https://github.com/forktheseguys/blood-stt/tree/932a5d53b619edc09993bd147e1174ee33981d34) | v0.1.0 (`932a5d5`) | Blood 0.0.23, bench.mac on Metal, bench.big and bench.whole on CPU |
+| [whisper.blood](https://github.com/Heman10x-NGU/whisper.blood/tree/9d2bb14a1a004902de43393d4eced2e2a5d3d0c3) | v2 (`9d2bb14`, README label) | Blood 0.0.22, Metal CLI and native serve |
 
 The local project is **transcribe.blood v0.3.0**. Its upstream C++ baseline is **handy-computer/transcribe.cpp v0.6.0**. Each tool used its pinned source. The macOS blood-stt benchmark build links Metal and Foundation. The standard blood-stt command runs on CPU.
 
