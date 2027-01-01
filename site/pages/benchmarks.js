@@ -95,19 +95,20 @@ function prepare(panel) {
 const live = prepare(current);
 const past = prepare(archive);
 
-function sortRows({ body, rows }) {
-  const ordered = rows.slice();
+function sortRows(body, rows) {
   if (sorting) {
     const { index, direction } = sorting;
-    const key = metric === "all" ? rows[0].dataset.overview : metric;
-    ordered.sort((a, b) => {
+    // A test can mix timed and accuracy-only models. Sort those together by error rate.
+    const overview = rows[0].dataset.overview;
+    const key = metric !== "all" ? metric : rows.every(r => r.dataset.overview === overview) ? overview : "error";
+    rows.sort((a, b) => {
       if (!index) return direction * a.dataset.model.localeCompare(b.dataset.model);
       const x = value(a.cells[index], key), y = value(b.cells[index], key);
       if (x == null || y == null) return (x == null) - (y == null);
       return direction * (key === "speed" ? y - x : x - y);
     });
   }
-  body.append(...ordered);
+  body.append(...rows);
 }
 
 function options(select, title, items) {
@@ -229,7 +230,7 @@ function render() {
       labelRow(row, group, focused);
       present(row);
     }
-    sortRows(group);
+    sortRows(body, matched[i]);
     if (focused) {
       body.append(heading);
       details.open = matched[i][0].classList.contains("expanded");

@@ -335,7 +335,7 @@ summary:hover, summary:hover::after { color: var(--hot); }
   .results [data-model] td:nth-child(2)::before { color: var(--hot); }
   .results [data-model] :is(td.missing, .revision), .results [data-stat=speed].primary::after { display: none; }
   .results [data-stat] + [data-stat] { margin-top: 0; }
-  .results.ready [data-model]:not(.expanded) td { display: grid; grid-template-columns: 1fr minmax(85px, 20%) 23%; align-items: center; }
+  .results.ready [data-model]:not(.expanded) td[data-engine] { display: grid; grid-template-columns: 1fr minmax(85px, 20%) 23%; align-items: center; }
   .results [data-model].expanded td, .results:not(.ready) [data-model] td { justify-content: flex-end; gap: 5px 15px; }
   .results [data-model].expanded td::before, .results:not(.ready) td::before { text-align: left; flex: 1 0 100%; }
   .results td .primary, .results:not(.ready) [data-stat]:first-of-type { font-size: 1rem; }
@@ -360,7 +360,7 @@ summary:hover, summary:hover::after { color: var(--hot); }
   .results summary small { margin-left: 0; }
   .results [data-model] th { font-size: 1rem; }
   .results [data-model] td { padding: 8px 12px; }
-  .results.ready [data-model]:not(.expanded) td { grid-template-columns: minmax(110px,1fr) 24% 28%; gap: 0 6px; }
+  .results.ready [data-model]:not(.expanded) td { grid-template-columns: minmax(110px,1fr) 24% 28%; gap: 0 12px; }
   .results td::before { content: attr(data-engine); grid-area: 1 / 1; line-height: 1.1; }
   .results td::after { content: attr(data-version); grid-area: 2 / 1; justify-self: start; font-size: .8rem; }
   .results.ready [data-model]:not(.expanded) [data-stat] { grid-area: 1 / 3 / 3; }
@@ -371,7 +371,7 @@ summary:hover, summary:hover::after { color: var(--hot); }
 @media (max-width: 400px) {
   .measure-switch button { font-size: .85rem; }
   .bench-heading nav { gap: 10px; font-size: .87rem; }
-  .results.ready [data-model]:not(.expanded) td { font-size: .83rem; padding-inline: 10px; grid-template-columns: minmax(99px,1fr) 23% 29%; column-gap: 3px; }
+  .results.ready [data-model]:not(.expanded) td { font-size: .83rem; padding-inline: 10px; grid-template-columns: minmax(99px,1fr) 23% 29%; }
   .results td .primary { font-size: .96rem; }
 }
 
