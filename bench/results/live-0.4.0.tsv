@@ -1,0 +1,901 @@
+run	engine	round	fr_row	release	samples	wait_ms	reference_words	errors	preview_edits	final_chars
+first	transcribe.blood 0.4.0	1	0	full	163200	0.998625	20	0	2	111
+first	transcribe.blood 0.4.0	1	1	full	374400	0.153917	63	0	8	362
+first	transcribe.blood 0.4.0	1	2	full	132480	0.762667	26	3	11	161
+first	transcribe.blood 0.4.0	1	3	full	163200	0.538667	26	4	7	147
+first	transcribe.blood 0.4.0	1	4	full	133440	47.961792	26	4	1	117
+first	transcribe.blood 0.4.0	1	5	full	115200	1.258708	18	3	2	101
+first	transcribe.blood 0.4.0	1	6	full	134400	0.308042	28	3	0	132
+first	transcribe.blood 0.4.0	1	7	full	186240	0.984625	25	7	4	152
+first	transcribe.blood 0.4.0	1	8	full	122880	1.085625	26	0	0	154
+first	transcribe.blood 0.4.0	1	9	full	237120	0.934291	48	2	4	261
+first	transcribe.blood 0.4.0	1	10	full	129600	0.981208	33	5	2	162
+first	transcribe.blood 0.4.0	1	11	full	230400	0.242167	35	2	2	197
+first	transcribe.blood 0.4.0	2	0	full	163200	1.498750	20	0	2	111
+first	transcribe.blood 0.4.0	2	1	full	374400	0.669166	63	0	8	362
+first	transcribe.blood 0.4.0	2	2	full	132480	0.119583	26	3	11	161
+first	transcribe.blood 0.4.0	2	3	full	163200	0.345333	26	4	7	147
+first	transcribe.blood 0.4.0	2	4	full	133440	51.810500	26	4	1	117
+first	transcribe.blood 0.4.0	2	5	full	115200	0.732625	18	3	2	101
+first	transcribe.blood 0.4.0	2	6	full	134400	0.251541	28	3	0	132
+first	transcribe.blood 0.4.0	2	7	full	186240	1.111958	25	7	4	152
+first	transcribe.blood 0.4.0	2	8	full	122880	0.326791	26	0	0	154
+first	transcribe.blood 0.4.0	2	9	full	237120	0.347791	48	2	4	261
+first	transcribe.blood 0.4.0	2	10	full	129600	0.427250	33	5	2	162
+first	transcribe.blood 0.4.0	2	11	full	230400	0.632042	35	2	2	197
+first	transcribe.blood 0.4.0	3	0	full	163200	0.339250	20	0	2	111
+first	transcribe.blood 0.4.0	3	1	full	374400	0.808750	63	0	8	362
+first	transcribe.blood 0.4.0	3	2	full	132480	0.534916	26	3	11	161
+first	transcribe.blood 0.4.0	3	3	full	163200	0.391750	26	4	7	147
+first	transcribe.blood 0.4.0	3	4	full	133440	320.559958	26	4	1	117
+first	transcribe.blood 0.4.0	3	5	full	115200	0.377500	18	3	2	101
+first	transcribe.blood 0.4.0	3	6	full	134400	490.731667	28	3	0	132
+first	transcribe.blood 0.4.0	3	7	full	186240	1.559416	25	7	0	152
+first	transcribe.blood 0.4.0	3	8	full	122880	132.325000	26	0	0	154
+first	transcribe.blood 0.4.0	3	9	full	237120	497.111125	48	2	4	261
+first	transcribe.blood 0.4.0	3	10	full	129600	1.604125	33	5	2	162
+first	transcribe.blood 0.4.0	3	11	full	230400	1.027958	35	2	2	197
+first	transcribe.blood 0.4.0 --parity	1	0	full	163200	71.567625	20	0	45	111
+first	transcribe.blood 0.4.0 --parity	1	1	full	374400	276.346375	63	1	119	357
+first	transcribe.blood 0.4.0 --parity	1	2	full	132480	80.823250	26	3	60	161
+first	transcribe.blood 0.4.0 --parity	1	3	full	163200	73.705041	26	4	77	147
+first	transcribe.blood 0.4.0 --parity	1	4	full	133440	76.937792	26	4	48	117
+first	transcribe.blood 0.4.0 --parity	1	5	full	115200	110.645250	18	3	45	101
+first	transcribe.blood 0.4.0 --parity	1	6	full	134400	64.600708	28	3	34	132
+first	transcribe.blood 0.4.0 --parity	1	7	full	186240	135.950458	25	7	42	152
+first	transcribe.blood 0.4.0 --parity	1	8	full	122880	64.043959	26	0	38	154
+first	transcribe.blood 0.4.0 --parity	1	9	full	237120	201.426709	48	3	127	250
+first	transcribe.blood 0.4.0 --parity	1	10	full	129600	77.286333	33	5	48	162
+first	transcribe.blood 0.4.0 --parity	1	11	full	230400	99.264834	35	2	33	197
+first	transcribe.blood 0.4.0 --parity	2	0	full	163200	73.903667	20	0	45	111
+first	transcribe.blood 0.4.0 --parity	2	1	full	374400	302.282333	63	1	119	357
+first	transcribe.blood 0.4.0 --parity	2	2	full	132480	64.494500	26	3	60	161
+first	transcribe.blood 0.4.0 --parity	2	3	full	163200	81.284125	26	4	77	147
+first	transcribe.blood 0.4.0 --parity	2	4	full	133440	68.533792	26	4	48	117
+first	transcribe.blood 0.4.0 --parity	2	5	full	115200	66.130667	18	3	45	101
+first	transcribe.blood 0.4.0 --parity	2	6	full	134400	65.026250	28	3	34	132
+first	transcribe.blood 0.4.0 --parity	2	7	full	186240	119.549208	25	7	42	152
+first	transcribe.blood 0.4.0 --parity	2	8	full	122880	61.156541	26	0	38	154
+first	transcribe.blood 0.4.0 --parity	2	9	full	237120	202.062125	48	3	127	250
+first	transcribe.blood 0.4.0 --parity	2	10	full	129600	66.731458	33	5	48	162
+first	transcribe.blood 0.4.0 --parity	2	11	full	230400	97.819042	35	2	33	197
+first	transcribe.blood 0.4.0 --parity	3	0	full	163200	80.028917	20	0	45	111
+first	transcribe.blood 0.4.0 --parity	3	1	full	374400	478.015125	63	1	117	357
+first	transcribe.blood 0.4.0 --parity	3	2	full	132480	739.893333	26	3	60	161
+first	transcribe.blood 0.4.0 --parity	3	3	full	163200	297.891334	26	4	67	147
+first	transcribe.blood 0.4.0 --parity	3	4	full	133440	289.063500	26	4	48	117
+first	transcribe.blood 0.4.0 --parity	3	5	full	115200	199.180000	18	3	45	101
+first	transcribe.blood 0.4.0 --parity	3	6	full	134400	285.676208	28	3	34	132
+first	transcribe.blood 0.4.0 --parity	3	7	full	186240	320.202834	25	7	42	152
+first	transcribe.blood 0.4.0 --parity	3	8	full	122880	176.661917	26	0	38	154
+first	transcribe.blood 0.4.0 --parity	3	9	full	237120	1982.482000	48	3	103	250
+first	transcribe.blood 0.4.0 --parity	3	10	full	129600	327.845542	33	5	48	162
+first	transcribe.blood 0.4.0 --parity	3	11	full	230400	443.566958	35	2	33	197
+first	blood-stt v0.1.0	1	0	full	163200	0.730042	20	0	2	111
+first	blood-stt v0.1.0	1	1	full	374400	0.243041	63	0	2	362
+first	blood-stt v0.1.0	1	2	full	132480	0.955959	26	3	11	161
+first	blood-stt v0.1.0	1	3	full	163200	1.037833	26	4	7	147
+first	blood-stt v0.1.0	1	4	full	133440	75.303667	26	4	8	117
+first	blood-stt v0.1.0	1	5	full	115200	89.781708	18	3	3	101
+first	blood-stt v0.1.0	1	6	full	134400	0.958709	28	3	0	132
+first	blood-stt v0.1.0	1	7	full	186240	1.700500	25	7	0	152
+first	blood-stt v0.1.0	1	8	full	122880	1.552292	26	0	0	154
+first	blood-stt v0.1.0	1	9	full	237120	0.670083	48	5	21	247
+first	blood-stt v0.1.0	1	10	full	129600	1.228917	33	5	1	162
+first	blood-stt v0.1.0	1	11	full	230400	0.769083	35	2	0	197
+first	blood-stt v0.1.0	2	0	full	163200	0.965833	20	0	2	111
+first	blood-stt v0.1.0	2	1	full	374400	0.105458	63	0	2	362
+first	blood-stt v0.1.0	2	2	full	132480	0.969333	26	3	11	161
+first	blood-stt v0.1.0	2	3	full	163200	1.158417	26	4	7	147
+first	blood-stt v0.1.0	2	4	full	133440	74.112000	26	4	8	117
+first	blood-stt v0.1.0	2	5	full	115200	76.802083	18	3	3	101
+first	blood-stt v0.1.0	2	6	full	134400	0.602625	28	3	0	132
+first	blood-stt v0.1.0	2	7	full	186240	0.406666	25	7	0	152
+first	blood-stt v0.1.0	2	8	full	122880	1.013625	26	0	0	154
+first	blood-stt v0.1.0	2	9	full	237120	0.667834	48	5	34	247
+first	blood-stt v0.1.0	2	10	full	129600	1.230750	33	5	1	162
+first	blood-stt v0.1.0	2	11	full	230400	0.505000	35	2	0	197
+first	blood-stt v0.1.0	3	0	full	163200	45.955208	20	0	0	111
+first	blood-stt v0.1.0	3	1	full	374400	0.255708	63	0	2	362
+first	blood-stt v0.1.0	3	2	full	132480	0.545000	26	2	14	163
+first	blood-stt v0.1.0	3	3	full	163200	1.154042	26	4	7	147
+first	blood-stt v0.1.0	3	4	full	133440	72.522709	26	4	8	117
+first	blood-stt v0.1.0	3	5	full	115200	75.827834	18	3	3	101
+first	blood-stt v0.1.0	3	6	full	134400	1.281416	28	3	0	132
+first	blood-stt v0.1.0	3	7	full	186240	0.959583	25	7	0	152
+first	blood-stt v0.1.0	3	8	full	122880	0.623292	26	0	0	154
+first	blood-stt v0.1.0	3	9	full	237120	0.198041	48	5	27	247
+first	blood-stt v0.1.0	3	10	full	129600	1.184583	33	5	1	162
+first	blood-stt v0.1.0	3	11	full	230400	225.819542	35	2	0	197
+first	transcribe.blood 0.4.0	1	0	immediate	139840	39.922833			2	111
+first	transcribe.blood 0.4.0	1	1	immediate	332480	47.517458			8	362
+first	transcribe.blood 0.4.0	1	2	immediate	121920	45.565334			11	161
+first	transcribe.blood 0.4.0	1	3	immediate	157440	0.497375			7	147
+first	transcribe.blood 0.4.0	1	0	plus300	144640	0.139208			2	111
+first	transcribe.blood 0.4.0	1	1	plus300	337280	0.247209			8	362
+first	transcribe.blood 0.4.0	1	2	plus300	126720	0.359958			11	161
+first	transcribe.blood 0.4.0	1	3	plus300	162240	0.503875			7	147
+first	transcribe.blood 0.4.0	2	3	plus300	162240	1.255083			7	147
+first	transcribe.blood 0.4.0	2	2	plus300	126720	0.566792			11	161
+first	transcribe.blood 0.4.0	2	1	plus300	337280	0.212416			8	362
+first	transcribe.blood 0.4.0	2	0	plus300	144640	0.168875			2	111
+first	transcribe.blood 0.4.0	2	3	immediate	157440	0.478166			7	147
+first	transcribe.blood 0.4.0	2	2	immediate	121920	202.521375			11	161
+first	transcribe.blood 0.4.0	2	1	immediate	332480	45.694959			7	362
+first	transcribe.blood 0.4.0	2	0	immediate	139840	43.002708			2	111
+first	transcribe.blood 0.4.0	3	0	immediate	139840	46.198667			2	111
+first	transcribe.blood 0.4.0	3	1	immediate	332480	45.721250			8	362
+first	transcribe.blood 0.4.0	3	2	immediate	121920	45.625709			11	161
+first	transcribe.blood 0.4.0	3	3	immediate	157440	0.163916			7	147
+first	transcribe.blood 0.4.0	3	0	plus300	144640	2.799958			2	111
+first	transcribe.blood 0.4.0	3	1	plus300	337280	0.503083			8	362
+first	transcribe.blood 0.4.0	3	2	plus300	126720	0.524125			11	161
+first	transcribe.blood 0.4.0	3	3	plus300	162240	0.603667			7	147
+first	transcribe.blood 0.4.0 --parity	1	0	immediate	139840	122.487000			45	111
+first	transcribe.blood 0.4.0 --parity	1	1	immediate	332480	281.701667			92	356
+first	transcribe.blood 0.4.0 --parity	1	2	immediate	121920	203.726375			60	161
+first	transcribe.blood 0.4.0 --parity	1	3	immediate	157440	129.968542			77	147
+first	transcribe.blood 0.4.0 --parity	1	0	plus300	144640	113.992875			45	111
+first	transcribe.blood 0.4.0 --parity	1	1	plus300	337280	239.653083			89	362
+first	transcribe.blood 0.4.0 --parity	1	2	plus300	126720	124.941166			60	161
+first	transcribe.blood 0.4.0 --parity	1	3	plus300	162240	80.391666			77	147
+first	transcribe.blood 0.4.0 --parity	2	3	plus300	162240	77.988125			77	147
+first	transcribe.blood 0.4.0 --parity	2	2	plus300	126720	79.660125			60	161
+first	transcribe.blood 0.4.0 --parity	2	1	plus300	337280	216.455792			105	362
+first	transcribe.blood 0.4.0 --parity	2	0	plus300	144640	100.915459			45	111
+first	transcribe.blood 0.4.0 --parity	2	3	immediate	157440	412.573084			77	147
+first	transcribe.blood 0.4.0 --parity	2	2	immediate	121920	470.422666			60	161
+first	transcribe.blood 0.4.0 --parity	2	1	immediate	332480	598.239458			92	356
+first	transcribe.blood 0.4.0 --parity	2	0	immediate	139840	96.077000			45	111
+first	transcribe.blood 0.4.0 --parity	3	0	immediate	139840	112.697333			45	111
+first	transcribe.blood 0.4.0 --parity	3	1	immediate	332480	155.629292			95	356
+first	transcribe.blood 0.4.0 --parity	3	2	immediate	121920	105.594958			60	161
+first	transcribe.blood 0.4.0 --parity	3	3	immediate	157440	97.723459			77	147
+first	transcribe.blood 0.4.0 --parity	3	0	plus300	144640	65.664250			45	111
+first	transcribe.blood 0.4.0 --parity	3	1	plus300	337280	152.371208			101	362
+first	transcribe.blood 0.4.0 --parity	3	2	plus300	126720	65.332959			60	161
+first	transcribe.blood 0.4.0 --parity	3	3	plus300	162240	104.753875			77	147
+first	blood-stt v0.1.0	1	0	immediate	139840	65.170208			2	111
+first	blood-stt v0.1.0	1	1	immediate	332480	78.710542			2	362
+first	blood-stt v0.1.0	1	2	immediate	121920	118.708000			11	161
+first	blood-stt v0.1.0	1	3	immediate	157440	0.764000			7	147
+first	blood-stt v0.1.0	1	0	plus300	144640	0.637500			2	111
+first	blood-stt v0.1.0	1	1	plus300	337280	0.999208			2	362
+first	blood-stt v0.1.0	1	2	plus300	126720	71.681875			11	161
+first	blood-stt v0.1.0	1	3	plus300	162240	0.396750			7	147
+first	blood-stt v0.1.0	2	3	plus300	162240	1.223084			7	147
+first	blood-stt v0.1.0	2	2	plus300	126720	236.438584			11	161
+first	blood-stt v0.1.0	2	1	plus300	337280	3.128417			22	362
+first	blood-stt v0.1.0	2	0	plus300	144640	229.731083			2	111
+first	blood-stt v0.1.0	2	3	immediate	157440	1130.359666			14	147
+first	blood-stt v0.1.0	2	2	immediate	121920	368.745625			10	161
+first	blood-stt v0.1.0	2	1	immediate	332480	694.487959			20	357
+first	blood-stt v0.1.0	2	0	immediate	139840	64.731750			2	111
+first	blood-stt v0.1.0	3	0	immediate	139840	64.308000			2	111
+first	blood-stt v0.1.0	3	1	immediate	332480	954.507167			11	357
+first	blood-stt v0.1.0	3	2	immediate	121920	119.709708			11	161
+first	blood-stt v0.1.0	3	3	immediate	157440	0.452042			7	147
+first	blood-stt v0.1.0	3	0	plus300	144640	0.521875			2	111
+first	blood-stt v0.1.0	3	1	plus300	337280	1.354750			1	362
+first	blood-stt v0.1.0	3	2	plus300	126720	74.456083			11	161
+first	blood-stt v0.1.0	3	3	plus300	162240	0.591959			7	147
+first-4	transcribe.blood 0.4.0	1	0	full	163200	0.931042	20	0	2	111
+first-4	transcribe.blood 0.4.0	1	1	full	374400	0.319459	63	0	8	362
+first-4	transcribe.blood 0.4.0	1	2	full	132480	1.292417	26	3	11	161
+first-4	transcribe.blood 0.4.0	1	3	full	163200	0.775375	26	4	7	147
+first-4	transcribe.blood 0.4.0	1	4	full	133440	59.123625	26	4	1	117
+first-4	transcribe.blood 0.4.0	1	5	full	115200	0.206375	18	3	2	101
+first-4	transcribe.blood 0.4.0	1	6	full	134400	0.569417	28	3	0	132
+first-4	transcribe.blood 0.4.0	1	7	full	186240	0.253750	25	7	4	152
+first-4	transcribe.blood 0.4.0	1	8	full	122880	1.397667	26	0	0	154
+first-4	transcribe.blood 0.4.0	1	9	full	237120	15.841625	48	2	4	261
+first-4	transcribe.blood 0.4.0	1	10	full	129600	0.956750	33	5	2	162
+first-4	transcribe.blood 0.4.0	1	11	full	230400	0.355291	35	2	2	197
+first-4	transcribe.blood 0.4.0	2	0	full	163200	0.478916	20	0	2	111
+first-4	transcribe.blood 0.4.0	2	1	full	374400	1.332000	63	0	8	362
+first-4	transcribe.blood 0.4.0	2	2	full	132480	1.317709	26	3	11	161
+first-4	transcribe.blood 0.4.0	2	3	full	163200	0.667208	26	4	7	147
+first-4	transcribe.blood 0.4.0	2	4	full	133440	60.265417	26	4	1	117
+first-4	transcribe.blood 0.4.0	2	5	full	115200	0.149708	18	3	2	101
+first-4	transcribe.blood 0.4.0	2	6	full	134400	0.779584	28	3	0	132
+first-4	transcribe.blood 0.4.0	2	7	full	186240	1.351834	25	7	4	152
+first-4	transcribe.blood 0.4.0	2	8	full	122880	1.369458	26	0	0	154
+first-4	transcribe.blood 0.4.0	2	9	full	237120	0.623625	48	2	4	261
+first-4	transcribe.blood 0.4.0	2	10	full	129600	0.757375	33	5	2	162
+first-4	transcribe.blood 0.4.0	2	11	full	230400	0.848125	35	2	2	197
+first-4	transcribe.blood 0.4.0	3	0	full	163200	0.804000	20	0	2	111
+first-4	transcribe.blood 0.4.0	3	1	full	374400	1.517250	63	0	8	362
+first-4	transcribe.blood 0.4.0	3	2	full	132480	3.466167	26	3	19	161
+first-4	transcribe.blood 0.4.0	3	3	full	163200	1.528667	26	4	7	147
+first-4	transcribe.blood 0.4.0	3	4	full	133440	334.239375	26	4	1	117
+first-4	transcribe.blood 0.4.0	3	5	full	115200	0.973792	18	3	2	101
+first-4	transcribe.blood 0.4.0	3	6	full	134400	7.583375	28	3	0	132
+first-4	transcribe.blood 0.4.0	3	7	full	186240	1.379709	25	7	2	152
+first-4	transcribe.blood 0.4.0	3	8	full	122880	1.554792	26	0	0	154
+first-4	transcribe.blood 0.4.0	3	9	full	237120	0.815833	48	2	4	261
+first-4	transcribe.blood 0.4.0	3	10	full	129600	1.426833	33	5	2	162
+first-4	transcribe.blood 0.4.0	3	11	full	230400	0.565750	35	2	2	197
+first-4	transcribe.blood 0.4.0 --parity	1	0	full	163200	73.358875	20	0	45	111
+first-4	transcribe.blood 0.4.0 --parity	1	1	full	374400	257.056625	63	1	119	357
+first-4	transcribe.blood 0.4.0 --parity	1	2	full	132480	125.241250	26	3	57	161
+first-4	transcribe.blood 0.4.0 --parity	1	3	full	163200	75.238833	26	4	77	147
+first-4	transcribe.blood 0.4.0 --parity	1	4	full	133440	77.637750	26	4	48	117
+first-4	transcribe.blood 0.4.0 --parity	1	5	full	115200	124.128542	18	3	45	101
+first-4	transcribe.blood 0.4.0 --parity	1	6	full	134400	63.858958	28	3	34	132
+first-4	transcribe.blood 0.4.0 --parity	1	7	full	186240	139.217917	25	7	42	152
+first-4	transcribe.blood 0.4.0 --parity	1	8	full	122880	59.773333	26	0	38	154
+first-4	transcribe.blood 0.4.0 --parity	1	9	full	237120	201.128833	48	3	127	250
+first-4	transcribe.blood 0.4.0 --parity	1	10	full	129600	1226.496875	33	5	48	162
+first-4	transcribe.blood 0.4.0 --parity	1	11	full	230400	108.994709	35	2	33	197
+first-4	transcribe.blood 0.4.0 --parity	2	0	full	163200	74.036292	20	0	45	111
+first-4	transcribe.blood 0.4.0 --parity	2	1	full	374400	256.131125	63	1	119	357
+first-4	transcribe.blood 0.4.0 --parity	2	2	full	132480	68.905459	26	3	60	161
+first-4	transcribe.blood 0.4.0 --parity	2	3	full	163200	79.217916	26	4	77	147
+first-4	transcribe.blood 0.4.0 --parity	2	4	full	133440	76.809708	26	4	48	117
+first-4	transcribe.blood 0.4.0 --parity	2	5	full	115200	54.863667	18	3	45	101
+first-4	transcribe.blood 0.4.0 --parity	2	6	full	134400	84.137209	28	3	34	132
+first-4	transcribe.blood 0.4.0 --parity	2	7	full	186240	165.633750	25	7	42	152
+first-4	transcribe.blood 0.4.0 --parity	2	8	full	122880	61.908334	26	0	38	154
+first-4	transcribe.blood 0.4.0 --parity	2	9	full	237120	207.280042	48	3	127	250
+first-4	transcribe.blood 0.4.0 --parity	2	10	full	129600	70.812958	33	5	48	162
+first-4	transcribe.blood 0.4.0 --parity	2	11	full	230400	95.052250	35	2	33	197
+first-4	transcribe.blood 0.4.0 --parity	3	0	full	163200	66.773458	20	0	45	111
+first-4	transcribe.blood 0.4.0 --parity	3	1	full	374400	273.729584	63	1	119	357
+first-4	transcribe.blood 0.4.0 --parity	3	2	full	132480	68.720167	26	3	60	161
+first-4	transcribe.blood 0.4.0 --parity	3	3	full	163200	305.669792	26	4	77	147
+first-4	transcribe.blood 0.4.0 --parity	3	4	full	133440	631.412542	26	4	48	117
+first-4	transcribe.blood 0.4.0 --parity	3	5	full	115200	121.662666	18	3	45	101
+first-4	transcribe.blood 0.4.0 --parity	3	6	full	134400	308.420625	28	3	34	132
+first-4	transcribe.blood 0.4.0 --parity	3	7	full	186240	162.106125	25	7	42	152
+first-4	transcribe.blood 0.4.0 --parity	3	8	full	122880	64.421417	26	0	38	154
+first-4	transcribe.blood 0.4.0 --parity	3	9	full	237120	322.029000	48	3	127	250
+first-4	transcribe.blood 0.4.0 --parity	3	10	full	129600	209.648375	33	5	48	162
+first-4	transcribe.blood 0.4.0 --parity	3	11	full	230400	95.559333	35	2	33	197
+first-4	blood-stt v0.1.0	1	0	full	163200	1.435667	20	0	2	111
+first-4	blood-stt v0.1.0	1	1	full	374400	0.502583	63	0	2	362
+first-4	blood-stt v0.1.0	1	2	full	132480	0.224042	26	2	14	163
+first-4	blood-stt v0.1.0	1	3	full	163200	0.263042	26	4	7	147
+first-4	blood-stt v0.1.0	1	4	full	133440	72.167542	26	4	8	117
+first-4	blood-stt v0.1.0	1	5	full	115200	75.996708	18	3	3	101
+first-4	blood-stt v0.1.0	1	6	full	134400	0.680667	28	3	0	132
+first-4	blood-stt v0.1.0	1	7	full	186240	0.445959	25	7	0	152
+first-4	blood-stt v0.1.0	1	8	full	122880	0.867250	26	0	0	154
+first-4	blood-stt v0.1.0	1	9	full	237120	0.834875	48	5	19	247
+first-4	blood-stt v0.1.0	1	10	full	129600	1.276167	33	5	1	162
+first-4	blood-stt v0.1.0	1	11	full	230400	0.183209	35	2	0	197
+first-4	blood-stt v0.1.0	2	0	full	163200	0.140709	20	0	2	111
+first-4	blood-stt v0.1.0	2	1	full	374400	0.262917	63	0	2	362
+first-4	blood-stt v0.1.0	2	2	full	132480	2.776542	26	3	11	161
+first-4	blood-stt v0.1.0	2	3	full	163200	0.623833	26	4	7	147
+first-4	blood-stt v0.1.0	2	4	full	133440	72.564666	26	4	8	117
+first-4	blood-stt v0.1.0	2	5	full	115200	64.458042	18	3	3	101
+first-4	blood-stt v0.1.0	2	6	full	134400	1.079542	28	3	0	132
+first-4	blood-stt v0.1.0	2	7	full	186240	0.314167	25	7	0	152
+first-4	blood-stt v0.1.0	2	8	full	122880	2.225291	26	0	0	154
+first-4	blood-stt v0.1.0	2	9	full	237120	0.994166	48	5	34	247
+first-4	blood-stt v0.1.0	2	10	full	129600	1.076958	33	5	1	162
+first-4	blood-stt v0.1.0	2	11	full	230400	0.837166	35	2	0	197
+first-4	blood-stt v0.1.0	3	0	full	163200	1.191125	20	0	2	111
+first-4	blood-stt v0.1.0	3	1	full	374400	0.155750	63	0	8	362
+first-4	blood-stt v0.1.0	3	2	full	132480	0.693792	26	3	11	161
+first-4	blood-stt v0.1.0	3	3	full	163200	1.243584	26	4	10	147
+first-4	blood-stt v0.1.0	3	4	full	133440	114.680000	26	4	9	117
+first-4	blood-stt v0.1.0	3	5	full	115200	372.642958	18	3	3	101
+first-4	blood-stt v0.1.0	3	6	full	134400	1.251875	28	3	0	132
+first-4	blood-stt v0.1.0	3	7	full	186240	1.624416	25	7	0	152
+first-4	blood-stt v0.1.0	3	8	full	122880	1.402875	26	0	0	154
+first-4	blood-stt v0.1.0	3	9	full	237120	0.320875	48	4	19	250
+first-4	blood-stt v0.1.0	3	10	full	129600	0.332417	33	5	1	162
+first-4	blood-stt v0.1.0	3	11	full	230400	0.423292	35	2	0	197
+first-4	transcribe.blood 0.4.0	1	0	immediate	139840	49.971667			2	111
+first-4	transcribe.blood 0.4.0	1	1	immediate	332480	61.080125			8	362
+first-4	transcribe.blood 0.4.0	1	2	immediate	121920	52.454583			11	161
+first-4	transcribe.blood 0.4.0	1	3	immediate	157440	1.065083			7	147
+first-4	transcribe.blood 0.4.0	1	0	plus300	144640	0.260125			2	111
+first-4	transcribe.blood 0.4.0	1	1	plus300	337280	0.705250			8	362
+first-4	transcribe.blood 0.4.0	1	2	plus300	126720	0.385958			11	161
+first-4	transcribe.blood 0.4.0	1	3	plus300	162240	1.561833			7	147
+first-4	transcribe.blood 0.4.0	2	3	plus300	162240	1.328958			7	147
+first-4	transcribe.blood 0.4.0	2	2	plus300	126720	0.216792			11	161
+first-4	transcribe.blood 0.4.0	2	1	plus300	337280	1.467875			8	362
+first-4	transcribe.blood 0.4.0	2	0	plus300	144640	0.830417			2	111
+first-4	transcribe.blood 0.4.0	2	3	immediate	157440	0.903125			7	147
+first-4	transcribe.blood 0.4.0	2	2	immediate	121920	52.910416			11	161
+first-4	transcribe.blood 0.4.0	2	1	immediate	332480	61.000292			8	362
+first-4	transcribe.blood 0.4.0	2	0	immediate	139840	49.017167			2	111
+first-4	transcribe.blood 0.4.0	3	0	immediate	139840	92.076125			2	111
+first-4	transcribe.blood 0.4.0	3	1	immediate	332480	170.108416			7	362
+first-4	transcribe.blood 0.4.0	3	2	immediate	121920	721.812625			5	161
+first-4	transcribe.blood 0.4.0	3	3	immediate	157440	0.500250			7	147
+first-4	transcribe.blood 0.4.0	3	0	plus300	144640	0.974708			2	111
+first-4	transcribe.blood 0.4.0	3	1	plus300	337280	2.348000			8	362
+first-4	transcribe.blood 0.4.0	3	2	plus300	126720	13.969750			5	161
+first-4	transcribe.blood 0.4.0	3	3	plus300	162240	0.266333			7	147
+first-4	transcribe.blood 0.4.0 --parity	1	0	immediate	139840	58.516833			45	111
+first-4	transcribe.blood 0.4.0 --parity	1	1	immediate	332480	157.887375			95	356
+first-4	transcribe.blood 0.4.0 --parity	1	2	immediate	121920	102.711708			60	161
+first-4	transcribe.blood 0.4.0 --parity	1	3	immediate	157440	75.363167			77	147
+first-4	transcribe.blood 0.4.0 --parity	1	0	plus300	144640	72.118583			45	111
+first-4	transcribe.blood 0.4.0 --parity	1	1	plus300	337280	150.101291			101	362
+first-4	transcribe.blood 0.4.0 --parity	1	2	plus300	126720	65.492167			60	161
+first-4	transcribe.blood 0.4.0 --parity	1	3	plus300	162240	76.884875			77	147
+first-4	transcribe.blood 0.4.0 --parity	2	3	plus300	162240	87.560625			77	147
+first-4	transcribe.blood 0.4.0 --parity	2	2	plus300	126720	64.000208			60	161
+first-4	transcribe.blood 0.4.0 --parity	2	1	plus300	337280	1121.439083			90	362
+first-4	transcribe.blood 0.4.0 --parity	2	0	plus300	144640	81.413667			45	111
+first-4	transcribe.blood 0.4.0 --parity	2	3	immediate	157440	874.066958			77	147
+first-4	transcribe.blood 0.4.0 --parity	2	2	immediate	121920	235.998084			60	161
+first-4	transcribe.blood 0.4.0 --parity	2	1	immediate	332480	661.200167			92	356
+first-4	transcribe.blood 0.4.0 --parity	2	0	immediate	139840	110.143125			45	111
+first-4	transcribe.blood 0.4.0 --parity	3	0	immediate	139840	97.728333			45	111
+first-4	transcribe.blood 0.4.0 --parity	3	1	immediate	332480	189.038084			100	356
+first-4	transcribe.blood 0.4.0 --parity	3	2	immediate	121920	214.527167			60	161
+first-4	transcribe.blood 0.4.0 --parity	3	3	immediate	157440	113.579416			77	147
+first-4	transcribe.blood 0.4.0 --parity	3	0	plus300	144640	313.457000			40	111
+first-4	transcribe.blood 0.4.0 --parity	3	1	plus300	337280	151.904041			101	362
+first-4	transcribe.blood 0.4.0 --parity	3	2	plus300	126720	73.806625			60	161
+first-4	transcribe.blood 0.4.0 --parity	3	3	plus300	162240	147.365125			77	147
+first-4	blood-stt v0.1.0	1	0	immediate	139840	67.759791			0	111
+first-4	blood-stt v0.1.0	1	1	immediate	332480	75.633958			2	362
+first-4	blood-stt v0.1.0	1	2	immediate	121920	127.456917			11	161
+first-4	blood-stt v0.1.0	1	3	immediate	157440	1.099709			7	147
+first-4	blood-stt v0.1.0	1	0	plus300	144640	1.178167			2	111
+first-4	blood-stt v0.1.0	1	1	plus300	337280	0.615750			2	362
+first-4	blood-stt v0.1.0	1	2	plus300	126720	93.573209			11	161
+first-4	blood-stt v0.1.0	1	3	plus300	162240	1.418709			7	147
+first-4	blood-stt v0.1.0	2	3	plus300	162240	0.112375			7	147
+first-4	blood-stt v0.1.0	2	2	plus300	126720	80.079041			11	161
+first-4	blood-stt v0.1.0	2	1	plus300	337280	1.307958			8	362
+first-4	blood-stt v0.1.0	2	0	plus300	144640	150.735500			2	111
+first-4	blood-stt v0.1.0	2	3	immediate	157440	0.487708			7	147
+first-4	blood-stt v0.1.0	2	2	immediate	121920	118.517458			11	161
+first-4	blood-stt v0.1.0	2	1	immediate	332480	81.503125			2	362
+first-4	blood-stt v0.1.0	2	0	immediate	139840	83.143167			2	111
+first-4	blood-stt v0.1.0	3	0	immediate	139840	138.314500			2	111
+first-4	blood-stt v0.1.0	3	1	immediate	332480	187.433417			19	357
+first-4	blood-stt v0.1.0	3	2	immediate	121920	316.252875			11	161
+first-4	blood-stt v0.1.0	3	3	immediate	157440	1.517084			7	147
+first-4	blood-stt v0.1.0	3	0	plus300	144640	0.328333			2	111
+first-4	blood-stt v0.1.0	3	1	plus300	337280	80.733459			5	362
+first-4	blood-stt v0.1.0	3	2	plus300	126720	696.176459			11	161
+first-4	blood-stt v0.1.0	3	3	plus300	162240	0.171875			7	147
+repeat	transcribe.blood 0.4.0	1	0	full	163200	0.099666	20	0	2	111
+repeat	transcribe.blood 0.4.0	1	1	full	374400	0.578917	63	0	5	362
+repeat	transcribe.blood 0.4.0	1	2	full	132480	0.823416	26	3	11	161
+repeat	transcribe.blood 0.4.0	1	3	full	163200	1.591292	26	4	7	147
+repeat	transcribe.blood 0.4.0	1	4	full	133440	445.038250	26	4	4	117
+repeat	transcribe.blood 0.4.0	1	5	full	115200	1.239125	18	3	2	101
+repeat	transcribe.blood 0.4.0	1	6	full	134400	0.672583	28	3	0	132
+repeat	transcribe.blood 0.4.0	1	7	full	186240	4.719458	25	7	4	152
+repeat	transcribe.blood 0.4.0	1	8	full	122880	1.975667	26	0	0	154
+repeat	transcribe.blood 0.4.0	1	9	full	237120	427.329625	48	2	2	261
+repeat	transcribe.blood 0.4.0	1	10	full	129600	164.069125	33	5	0	162
+repeat	transcribe.blood 0.4.0	1	11	full	230400	8.916500	35	2	2	197
+repeat	transcribe.blood 0.4.0	2	0	full	163200	1.843292	20	0	2	111
+repeat	transcribe.blood 0.4.0	2	1	full	374400	1.037459	63	0	8	362
+repeat	transcribe.blood 0.4.0	2	2	full	132480	0.970667	26	3	11	161
+repeat	transcribe.blood 0.4.0	2	3	full	163200	0.616708	26	4	7	147
+repeat	transcribe.blood 0.4.0	2	4	full	133440	47.059083	26	4	1	117
+repeat	transcribe.blood 0.4.0	2	5	full	115200	0.321875	18	3	2	101
+repeat	transcribe.blood 0.4.0	2	6	full	134400	0.738833	28	3	0	132
+repeat	transcribe.blood 0.4.0	2	7	full	186240	1.473666	25	7	4	152
+repeat	transcribe.blood 0.4.0	2	8	full	122880	1.338625	26	0	0	154
+repeat	transcribe.blood 0.4.0	2	9	full	237120	1.275917	48	2	4	261
+repeat	transcribe.blood 0.4.0	2	10	full	129600	0.612375	33	5	2	162
+repeat	transcribe.blood 0.4.0	2	11	full	230400	2.321292	35	2	2	197
+repeat	transcribe.blood 0.4.0	3	0	full	163200	3.990584	20	0	2	111
+repeat	transcribe.blood 0.4.0	3	1	full	374400	1.089417	63	0	8	362
+repeat	transcribe.blood 0.4.0	3	2	full	132480	0.688416	26	3	11	161
+repeat	transcribe.blood 0.4.0	3	3	full	163200	3.670500	26	4	7	147
+repeat	transcribe.blood 0.4.0	3	4	full	133440	46.508625	26	4	1	117
+repeat	transcribe.blood 0.4.0	3	5	full	115200	0.502583	18	3	2	101
+repeat	transcribe.blood 0.4.0	3	6	full	134400	0.180042	28	3	0	132
+repeat	transcribe.blood 0.4.0	3	7	full	186240	0.977209	25	7	4	152
+repeat	transcribe.blood 0.4.0	3	8	full	122880	1.604709	26	0	0	154
+repeat	transcribe.blood 0.4.0	3	9	full	237120	1.207667	48	2	4	261
+repeat	transcribe.blood 0.4.0	3	10	full	129600	0.541958	33	5	2	162
+repeat	transcribe.blood 0.4.0	3	11	full	230400	1.026625	35	2	2	197
+repeat	transcribe.blood 0.4.0 --parity	1	0	full	163200	67.597667	20	0	45	111
+repeat	transcribe.blood 0.4.0 --parity	1	1	full	374400	274.272041	63	1	119	357
+repeat	transcribe.blood 0.4.0 --parity	1	2	full	132480	75.040709	26	3	60	161
+repeat	transcribe.blood 0.4.0 --parity	1	3	full	163200	80.035333	26	4	77	147
+repeat	transcribe.blood 0.4.0 --parity	1	4	full	133440	102.240125	26	4	48	117
+repeat	transcribe.blood 0.4.0 --parity	1	5	full	115200	54.145334	18	3	45	101
+repeat	transcribe.blood 0.4.0 --parity	1	6	full	134400	64.986917	28	3	34	132
+repeat	transcribe.blood 0.4.0 --parity	1	7	full	186240	132.297542	25	7	42	152
+repeat	transcribe.blood 0.4.0 --parity	1	8	full	122880	60.956458	26	0	38	154
+repeat	transcribe.blood 0.4.0 --parity	1	9	full	237120	208.148459	48	3	127	250
+repeat	transcribe.blood 0.4.0 --parity	1	10	full	129600	428.745042	33	5	48	162
+repeat	transcribe.blood 0.4.0 --parity	1	11	full	230400	12564.435791	35	2	19	197
+repeat	transcribe.blood 0.4.0 --parity	2	0	full	163200	69.303041	20	0	45	111
+repeat	transcribe.blood 0.4.0 --parity	2	1	full	374400	251.483708	63	1	119	357
+repeat	transcribe.blood 0.4.0 --parity	2	2	full	132480	96.851834	26	3	60	161
+repeat	transcribe.blood 0.4.0 --parity	2	3	full	163200	76.243875	26	4	77	147
+repeat	transcribe.blood 0.4.0 --parity	2	4	full	133440	66.894250	26	4	48	117
+repeat	transcribe.blood 0.4.0 --parity	2	5	full	115200	51.376000	18	3	45	101
+repeat	transcribe.blood 0.4.0 --parity	2	6	full	134400	86.716000	28	3	34	132
+repeat	transcribe.blood 0.4.0 --parity	2	7	full	186240	143.710041	25	7	42	152
+repeat	transcribe.blood 0.4.0 --parity	2	8	full	122880	229.799541	26	0	38	154
+repeat	transcribe.blood 0.4.0 --parity	2	9	full	237120	198.865292	48	3	127	250
+repeat	transcribe.blood 0.4.0 --parity	2	10	full	129600	73.048292	33	5	48	162
+repeat	transcribe.blood 0.4.0 --parity	2	11	full	230400	96.628000	35	2	33	197
+repeat	transcribe.blood 0.4.0 --parity	3	0	full	163200	66.949458	20	0	45	111
+repeat	transcribe.blood 0.4.0 --parity	3	1	full	374400	253.241625	63	1	119	357
+repeat	transcribe.blood 0.4.0 --parity	3	2	full	132480	68.699084	26	3	60	161
+repeat	transcribe.blood 0.4.0 --parity	3	3	full	163200	76.734500	26	4	77	147
+repeat	transcribe.blood 0.4.0 --parity	3	4	full	133440	174.482209	26	4	48	117
+repeat	transcribe.blood 0.4.0 --parity	3	5	full	115200	76.201417	18	3	45	101
+repeat	transcribe.blood 0.4.0 --parity	3	6	full	134400	67.518041	28	3	34	132
+repeat	transcribe.blood 0.4.0 --parity	3	7	full	186240	116.628208	25	7	42	152
+repeat	transcribe.blood 0.4.0 --parity	3	8	full	122880	61.005583	26	0	38	154
+repeat	transcribe.blood 0.4.0 --parity	3	9	full	237120	212.534083	48	3	127	250
+repeat	transcribe.blood 0.4.0 --parity	3	10	full	129600	65.699250	33	5	48	162
+repeat	transcribe.blood 0.4.0 --parity	3	11	full	230400	93.042709	35	2	33	197
+repeat	blood-stt v0.1.0	1	0	full	163200	110.870042	20	0	3	111
+repeat	blood-stt v0.1.0	1	1	full	374400	0.165584	63	0	6	362
+repeat	blood-stt v0.1.0	1	2	full	132480	1.466834	26	2	14	163
+repeat	blood-stt v0.1.0	1	3	full	163200	0.826083	26	4	7	147
+repeat	blood-stt v0.1.0	1	4	full	133440	90.419667	26	4	8	117
+repeat	blood-stt v0.1.0	1	5	full	115200	206.152250	18	3	3	101
+repeat	blood-stt v0.1.0	1	6	full	134400	155.448708	28	3	0	132
+repeat	blood-stt v0.1.0	1	7	full	186240	0.427625	25	7	0	152
+repeat	blood-stt v0.1.0	1	8	full	122880	1.332542	26	0	1	154
+repeat	blood-stt v0.1.0	1	9	full	237120	1.035250	48	5	34	247
+repeat	blood-stt v0.1.0	1	10	full	129600	1.696959	33	5	1	162
+repeat	blood-stt v0.1.0	1	11	full	230400	1.320500	35	2	0	197
+repeat	blood-stt v0.1.0	2	0	full	163200	1.689042	20	0	2	111
+repeat	blood-stt v0.1.0	2	1	full	374400	0.920458	63	0	2	362
+repeat	blood-stt v0.1.0	2	2	full	132480	1.105000	26	2	14	163
+repeat	blood-stt v0.1.0	2	3	full	163200	0.970917	26	4	7	147
+repeat	blood-stt v0.1.0	2	4	full	133440	74.571167	26	4	8	117
+repeat	blood-stt v0.1.0	2	5	full	115200	68.785625	18	3	3	101
+repeat	blood-stt v0.1.0	2	6	full	134400	0.566542	28	3	2	132
+repeat	blood-stt v0.1.0	2	7	full	186240	1.446334	25	7	0	152
+repeat	blood-stt v0.1.0	2	8	full	122880	1.214916	26	0	0	154
+repeat	blood-stt v0.1.0	2	9	full	237120	1.258417	48	5	21	247
+repeat	blood-stt v0.1.0	2	10	full	129600	1.088208	33	5	1	162
+repeat	blood-stt v0.1.0	2	11	full	230400	154.370250	35	2	18	197
+repeat	blood-stt v0.1.0	3	0	full	163200	1.009667	20	0	2	111
+repeat	blood-stt v0.1.0	3	1	full	374400	0.368583	63	0	2	362
+repeat	blood-stt v0.1.0	3	2	full	132480	1.322500	26	3	11	161
+repeat	blood-stt v0.1.0	3	3	full	163200	0.503125	26	4	7	147
+repeat	blood-stt v0.1.0	3	4	full	133440	121.513625	26	4	8	117
+repeat	blood-stt v0.1.0	3	5	full	115200	165.297750	18	3	3	101
+repeat	blood-stt v0.1.0	3	6	full	134400	0.428625	28	3	0	132
+repeat	blood-stt v0.1.0	3	7	full	186240	1.078959	25	7	6	152
+repeat	blood-stt v0.1.0	3	8	full	122880	14.427750	26	0	0	154
+repeat	blood-stt v0.1.0	3	9	full	237120	1.598083	48	5	21	247
+repeat	blood-stt v0.1.0	3	10	full	129600	0.367250	33	5	1	162
+repeat	blood-stt v0.1.0	3	11	full	230400	1.244000	35	2	0	197
+repeat	transcribe.blood 0.4.0	1	0	immediate	139840	40.675125			2	111
+repeat	transcribe.blood 0.4.0	1	1	immediate	332480	109.868834			8	362
+repeat	transcribe.blood 0.4.0	1	2	immediate	121920	51.280875			11	161
+repeat	transcribe.blood 0.4.0	1	3	immediate	157440	1.313417			7	147
+repeat	transcribe.blood 0.4.0	1	0	plus300	144640	0.861042			2	111
+repeat	transcribe.blood 0.4.0	1	1	plus300	337280	1.390541			5	362
+repeat	transcribe.blood 0.4.0	1	2	plus300	126720	1.067916			11	161
+repeat	transcribe.blood 0.4.0	1	3	plus300	162240	1.212750			7	147
+repeat	transcribe.blood 0.4.0	2	3	plus300	162240	0.264417			7	147
+repeat	transcribe.blood 0.4.0	2	2	plus300	126720	0.331125			11	161
+repeat	transcribe.blood 0.4.0	2	1	plus300	337280	1.062792			8	362
+repeat	transcribe.blood 0.4.0	2	0	plus300	144640	0.910500			2	111
+repeat	transcribe.blood 0.4.0	2	3	immediate	157440	0.544708			7	147
+repeat	transcribe.blood 0.4.0	2	2	immediate	121920	45.365875			11	161
+repeat	transcribe.blood 0.4.0	2	1	immediate	332480	79.329125			8	362
+repeat	transcribe.blood 0.4.0	2	0	immediate	139840	41.658416			2	111
+repeat	transcribe.blood 0.4.0	3	0	immediate	139840	46.688417			2	111
+repeat	transcribe.blood 0.4.0	3	1	immediate	332480	53.248167			8	362
+repeat	transcribe.blood 0.4.0	3	2	immediate	121920	47.883708			11	161
+repeat	transcribe.blood 0.4.0	3	3	immediate	157440	0.850625			7	147
+repeat	transcribe.blood 0.4.0	3	0	plus300	144640	1.270667			2	111
+repeat	transcribe.blood 0.4.0	3	1	plus300	337280	0.752958			8	362
+repeat	transcribe.blood 0.4.0	3	2	plus300	126720	0.616500			9	161
+repeat	transcribe.blood 0.4.0	3	3	plus300	162240	0.747666			7	147
+repeat	transcribe.blood 0.4.0 --parity	1	0	immediate	139840	1126.472042			1	111
+repeat	transcribe.blood 0.4.0 --parity	1	1	immediate	332480	637.121833			107	356
+repeat	transcribe.blood 0.4.0 --parity	1	2	immediate	121920	197.096625			60	161
+repeat	transcribe.blood 0.4.0 --parity	1	3	immediate	157440	178.627583			77	147
+repeat	transcribe.blood 0.4.0 --parity	1	0	plus300	144640	150.729875			45	111
+repeat	transcribe.blood 0.4.0 --parity	1	1	plus300	337280	623.165291			105	362
+repeat	transcribe.blood 0.4.0 --parity	1	2	plus300	126720	65.908708			60	161
+repeat	transcribe.blood 0.4.0 --parity	1	3	plus300	162240	80.146917			77	147
+repeat	transcribe.blood 0.4.0 --parity	2	3	plus300	162240	77.013916			77	147
+repeat	transcribe.blood 0.4.0 --parity	2	2	plus300	126720	63.626458			60	161
+repeat	transcribe.blood 0.4.0 --parity	2	1	plus300	337280	164.702250			101	362
+repeat	transcribe.blood 0.4.0 --parity	2	0	plus300	144640	66.382375			45	111
+repeat	transcribe.blood 0.4.0 --parity	2	3	immediate	157440	76.542792			77	147
+repeat	transcribe.blood 0.4.0 --parity	2	2	immediate	121920	109.348625			60	161
+repeat	transcribe.blood 0.4.0 --parity	2	1	immediate	332480	171.837292			95	356
+repeat	transcribe.blood 0.4.0 --parity	2	0	immediate	139840	72.625667			45	111
+repeat	transcribe.blood 0.4.0 --parity	3	0	immediate	139840	63.809208			45	111
+repeat	transcribe.blood 0.4.0 --parity	3	1	immediate	332480	162.855875			95	356
+repeat	transcribe.blood 0.4.0 --parity	3	2	immediate	121920	106.004750			60	161
+repeat	transcribe.blood 0.4.0 --parity	3	3	immediate	157440	86.943375			77	147
+repeat	transcribe.blood 0.4.0 --parity	3	0	plus300	144640	68.959625			45	111
+repeat	transcribe.blood 0.4.0 --parity	3	1	plus300	337280	150.359167			101	362
+repeat	transcribe.blood 0.4.0 --parity	3	2	plus300	126720	211.860958			60	161
+repeat	transcribe.blood 0.4.0 --parity	3	3	plus300	162240	77.043750			77	147
+repeat	blood-stt v0.1.0	1	0	immediate	139840	70.242500			2	111
+repeat	blood-stt v0.1.0	1	1	immediate	332480	86.228541			12	362
+repeat	blood-stt v0.1.0	1	2	immediate	121920	156.917834			11	161
+repeat	blood-stt v0.1.0	1	3	immediate	157440	1.124041			7	147
+repeat	blood-stt v0.1.0	1	0	plus300	144640	1.485875			2	111
+repeat	blood-stt v0.1.0	1	1	plus300	337280	156.497792			5	362
+repeat	blood-stt v0.1.0	1	2	plus300	126720	32.403458			11	161
+repeat	blood-stt v0.1.0	1	3	plus300	162240	4.770375			7	147
+repeat	blood-stt v0.1.0	2	3	plus300	162240	0.363416			7	147
+repeat	blood-stt v0.1.0	2	2	plus300	126720	79.621292			11	161
+repeat	blood-stt v0.1.0	2	1	plus300	337280	42.757834			3	362
+repeat	blood-stt v0.1.0	2	0	plus300	144640	0.654875			2	111
+repeat	blood-stt v0.1.0	2	3	immediate	157440	0.390375			7	147
+repeat	blood-stt v0.1.0	2	2	immediate	121920	160.136042			11	161
+repeat	blood-stt v0.1.0	2	1	immediate	332480	416.817958			1	362
+repeat	blood-stt v0.1.0	2	0	immediate	139840	119.561000			2	111
+repeat	blood-stt v0.1.0	3	0	immediate	139840	71.797625			2	111
+repeat	blood-stt v0.1.0	3	1	immediate	332480	76.122500			2	362
+repeat	blood-stt v0.1.0	3	2	immediate	121920	117.239291			11	161
+repeat	blood-stt v0.1.0	3	3	immediate	157440	1.339750			7	147
+repeat	blood-stt v0.1.0	3	0	plus300	144640	0.858625			2	111
+repeat	blood-stt v0.1.0	3	1	plus300	337280	0.468833			3	362
+repeat	blood-stt v0.1.0	3	2	plus300	126720	264.439708			11	161
+repeat	blood-stt v0.1.0	3	3	plus300	162240	0.826500			7	147
+later	transcribe.blood 0.4.0	1	0	full	163200	1.358958	20	0	2	111
+later	transcribe.blood 0.4.0	1	1	full	374400	1.607750	63	0	8	362
+later	transcribe.blood 0.4.0	1	2	full	132480	0.992042	26	3	11	161
+later	transcribe.blood 0.4.0	1	3	full	163200	1.391375	26	4	7	147
+later	transcribe.blood 0.4.0	1	4	full	133440	47.406875	26	4	1	117
+later	transcribe.blood 0.4.0	1	5	full	115200	0.889875	18	3	2	101
+later	transcribe.blood 0.4.0	1	6	full	134400	0.646958	28	3	0	132
+later	transcribe.blood 0.4.0	1	7	full	186240	0.454417	25	7	4	152
+later	transcribe.blood 0.4.0	1	8	full	122880	1.243250	26	0	0	154
+later	transcribe.blood 0.4.0	1	9	full	237120	1.223958	48	2	4	261
+later	transcribe.blood 0.4.0	1	10	full	129600	0.696416	33	5	2	162
+later	transcribe.blood 0.4.0	1	11	full	230400	1.746375	35	2	2	197
+later	transcribe.blood 0.4.0	2	0	full	163200	4.590209	20	0	2	111
+later	transcribe.blood 0.4.0	2	1	full	374400	0.574041	63	0	8	362
+later	transcribe.blood 0.4.0	2	2	full	132480	0.268833	26	3	11	161
+later	transcribe.blood 0.4.0	2	3	full	163200	1.285542	26	4	7	147
+later	transcribe.blood 0.4.0	2	4	full	133440	45.883833	26	4	1	117
+later	transcribe.blood 0.4.0	2	5	full	115200	1.512791	18	3	2	101
+later	transcribe.blood 0.4.0	2	6	full	134400	0.404458	28	3	0	132
+later	transcribe.blood 0.4.0	2	7	full	186240	0.710458	25	7	4	152
+later	transcribe.blood 0.4.0	2	8	full	122880	0.903166	26	0	0	154
+later	transcribe.blood 0.4.0	2	9	full	237120	0.587959	48	2	4	261
+later	transcribe.blood 0.4.0	2	10	full	129600	0.671375	33	5	2	162
+later	transcribe.blood 0.4.0	2	11	full	230400	4.323750	35	2	2	197
+later	transcribe.blood 0.4.0	3	0	full	163200	4.319375	20	0	2	111
+later	transcribe.blood 0.4.0	3	1	full	374400	1.239375	63	0	8	362
+later	transcribe.blood 0.4.0	3	2	full	132480	1.489917	26	3	11	161
+later	transcribe.blood 0.4.0	3	3	full	163200	1.363833	26	4	7	147
+later	transcribe.blood 0.4.0	3	4	full	133440	46.578583	26	4	1	117
+later	transcribe.blood 0.4.0	3	5	full	115200	1.520750	18	3	2	101
+later	transcribe.blood 0.4.0	3	6	full	134400	0.842875	28	3	0	132
+later	transcribe.blood 0.4.0	3	7	full	186240	1.062916	25	7	4	152
+later	transcribe.blood 0.4.0	3	8	full	122880	0.771208	26	0	0	154
+later	transcribe.blood 0.4.0	3	9	full	237120	1.050375	48	2	4	261
+later	transcribe.blood 0.4.0	3	10	full	129600	1.026750	33	5	2	162
+later	transcribe.blood 0.4.0	3	11	full	230400	8.847875	35	2	2	197
+later	transcribe.blood 0.4.0 --parity	1	0	full	163200	75.107959	20	0	45	111
+later	transcribe.blood 0.4.0 --parity	1	1	full	374400	267.084833	63	1	119	357
+later	transcribe.blood 0.4.0 --parity	1	2	full	132480	68.438958	26	3	60	161
+later	transcribe.blood 0.4.0 --parity	1	3	full	163200	81.419750	26	4	77	147
+later	transcribe.blood 0.4.0 --parity	1	4	full	133440	86.673167	26	4	48	117
+later	transcribe.blood 0.4.0 --parity	1	5	full	115200	76.080166	18	3	45	101
+later	transcribe.blood 0.4.0 --parity	1	6	full	134400	88.450708	28	3	34	132
+later	transcribe.blood 0.4.0 --parity	1	7	full	186240	137.488250	25	7	42	152
+later	transcribe.blood 0.4.0 --parity	1	8	full	122880	58.831916	26	0	38	154
+later	transcribe.blood 0.4.0 --parity	1	9	full	237120	116.976750	48	3	127	250
+later	transcribe.blood 0.4.0 --parity	1	10	full	129600	63.341167	33	5	48	162
+later	transcribe.blood 0.4.0 --parity	1	11	full	230400	112.611666	35	2	33	197
+later	transcribe.blood 0.4.0 --parity	2	0	full	163200	73.974625	20	0	45	111
+later	transcribe.blood 0.4.0 --parity	2	1	full	374400	264.509792	63	1	119	357
+later	transcribe.blood 0.4.0 --parity	2	2	full	132480	69.608708	26	3	60	161
+later	transcribe.blood 0.4.0 --parity	2	3	full	163200	78.043541	26	4	77	147
+later	transcribe.blood 0.4.0 --parity	2	4	full	133440	88.809541	26	4	48	117
+later	transcribe.blood 0.4.0 --parity	2	5	full	115200	74.812125	18	3	45	101
+later	transcribe.blood 0.4.0 --parity	2	6	full	134400	87.666333	28	3	34	132
+later	transcribe.blood 0.4.0 --parity	2	7	full	186240	136.454333	25	7	42	152
+later	transcribe.blood 0.4.0 --parity	2	8	full	122880	60.619958	26	0	38	154
+later	transcribe.blood 0.4.0 --parity	2	9	full	237120	120.274542	48	3	127	250
+later	transcribe.blood 0.4.0 --parity	2	10	full	129600	63.230542	33	5	48	162
+later	transcribe.blood 0.4.0 --parity	2	11	full	230400	108.633167	35	2	33	197
+later	transcribe.blood 0.4.0 --parity	3	0	full	163200	75.695375	20	0	45	111
+later	transcribe.blood 0.4.0 --parity	3	1	full	374400	264.863000	63	1	119	357
+later	transcribe.blood 0.4.0 --parity	3	2	full	132480	64.704208	26	3	60	161
+later	transcribe.blood 0.4.0 --parity	3	3	full	163200	82.147875	26	4	77	147
+later	transcribe.blood 0.4.0 --parity	3	4	full	133440	73.221666	26	4	48	117
+later	transcribe.blood 0.4.0 --parity	3	5	full	115200	77.014625	18	3	45	101
+later	transcribe.blood 0.4.0 --parity	3	6	full	134400	89.181541	28	3	34	132
+later	transcribe.blood 0.4.0 --parity	3	7	full	186240	139.414625	25	7	42	152
+later	transcribe.blood 0.4.0 --parity	3	8	full	122880	61.952666	26	0	38	154
+later	transcribe.blood 0.4.0 --parity	3	9	full	237120	118.210167	48	3	127	250
+later	transcribe.blood 0.4.0 --parity	3	10	full	129600	63.167792	33	5	48	162
+later	transcribe.blood 0.4.0 --parity	3	11	full	230400	95.443666	35	2	33	197
+later	blood-stt v0.1.0	1	0	full	163200	4.418791	20	0	2	111
+later	blood-stt v0.1.0	1	1	full	374400	1.141584	63	0	2	362
+later	blood-stt v0.1.0	1	2	full	132480	0.923667	26	3	11	161
+later	blood-stt v0.1.0	1	3	full	163200	0.651500	26	4	7	147
+later	blood-stt v0.1.0	1	4	full	133440	72.827958	26	4	8	117
+later	blood-stt v0.1.0	1	5	full	115200	89.402542	18	3	3	101
+later	blood-stt v0.1.0	1	6	full	134400	1.657292	28	3	0	132
+later	blood-stt v0.1.0	1	7	full	186240	1.658292	25	7	0	152
+later	blood-stt v0.1.0	1	8	full	122880	0.996000	26	0	0	154
+later	blood-stt v0.1.0	1	9	full	237120	0.677208	48	5	21	247
+later	blood-stt v0.1.0	1	10	full	129600	0.769584	33	5	1	162
+later	blood-stt v0.1.0	1	11	full	230400	0.708458	35	2	0	197
+later	blood-stt v0.1.0	2	0	full	163200	3.843250	20	0	2	111
+later	blood-stt v0.1.0	2	1	full	374400	0.736708	63	0	12	362
+later	blood-stt v0.1.0	2	2	full	132480	0.668125	26	3	11	161
+later	blood-stt v0.1.0	2	3	full	163200	1.539834	26	4	7	147
+later	blood-stt v0.1.0	2	4	full	133440	73.227125	26	4	8	117
+later	blood-stt v0.1.0	2	5	full	115200	90.055708	18	3	3	101
+later	blood-stt v0.1.0	2	6	full	134400	0.786208	28	3	0	132
+later	blood-stt v0.1.0	2	7	full	186240	2.188208	25	7	0	152
+later	blood-stt v0.1.0	2	8	full	122880	0.903583	26	0	0	154
+later	blood-stt v0.1.0	2	9	full	237120	0.619875	48	5	21	247
+later	blood-stt v0.1.0	2	10	full	129600	0.767125	33	5	1	162
+later	blood-stt v0.1.0	2	11	full	230400	0.242792	35	2	0	197
+later	blood-stt v0.1.0	3	0	full	163200	5.155417	20	0	2	111
+later	blood-stt v0.1.0	3	1	full	374400	1.944000	63	0	12	362
+later	blood-stt v0.1.0	3	2	full	132480	0.454250	26	3	11	161
+later	blood-stt v0.1.0	3	3	full	163200	0.420000	26	4	7	147
+later	blood-stt v0.1.0	3	4	full	133440	72.014917	26	4	8	117
+later	blood-stt v0.1.0	3	5	full	115200	86.965750	18	3	3	101
+later	blood-stt v0.1.0	3	6	full	134400	1.850750	28	3	0	132
+later	blood-stt v0.1.0	3	7	full	186240	0.834417	25	7	0	152
+later	blood-stt v0.1.0	3	8	full	122880	2.472666	26	0	0	154
+later	blood-stt v0.1.0	3	9	full	237120	1.230042	48	5	21	247
+later	blood-stt v0.1.0	3	10	full	129600	1.514375	33	5	1	162
+later	blood-stt v0.1.0	3	11	full	230400	0.357333	35	2	0	197
+later	transcribe.blood 0.4.0	1	0	immediate	139840	40.989834			2	111
+later	transcribe.blood 0.4.0	1	1	immediate	332480	57.624750			8	362
+later	transcribe.blood 0.4.0	1	2	immediate	121920	44.394792			11	161
+later	transcribe.blood 0.4.0	1	3	immediate	157440	0.528625			7	147
+later	transcribe.blood 0.4.0	1	0	plus300	144640	1.134125			2	111
+later	transcribe.blood 0.4.0	1	1	plus300	337280	0.803541			8	362
+later	transcribe.blood 0.4.0	1	2	plus300	126720	0.858750			11	161
+later	transcribe.blood 0.4.0	1	3	plus300	162240	1.279250			7	147
+later	transcribe.blood 0.4.0	2	3	plus300	162240	4.383708			7	147
+later	transcribe.blood 0.4.0	2	2	plus300	126720	0.522791			11	161
+later	transcribe.blood 0.4.0	2	1	plus300	337280	0.452125			8	362
+later	transcribe.blood 0.4.0	2	0	plus300	144640	1.579584			2	111
+later	transcribe.blood 0.4.0	2	3	immediate	157440	0.700250			7	147
+later	transcribe.blood 0.4.0	2	2	immediate	121920	44.955375			11	161
+later	transcribe.blood 0.4.0	2	1	immediate	332480	57.969041			8	362
+later	transcribe.blood 0.4.0	2	0	immediate	139840	42.289208			2	111
+later	transcribe.blood 0.4.0	3	0	immediate	139840	41.537042			2	111
+later	transcribe.blood 0.4.0	3	1	immediate	332480	58.202667			8	362
+later	transcribe.blood 0.4.0	3	2	immediate	121920	43.466417			11	161
+later	transcribe.blood 0.4.0	3	3	immediate	157440	0.372875			7	147
+later	transcribe.blood 0.4.0	3	0	plus300	144640	1.121333			2	111
+later	transcribe.blood 0.4.0	3	1	plus300	337280	0.890958			8	362
+later	transcribe.blood 0.4.0	3	2	plus300	126720	0.503167			11	161
+later	transcribe.blood 0.4.0	3	3	plus300	162240	1.293416			7	147
+later	transcribe.blood 0.4.0 --parity	1	0	immediate	139840	82.333875			45	111
+later	transcribe.blood 0.4.0 --parity	1	1	immediate	332480	169.724958			95	356
+later	transcribe.blood 0.4.0 --parity	1	2	immediate	121920	124.622500			60	161
+later	transcribe.blood 0.4.0 --parity	1	3	immediate	157440	86.974458			77	147
+later	transcribe.blood 0.4.0 --parity	1	0	plus300	144640	75.847417			45	111
+later	transcribe.blood 0.4.0 --parity	1	1	plus300	337280	155.853458			101	362
+later	transcribe.blood 0.4.0 --parity	1	2	plus300	126720	84.546209			60	161
+later	transcribe.blood 0.4.0 --parity	1	3	plus300	162240	74.676959			77	147
+later	transcribe.blood 0.4.0 --parity	2	3	plus300	162240	76.072583			77	147
+later	transcribe.blood 0.4.0 --parity	2	2	plus300	126720	71.899875			60	161
+later	transcribe.blood 0.4.0 --parity	2	1	plus300	337280	146.649208			101	362
+later	transcribe.blood 0.4.0 --parity	2	0	plus300	144640	76.777125			45	111
+later	transcribe.blood 0.4.0 --parity	2	3	immediate	157440	86.512250			77	147
+later	transcribe.blood 0.4.0 --parity	2	2	immediate	121920	124.985000			60	161
+later	transcribe.blood 0.4.0 --parity	2	1	immediate	332480	164.814375			95	356
+later	transcribe.blood 0.4.0 --parity	2	0	immediate	139840	82.007083			45	111
+later	transcribe.blood 0.4.0 --parity	3	0	immediate	139840	83.202291			45	111
+later	transcribe.blood 0.4.0 --parity	3	1	immediate	332480	164.134000			95	356
+later	transcribe.blood 0.4.0 --parity	3	2	immediate	121920	123.708417			60	161
+later	transcribe.blood 0.4.0 --parity	3	3	immediate	157440	79.779792			77	147
+later	transcribe.blood 0.4.0 --parity	3	0	plus300	144640	76.298875			45	111
+later	transcribe.blood 0.4.0 --parity	3	1	plus300	337280	152.682416			101	362
+later	transcribe.blood 0.4.0 --parity	3	2	plus300	126720	87.123667			60	161
+later	transcribe.blood 0.4.0 --parity	3	3	plus300	162240	77.413250			77	147
+later	blood-stt v0.1.0	1	0	immediate	139840	66.126500			2	111
+later	blood-stt v0.1.0	1	1	immediate	332480	149.120583			2	362
+later	blood-stt v0.1.0	1	2	immediate	121920	124.575708			11	161
+later	blood-stt v0.1.0	1	3	immediate	157440	1.683791			7	147
+later	blood-stt v0.1.0	1	0	plus300	144640	1.422125			2	111
+later	blood-stt v0.1.0	1	1	plus300	337280	0.796792			2	362
+later	blood-stt v0.1.0	1	2	plus300	126720	75.368083			11	161
+later	blood-stt v0.1.0	1	3	plus300	162240	0.987250			7	147
+later	blood-stt v0.1.0	2	3	plus300	162240	1.594291			7	147
+later	blood-stt v0.1.0	2	2	plus300	126720	70.062208			11	161
+later	blood-stt v0.1.0	2	1	plus300	337280	1.199417			2	362
+later	blood-stt v0.1.0	2	0	plus300	144640	1.040292			2	111
+later	blood-stt v0.1.0	2	3	immediate	157440	1.640292			7	147
+later	blood-stt v0.1.0	2	2	immediate	121920	139.900500			11	161
+later	blood-stt v0.1.0	2	1	immediate	332480	147.532500			2	362
+later	blood-stt v0.1.0	2	0	immediate	139840	65.642500			2	111
+later	blood-stt v0.1.0	3	0	immediate	139840	66.341000			2	111
+later	blood-stt v0.1.0	3	1	immediate	332480	145.488417			2	362
+later	blood-stt v0.1.0	3	2	immediate	121920	139.436833			11	161
+later	blood-stt v0.1.0	3	3	immediate	157440	0.513625			7	147
+later	blood-stt v0.1.0	3	0	plus300	144640	1.284583			2	111
+later	blood-stt v0.1.0	3	1	plus300	337280	0.708833			12	362
+later	blood-stt v0.1.0	3	2	plus300	126720	69.746541			11	161
+later	blood-stt v0.1.0	3	3	plus300	162240	1.193792			7	147
+later-4	transcribe.blood 0.4.0	1	0	full	163200	4.833834	20	0	2	111
+later-4	transcribe.blood 0.4.0	1	1	full	374400	1.628709	63	0	8	362
+later-4	transcribe.blood 0.4.0	1	2	full	132480	1.561417	26	3	11	161
+later-4	transcribe.blood 0.4.0	1	3	full	163200	0.993375	26	4	7	147
+later-4	transcribe.blood 0.4.0	1	4	full	133440	55.106417	26	4	1	117
+later-4	transcribe.blood 0.4.0	1	5	full	115200	1.380541	18	3	2	101
+later-4	transcribe.blood 0.4.0	1	6	full	134400	0.634291	28	3	0	132
+later-4	transcribe.blood 0.4.0	1	7	full	186240	0.619333	25	7	4	152
+later-4	transcribe.blood 0.4.0	1	8	full	122880	1.695458	26	0	0	154
+later-4	transcribe.blood 0.4.0	1	9	full	237120	0.842042	48	2	4	261
+later-4	transcribe.blood 0.4.0	1	10	full	129600	0.611708	33	5	2	162
+later-4	transcribe.blood 0.4.0	1	11	full	230400	9.603416	35	2	2	197
+later-4	transcribe.blood 0.4.0	2	0	full	163200	5.792833	20	0	2	111
+later-4	transcribe.blood 0.4.0	2	1	full	374400	1.031750	63	0	8	362
+later-4	transcribe.blood 0.4.0	2	2	full	132480	1.666959	26	3	11	161
+later-4	transcribe.blood 0.4.0	2	3	full	163200	1.143333	26	4	7	147
+later-4	transcribe.blood 0.4.0	2	4	full	133440	59.916125	26	4	1	117
+later-4	transcribe.blood 0.4.0	2	5	full	115200	1.339959	18	3	2	101
+later-4	transcribe.blood 0.4.0	2	6	full	134400	4.953417	28	3	0	132
+later-4	transcribe.blood 0.4.0	2	7	full	186240	0.881959	25	7	4	152
+later-4	transcribe.blood 0.4.0	2	8	full	122880	1.625542	26	0	0	154
+later-4	transcribe.blood 0.4.0	2	9	full	237120	0.909917	48	2	4	261
+later-4	transcribe.blood 0.4.0	2	10	full	129600	0.542083	33	5	2	162
+later-4	transcribe.blood 0.4.0	2	11	full	230400	8.994708	35	2	2	197
+later-4	transcribe.blood 0.4.0	3	0	full	163200	5.279333	20	0	2	111
+later-4	transcribe.blood 0.4.0	3	1	full	374400	1.424291	63	0	8	362
+later-4	transcribe.blood 0.4.0	3	2	full	132480	1.445416	26	3	11	161
+later-4	transcribe.blood 0.4.0	3	3	full	163200	0.248708	26	4	7	147
+later-4	transcribe.blood 0.4.0	3	4	full	133440	60.047541	26	4	1	117
+later-4	transcribe.blood 0.4.0	3	5	full	115200	1.217042	18	3	2	101
+later-4	transcribe.blood 0.4.0	3	6	full	134400	0.703417	28	3	0	132
+later-4	transcribe.blood 0.4.0	3	7	full	186240	0.330916	25	7	4	152
+later-4	transcribe.blood 0.4.0	3	8	full	122880	1.515041	26	0	0	154
+later-4	transcribe.blood 0.4.0	3	9	full	237120	0.439958	48	2	4	261
+later-4	transcribe.blood 0.4.0	3	10	full	129600	0.162792	33	5	2	162
+later-4	transcribe.blood 0.4.0	3	11	full	230400	4.527417	35	2	2	197
+later-4	transcribe.blood 0.4.0 --parity	1	0	full	163200	74.797791	20	0	45	111
+later-4	transcribe.blood 0.4.0 --parity	1	1	full	374400	262.249041	63	1	119	357
+later-4	transcribe.blood 0.4.0 --parity	1	2	full	132480	83.908584	26	3	60	161
+later-4	transcribe.blood 0.4.0 --parity	1	3	full	163200	82.132958	26	4	77	147
+later-4	transcribe.blood 0.4.0 --parity	1	4	full	133440	88.382625	26	4	48	117
+later-4	transcribe.blood 0.4.0 --parity	1	5	full	115200	75.968208	18	3	45	101
+later-4	transcribe.blood 0.4.0 --parity	1	6	full	134400	84.284208	28	3	34	132
+later-4	transcribe.blood 0.4.0 --parity	1	7	full	186240	127.657542	25	7	42	152
+later-4	transcribe.blood 0.4.0 --parity	1	8	full	122880	61.836167	26	0	38	154
+later-4	transcribe.blood 0.4.0 --parity	1	9	full	237120	116.397584	48	3	127	250
+later-4	transcribe.blood 0.4.0 --parity	1	10	full	129600	62.817666	33	5	48	162
+later-4	transcribe.blood 0.4.0 --parity	1	11	full	230400	101.350791	35	2	33	197
+later-4	transcribe.blood 0.4.0 --parity	2	0	full	163200	74.391083	20	0	45	111
+later-4	transcribe.blood 0.4.0 --parity	2	1	full	374400	264.024292	63	1	119	357
+later-4	transcribe.blood 0.4.0 --parity	2	2	full	132480	83.644500	26	3	60	161
+later-4	transcribe.blood 0.4.0 --parity	2	3	full	163200	82.023333	26	4	77	147
+later-4	transcribe.blood 0.4.0 --parity	2	4	full	133440	86.626209	26	4	48	117
+later-4	transcribe.blood 0.4.0 --parity	2	5	full	115200	63.098833	18	3	45	101
+later-4	transcribe.blood 0.4.0 --parity	2	6	full	134400	87.323250	28	3	34	132
+later-4	transcribe.blood 0.4.0 --parity	2	7	full	186240	139.268875	25	7	42	152
+later-4	transcribe.blood 0.4.0 --parity	2	8	full	122880	61.792333	26	0	38	154
+later-4	transcribe.blood 0.4.0 --parity	2	9	full	237120	117.722250	48	3	127	250
+later-4	transcribe.blood 0.4.0 --parity	2	10	full	129600	63.028500	33	5	48	162
+later-4	transcribe.blood 0.4.0 --parity	2	11	full	230400	114.875458	35	2	33	197
+later-4	transcribe.blood 0.4.0 --parity	3	0	full	163200	74.184125	20	0	45	111
+later-4	transcribe.blood 0.4.0 --parity	3	1	full	374400	269.172375	63	1	119	357
+later-4	transcribe.blood 0.4.0 --parity	3	2	full	132480	80.599750	26	3	60	161
+later-4	transcribe.blood 0.4.0 --parity	3	3	full	163200	82.092667	26	4	77	147
+later-4	transcribe.blood 0.4.0 --parity	3	4	full	133440	87.508375	26	4	48	117
+later-4	transcribe.blood 0.4.0 --parity	3	5	full	115200	71.434458	18	3	45	101
+later-4	transcribe.blood 0.4.0 --parity	3	6	full	134400	87.570209	28	3	34	132
+later-4	transcribe.blood 0.4.0 --parity	3	7	full	186240	134.618083	25	7	42	152
+later-4	transcribe.blood 0.4.0 --parity	3	8	full	122880	62.776333	26	0	38	154
+later-4	transcribe.blood 0.4.0 --parity	3	9	full	237120	117.968083	48	3	127	250
+later-4	transcribe.blood 0.4.0 --parity	3	10	full	129600	62.333458	33	5	48	162
+later-4	transcribe.blood 0.4.0 --parity	3	11	full	230400	108.940333	35	2	33	197
+later-4	blood-stt v0.1.0	1	0	full	163200	1.714792	20	0	2	111
+later-4	blood-stt v0.1.0	1	1	full	374400	1.407875	63	0	12	362
+later-4	blood-stt v0.1.0	1	2	full	132480	1.580417	26	3	11	161
+later-4	blood-stt v0.1.0	1	3	full	163200	1.205958	26	4	7	147
+later-4	blood-stt v0.1.0	1	4	full	133440	71.030833	26	4	8	117
+later-4	blood-stt v0.1.0	1	5	full	115200	88.124958	18	3	3	101
+later-4	blood-stt v0.1.0	1	6	full	134400	1.198417	28	3	0	132
+later-4	blood-stt v0.1.0	1	7	full	186240	1.145583	25	7	0	152
+later-4	blood-stt v0.1.0	1	8	full	122880	1.295042	26	0	0	154
+later-4	blood-stt v0.1.0	1	9	full	237120	0.462709	48	5	21	247
+later-4	blood-stt v0.1.0	1	10	full	129600	0.279917	33	5	1	162
+later-4	blood-stt v0.1.0	1	11	full	230400	0.436208	35	2	0	197
+later-4	blood-stt v0.1.0	2	0	full	163200	5.550375	20	0	2	111
+later-4	blood-stt v0.1.0	2	1	full	374400	0.450833	63	0	12	362
+later-4	blood-stt v0.1.0	2	2	full	132480	0.243958	26	3	11	161
+later-4	blood-stt v0.1.0	2	3	full	163200	1.366792	26	4	7	147
+later-4	blood-stt v0.1.0	2	4	full	133440	73.338917	26	4	8	117
+later-4	blood-stt v0.1.0	2	5	full	115200	65.754292	18	3	3	101
+later-4	blood-stt v0.1.0	2	6	full	134400	0.520625	28	3	0	132
+later-4	blood-stt v0.1.0	2	7	full	186240	1.485791	25	7	0	152
+later-4	blood-stt v0.1.0	2	8	full	122880	0.292792	26	0	0	154
+later-4	blood-stt v0.1.0	2	9	full	237120	0.775584	48	5	34	247
+later-4	blood-stt v0.1.0	2	10	full	129600	0.455250	33	5	1	162
+later-4	blood-stt v0.1.0	2	11	full	230400	0.262459	35	2	0	197
+later-4	blood-stt v0.1.0	3	0	full	163200	4.843917	20	0	2	111
+later-4	blood-stt v0.1.0	3	1	full	374400	0.942917	63	0	2	362
+later-4	blood-stt v0.1.0	3	2	full	132480	0.672542	26	3	11	161
+later-4	blood-stt v0.1.0	3	3	full	163200	0.417542	26	4	7	147
+later-4	blood-stt v0.1.0	3	4	full	133440	74.411209	26	4	8	117
+later-4	blood-stt v0.1.0	3	5	full	115200	90.363625	18	3	3	101
+later-4	blood-stt v0.1.0	3	6	full	134400	2.881125	28	3	0	132
+later-4	blood-stt v0.1.0	3	7	full	186240	0.806042	25	7	0	152
+later-4	blood-stt v0.1.0	3	8	full	122880	0.454958	26	0	0	154
+later-4	blood-stt v0.1.0	3	9	full	237120	1.184584	48	5	21	247
+later-4	blood-stt v0.1.0	3	10	full	129600	1.664333	33	5	1	162
+later-4	blood-stt v0.1.0	3	11	full	230400	1.335750	35	2	0	197
+later-4	transcribe.blood 0.4.0	1	0	immediate	139840	49.874167			2	111
+later-4	transcribe.blood 0.4.0	1	1	immediate	332480	61.318375			8	362
+later-4	transcribe.blood 0.4.0	1	2	immediate	121920	57.150959			11	161
+later-4	transcribe.blood 0.4.0	1	3	immediate	157440	0.567875			7	147
+later-4	transcribe.blood 0.4.0	1	0	plus300	144640	0.824792			2	111
+later-4	transcribe.blood 0.4.0	1	1	plus300	337280	0.565333			8	362
+later-4	transcribe.blood 0.4.0	1	2	plus300	126720	0.392333			11	161
+later-4	transcribe.blood 0.4.0	1	3	plus300	162240	1.445791			7	147
+later-4	transcribe.blood 0.4.0	2	3	plus300	162240	1.531834			7	147
+later-4	transcribe.blood 0.4.0	2	2	plus300	126720	0.968333			11	161
+later-4	transcribe.blood 0.4.0	2	1	plus300	337280	1.051333			8	362
+later-4	transcribe.blood 0.4.0	2	0	plus300	144640	0.664333			2	111
+later-4	transcribe.blood 0.4.0	2	3	immediate	157440	0.901125			7	147
+later-4	transcribe.blood 0.4.0	2	2	immediate	121920	57.701792			11	161
+later-4	transcribe.blood 0.4.0	2	1	immediate	332480	63.965084			8	362
+later-4	transcribe.blood 0.4.0	2	0	immediate	139840	49.718250			2	111
+later-4	transcribe.blood 0.4.0	3	0	immediate	139840	52.597375			2	111
+later-4	transcribe.blood 0.4.0	3	1	immediate	332480	50.869125			8	362
+later-4	transcribe.blood 0.4.0	3	2	immediate	121920	56.159375			11	161
+later-4	transcribe.blood 0.4.0	3	3	immediate	157440	0.906708			7	147
+later-4	transcribe.blood 0.4.0	3	0	plus300	144640	0.590583			2	111
+later-4	transcribe.blood 0.4.0	3	1	plus300	337280	0.662375			8	362
+later-4	transcribe.blood 0.4.0	3	2	plus300	126720	1.553916			11	161
+later-4	transcribe.blood 0.4.0	3	3	plus300	162240	0.818583			7	147
+later-4	transcribe.blood 0.4.0 --parity	1	0	immediate	139840	82.865458			45	111
+later-4	transcribe.blood 0.4.0 --parity	1	1	immediate	332480	153.596166			95	356
+later-4	transcribe.blood 0.4.0 --parity	1	2	immediate	121920	123.009500			60	161
+later-4	transcribe.blood 0.4.0 --parity	1	3	immediate	157440	73.177584			77	147
+later-4	transcribe.blood 0.4.0 --parity	1	0	plus300	144640	59.197500			45	111
+later-4	transcribe.blood 0.4.0 --parity	1	1	plus300	337280	150.239375			101	362
+later-4	transcribe.blood 0.4.0 --parity	1	2	plus300	126720	62.405125			60	161
+later-4	transcribe.blood 0.4.0 --parity	1	3	plus300	162240	75.058416			77	147
+later-4	transcribe.blood 0.4.0 --parity	2	3	plus300	162240	74.928750			77	147
+later-4	transcribe.blood 0.4.0 --parity	2	2	plus300	126720	82.626833			60	161
+later-4	transcribe.blood 0.4.0 --parity	2	1	plus300	337280	152.605417			101	362
+later-4	transcribe.blood 0.4.0 --parity	2	0	plus300	144640	75.028208			45	111
+later-4	transcribe.blood 0.4.0 --parity	2	3	immediate	157440	86.174292			77	147
+later-4	transcribe.blood 0.4.0 --parity	2	2	immediate	121920	107.941542			60	161
+later-4	transcribe.blood 0.4.0 --parity	2	1	immediate	332480	163.654667			95	356
+later-4	transcribe.blood 0.4.0 --parity	2	0	immediate	139840	81.463708			45	111
+later-4	transcribe.blood 0.4.0 --parity	3	0	immediate	139840	82.214916			45	111
+later-4	transcribe.blood 0.4.0 --parity	3	1	immediate	332480	165.818000			95	356
+later-4	transcribe.blood 0.4.0 --parity	3	2	immediate	121920	123.526709			60	161
+later-4	transcribe.blood 0.4.0 --parity	3	3	immediate	157440	86.863667			77	147
+later-4	transcribe.blood 0.4.0 --parity	3	0	plus300	144640	58.431666			45	111
+later-4	transcribe.blood 0.4.0 --parity	3	1	plus300	337280	154.000709			101	362
+later-4	transcribe.blood 0.4.0 --parity	3	2	plus300	126720	61.931375			60	161
+later-4	transcribe.blood 0.4.0 --parity	3	3	plus300	162240	73.853250			77	147
+later-4	blood-stt v0.1.0	1	0	immediate	139840	67.899417			2	111
+later-4	blood-stt v0.1.0	1	1	immediate	332480	151.938750			2	362
+later-4	blood-stt v0.1.0	1	2	immediate	121920	133.172166			11	161
+later-4	blood-stt v0.1.0	1	3	immediate	157440	0.285250			7	147
+later-4	blood-stt v0.1.0	1	0	plus300	144640	1.154333			2	111
+later-4	blood-stt v0.1.0	1	1	plus300	337280	1.345459			2	362
+later-4	blood-stt v0.1.0	1	2	plus300	126720	69.109708			11	161
+later-4	blood-stt v0.1.0	1	3	plus300	162240	1.041541			7	147
+later-4	blood-stt v0.1.0	2	3	plus300	162240	0.391833			7	147
+later-4	blood-stt v0.1.0	2	2	plus300	126720	70.212916			11	161
+later-4	blood-stt v0.1.0	2	1	plus300	337280	0.304375			12	362
+later-4	blood-stt v0.1.0	2	0	plus300	144640	0.864875			2	111
+later-4	blood-stt v0.1.0	2	3	immediate	157440	0.546458			7	147
+later-4	blood-stt v0.1.0	2	2	immediate	121920	138.039041			11	161
+later-4	blood-stt v0.1.0	2	1	immediate	332480	87.810000			5	362
+later-4	blood-stt v0.1.0	2	0	immediate	139840	66.334625			2	111
+later-4	blood-stt v0.1.0	3	0	immediate	139840	67.312333			2	111
+later-4	blood-stt v0.1.0	3	1	immediate	332480	72.289500			12	362
+later-4	blood-stt v0.1.0	3	2	immediate	121920	141.528459			11	161
+later-4	blood-stt v0.1.0	3	3	immediate	157440	0.739667			7	147
+later-4	blood-stt v0.1.0	3	0	plus300	144640	0.371917			2	111
+later-4	blood-stt v0.1.0	3	1	plus300	337280	1.213333			12	362
+later-4	blood-stt v0.1.0	3	2	plus300	126720	69.035000			11	161
+later-4	blood-stt v0.1.0	3	3	plus300	162240	0.707125			7	147
