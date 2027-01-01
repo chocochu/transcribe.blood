@@ -8,13 +8,10 @@ priv const ABOUT: str = "Transcribe recordings or stream dictation on your own m
 /// A plain Markdown export should link to the numbers instead of embedding the UI source.
 priv fn grid_text(_: bloody.Props) -> str { "[All benchmark results](/benchmarks/results/)" }
 
-priv fn site(rows: [Benchmark]) -> bloody.Site needs { std.sys.Fs } {
+priv fn site(rows: [Benchmark]) -> bloody.Site {
     let theme = bloody.ui.with(bloody.ui.Options {
         layout: .Notebook
         radius: .Small
-        neutral: .Warm
-        accent: "light-dark(#b63519, #ff8768)"
-        accent_fill: "#be381a"
     })
     for component in mut theme.components {
         if component.name == "ui" { component.markdown = .Some(grid_text) }
@@ -29,7 +26,7 @@ priv fn site(rows: [Benchmark]) -> bloody.Site needs { std.sys.Fs } {
         ui: "grid"
         base_url: ""
         trailing_slash: true
-        logo: std.sys.Fs.read_text("public/favicon.svg") catch { _ => "" }
+        logo: r#"<img src="/favicon.svg" width="22" height="22" alt="">"#
         favicon: ["/favicon.svg"]
         github: REPOSITORY.clone()
         links: [

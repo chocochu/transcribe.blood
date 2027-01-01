@@ -12,15 +12,15 @@ priv const STYLE: str = r#"
 .launch h1 { margin: 1.4rem 0; font-size: clamp(3rem, 5.25vw, 4.6rem); line-height: 1.02; letter-spacing: -.044em; font-weight: 665; }
 .pitch > p { font-size: clamp(1.05rem, 1.4vw, 1.25rem); line-height: 1.48; color: var(--bd-muted); max-width: 46ch; margin: 0 0 1.8rem; }
 .pitch > p.platforms { font-size: .875rem; margin: .9rem 0 0; }
-.proof { position: relative; isolation: isolate; overflow: hidden; display: flex; flex-direction: column; aspect-ratio: 1.07; padding: clamp(1.25rem, 2.6vw, 2.4rem); color: #27150c; background: #ff6441; border-radius: var(--bd-radius-panel); text-decoration: none; }
-.proof::before { content: ""; position: absolute; z-index: -1; inset: 0; background: repeating-radial-gradient(ellipse 96% 72% at 104% -12%, transparent 0 8px, #401e0a66 8.25px 9px, transparent 9.25px 12px); mask-image: linear-gradient(230deg, #000 8%, #0000 56%); }
+.proof { position: relative; isolation: isolate; overflow: hidden; display: flex; flex-direction: column; aspect-ratio: 1.07; padding: clamp(1.25rem, 2.6vw, 2.4rem); --red: #e81728; color: #fff; background: var(--red); border-radius: var(--bd-radius-panel); text-decoration: none; }
+.proof::before { content: ""; position: absolute; z-index: -1; inset: 0; background: repeating-radial-gradient(ellipse 96% 72% at 104% -12%, transparent 0 8px, #93071988 8.25px 9px, transparent 9.25px 12px); mask-image: linear-gradient(230deg, #000 8%, #0000 56%); }
 .proof-title, .proof-footer { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5rem; font-weight: 550; }
 .proof-title { font-size: .9rem; }
-.proof-title span { padding: .12em .4em; background: #ff6441; }
+.proof-title span { padding: .12em .4em; background: var(--red); }
 .proof-value { margin-top: auto; display: flex; align-items: baseline; gap: .75rem; font-weight: 560; font-size: clamp(1rem, 1.75vw, 1.55rem); letter-spacing: -.04em; white-space: nowrap; }
 .proof-value strong { font-size: min(9.2vw, 7.4rem); font-weight: 625; line-height: 1; letter-spacing: -.035em; }
 .proof-note { font-size: clamp(1.07rem, 1.65vw, 1.42rem); letter-spacing: -.035em; margin: .6rem 0 auto; }
-.proof-footer { border-top: 1px solid #27150c66; padding-top: 1rem; font-size: .875rem; }
+.proof-footer { border-top: 1px solid #fff6; padding-top: 1rem; font-size: .875rem; }
 .proof:hover .proof-footer span { text-decoration: underline; text-underline-offset: .2em; }
 .bd-prose td, .bd-prose th { font-variant-numeric: tabular-nums; }
 .bd-prose :is(td, th) small { display: block; color: var(--bd-muted); font-size: .8125rem; font-weight: 400; line-height: 1.4; }

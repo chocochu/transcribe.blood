@@ -105,12 +105,12 @@ fn colors(theme: ui.tokens.Theme) -> serumui.Palette {
         .Dark => serumui.Palette {
             bg: c(0x0d0d0du32), sunken: c(0x141414u32), surface: c(0x141414u32), raised: c(0x1e1e1eu32), overlay: c(0x1e1e1eu32)
             selected: c(0x2b2b2bu32), border: c(0x303030u32), subtle: c(0x303030u32), text: c(0xedededu32), muted: c(0xa3a3a3u32)
-            faint: c(0x8c8c8cu32), accent: c(0xff6944u32), ..base
+            faint: c(0x8c8c8cu32), accent: c(0xff5a5fu32), ..base
         }
         .Light => serumui.Palette {
             bg: c(0xffffffu32), sunken: c(0xffffffu32), surface: c(0xffffffu32), raised: c(0xf4f4f4u32), overlay: c(0xf4f4f4u32)
             selected: c(0xe8e8e8u32), border: c(0xdcdcdcu32), subtle: c(0xdcdcdcu32), text: c(0x141414u32), muted: c(0x575757u32)
-            faint: c(0x646464u32), accent: c(0xb62d12u32), ..base
+            faint: c(0x646464u32), accent: c(0xd3001fu32), ..base
         }
     }
 }
