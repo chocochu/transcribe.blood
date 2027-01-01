@@ -106,7 +106,7 @@ transcribe -m qwen --live english.wav
 transcribe -m qwen-hk -l yue --live --vad vad.gguf recording.wav
 ```
 
-Silero suppresses silence and desk noise, but can reject very short or quiet replies. See [silence benchmarks](/benchmarks/earlier/#silence) and the [Silero download link](/install/#vad).
+Silero suppresses silence and desk noise, but can reject very short or quiet replies. See [silence benchmarks](/benchmarks/qwen/#silence) and the [Silero download link](/install/#vad).
 
 ## Streams, exit codes & scripting [#scripting]
 

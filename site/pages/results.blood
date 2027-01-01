@@ -1,8 +1,11 @@
-/// The page with every benchmark result, made from the TSV that visitors can download. The table on
-/// /benchmarks/ reads the same file: see `grid/rows.blood`.
+/// The result tables of the benchmark pages, made from the TSV that visitors can download. The table
+/// on /benchmarks/compare/ reads the same file: see `grid/rows.blood`.
 namespace pages
 
 priv const BENCHMARKS_TABLE: str = "../bench/results/benchmarks.tsv"
+
+/// Where the generated parts of pages go. A page takes one in with `::include`.
+priv const PARTS: str = "target/results"
 
 priv struct Benchmark {
     sample_id: str
@@ -59,39 +62,23 @@ priv fn timing_label(r: Benchmark) -> str {
 priv const LIBRISPEECH: str = "https://www.openslr.org/12/"
 priv const FLEURS: str = "https://huggingface.co/datasets/google/fleurs"
 priv const WHISPERED_AUDIO: str = "https://huggingface.co/datasets/Malfaro43/whisperedAudio-benchmark"
-priv const COMMON_VOICE: str = "https://huggingface.co/datasets/hon9kon9ize/commonvoice_16_1_bert_vits2"
-priv const MCE: str = "https://huggingface.co/datasets/AlienKevin/mixed_cantonese_and_english_speech"
 
 priv fn corpus_url(name: str) -> str {
     match name {
         "LibriSpeech" => LIBRISPEECH
         "FLEURS" => FLEURS
         "whisperedAudio" => WHISPERED_AUDIO
-        "Common Voice" => COMMON_VOICE
-        "MCE" => MCE
-        "Earnings22" => "https://github.com/revdotcom/speech-datasets/tree/main/earnings22"
-        "AMI" => "https://groups.inf.ed.ac.uk/ami/corpus/"
-        "VoxPopuli" => "https://github.com/facebookresearch/voxpopuli"
-        "WenetSpeech-Yue" => "https://huggingface.co/datasets/ASLP-lab/WSYue-ASR-eval"
-        "JFK" => "https://github.com/handy-computer/transcribe.cpp/blob/fcdf11ce393741db1bf7a84c9d3b6d74c6684866/samples/jfk.wav"
         _ => ""
     }
 }
 
 priv fn test_source(key: str) -> (str, str) {
     let fleurs = "$FLEURS/tree/70bb2e84b976b7e960aa89f1c648e09c59f894dd"
-    let leaderboard = "https://huggingface.co/datasets/hf-audio/open-asr-leaderboard/tree/de79e57adf9983993bcc72586d7313460825f5eb"
     let url = match key {
         "en55" | "en100" => "$fleurs/parquet-data/en_us"
         "fr43" | "live" | "release" | "pause" => "$fleurs/parquet-data/fr_fr"
         "es40" => "$fleurs/parquet-data/es_419"
-        "hk" => "$fleurs/data/yue_hant_hk"
         "read" | "whispered" => "$WHISPERED_AUDIO/tree/f39f747149951c55d401c25b1a68819f93295912"
-        "mixed" | "mixed-live" | "cantonese" => "$COMMON_VOICE/tree/00d2d93efedca183fc034bdbf3e24ce2c211ccfd"
-        "mce" => "$MCE/tree/f2407dcb5dfab12fe0fc7275df8ac35affeddc93"
-        "earnings" | "earnings-live" | "calls" => "$leaderboard/earnings22"
-        "ami" => "$leaderboard/ami"
-        "voxpopuli" => "$leaderboard/voxpopuli"
         "files5" | "files3" => return ("How we joined the recordings", "https://github.com/Heman10x-NGU/whisper.blood/blob/9d2bb14a1a004902de43393d4eced2e2a5d3d0c3/tests/build_audio.py")
         _ => ""
     }
@@ -99,41 +86,23 @@ priv fn test_source(key: str) -> (str, str) {
 }
 
 /// Each group describes a single clock, sample and scoring method.
-priv fn test_info(key: str) -> (str, str, str, str) {
+priv fn test_info(key: str, family: str) -> (str, str, str, str) {
     let paired = "143 [Expresso](https://speechbot.github.io/expresso/) and 21 [EARS](https://github.com/facebookresearch/ears_dataset) sentences, each recorded twice. We timed a single pass from sending a WAV path to receiving the transcript, after two warm-ups. Each delivery has 1,944 reference words. Empty transcripts count toward word error."
     let single = "We timed one pass per engine on the same clips in separate sessions. The model and audio were in memory. Timers cover each engine’s recognition call, including frame submission for transcribe.blood. Loading and file reads are excluded."
-    let languages = "We used the first clips in the test split. $single Cohere 2 Nano ran on CPU in blood-stt and on Metal in the other engines."
-    let old_live = "We sent 20 ms frames at speaking speed and timed the wait from the last sample to final text. The p95 is the wait that 95% of requests finished within."
-    let old_files = "We passed each recording to the loaded model in memory. Timings exclude file reading, model loading and scoring. Speed uses the total audio and processing times across all passes."
-    let unified = "Both engines produced the same transcripts. We counted each usable reference once. The error rate includes substitutions, insertions and deletions."
+    let languages = "We used the first clips in the test split. $single${if family == "cohere" { " Cohere 2 Nano ran on CPU in blood-stt and on Metal in the other engines." } else { "" }}"
+    let again = "We used the first clips in the test split and the same method as [in English](#test-en55)."
     match key {
         "files5" => ("LibriSpeech", "test-clean", "5 files · 39 min 42 s · 3 rounds", "We joined 331 utterances from five readers into five files with 6,825 words. Each file ran in a fresh process. We report the median round total, including launch, model load and exit. Peak memory is the largest single process footprint, including Metal.")
         "files3" => ("LibriSpeech", "test-clean · subset", "3 files · 23 min 52 s · 4,010 words", "These three readers also appear in the five-file test. We timed a fresh process per file and took the median total of five rounds for stock Whisper base.en and three for every other model.")
         "whispered" => ("whisperedAudio", "Whispered", "164 clips · 13 min 03 s · 1 pass", paired)
         "read" => ("whisperedAudio", "Read aloud", "164 clips · 12 min 25 s · 1 pass", paired)
-        "en100" => ("FLEURS", "US English", "100 clips · 2,144 words", "Only TinyASR has comparable timings here. $single For Whisper, whisper.blood’s clock also included WAV reads and communication with the client, so we show only word errors. FUTO used English FLEURS for ACFT training.")
-        "en55" => ("FLEURS", "US English", "55 clips · 1,210 words", "$languages TinyASR uses the first 55 of the 100 English clips. We reused those timings for transcribe.blood. Blood-stt ran a separate 55-clip pass.")
-        "fr43" => ("FLEURS", "French", "43 clips · 1,217 words", languages)
-        "es40" => ("FLEURS", "Latin American Spanish", "40 clips · 996 words", languages)
+        "en100" => ("FLEURS", "US English · 100 clips", "100 clips · 2,144 words", if family == "whisper" { "We compare only word errors here. The whisper.blood clock also included WAV reads and communication with the client. FUTO used English FLEURS for ACFT training." } else { single })
+        "en55" => ("FLEURS", "US English · 55 clips", "55 clips · 1,210 words", if family == "tinyasr" { "$languages These are the first 55 of the 100 English clips. We reused those timings for transcribe.blood. Blood-stt ran a separate 55-clip pass." } else { languages })
+        "fr43" => ("FLEURS", "French", "43 clips · 1,217 words", again)
+        "es40" => ("FLEURS", "Latin American Spanish", "40 clips · 996 words", again)
         "live" => ("FLEURS", "French · full clip", "12 clips · 3 rounds · pilot", "We replayed each recording at speaking speed and measured the median wait from release to final text. Natural trailing silence gave both engines time to finish. The 0.16 ms difference is below clock resolution. Preview time starts with the first sample. Edits count revisions per 100 final characters.")
         "release" => ("FLEURS", "French · last sound", "4 clips · 3 rounds · pilot", "We cut four recordings at the last sound. We took the median of three releases per clip and then the median across the four clips. The cuts have no reference transcripts.")
         "pause" => ("FLEURS", "French · 300 ms of silence", "4 clips · 3 rounds · pilot", "We added 300 ms of silence to the same four cuts before release. Both engines finished within about one clock tick.")
-        "clean" => ("LibriSpeech", "test-clean", "2,620 files · 53,029 words", "$old_files Four passes in alternating order.")
-        "cantonese" => ("Common Voice", "Cantonese", "17,400 files · 16,182 scored", "$old_files Two passes. Only labeled files count toward character error rate (CER).")
-        "short" => ("LibriSpeech", "test-clean · tuning sample", "35 clips · 444 words", "$old_files We used these clips during tuning. The updated Parakeet run measured timing and checked transcript agreement.")
-        "other" => ("LibriSpeech", "test-other", "33 new speakers · 452 words", old_files)
-        "earnings" => ("Earnings22", "English", "18 excerpts · 6 calls · 864 words", old_files)
-        "mixed" => ("Common Voice", "Cantonese and English", "69 tuning clips · 886 mixed units", "$old_files Mixed error rate (MER) counts individual Chinese characters, English words and digit sequences.")
-        "hk" => ("FLEURS", "Cantonese", "819 files · 28,997 characters", unified)
-        "mce" => ("MCE", "Cantonese and English", "256 files · 6,840 mixed units", "$unified Koelony used this corpus for training and development. Overlap with the test sample is unknown.")
-        "voxpopuli" => ("VoxPopuli", "English", "1,842 files · 44,079 words", unified)
-        "ami" => ("AMI", "Meetings", "12,643 files · 89,648 words", "$unified Normalization left 990 transcripts empty. We excluded those from scoring.")
-        "calls" => ("Earnings22", "Calls", "2,741 files · 48,899 words", "$unified Normalization left four transcripts empty. We excluded those from scoring.")
-        "ls-other" => ("LibriSpeech", "test-other", "2,939 files · 52,884 words", unified)
-        "short-live" => ("LibriSpeech", "test-clean · live", "35 tuning clips · 444 words", old_live)
-        "other-live" => ("LibriSpeech", "test-other · live", "33 new speakers · 452 words", old_live)
-        "earnings-live" => ("Earnings22", "English · live", "18 excerpts · 6 calls", old_live)
-        "mixed-live" => ("Common Voice", "Cantonese and English · live", "69 tuning clips · 886 mixed units", old_live)
         _ => ("", "", "", "")
     }
 }
@@ -170,18 +139,12 @@ priv fn result_cell(r: Benchmark, best: bool) -> str {
 }
 
 /// A heading, how the test was done, and a table with a column for each engine that took part.
-priv fn push_test(mut out: str, rows: [Benchmark], archive: bool) {
+priv fn push_test(mut out: str, rows: [Benchmark], family: str) {
     let key = rows[0].sample_id
-    let (dataset, name, sample, method) = test_info(key)
+    let (dataset, name, sample, method) = test_info(key, family)
     let corpus = corpus_url(dataset)
     assert !corpus.is_empty()
-    let id = match key {
-        "files5" => "english-files"
-        "live" => "tinyasr-live"
-        _ => "test-$key"
-    }
-    let clock = if key == "en100" { "Single pass · TinyASR only" } else { timing_label(rows[0]) }
-    out.push("${if archive { "###" } else { "##" }} $dataset · $name [#$id]\n\n$sample · $clock\n\n$method [$dataset]($corpus)")
+    out.push("## $dataset · $name [#test-$key]\n\n$sample · ${timing_label(rows[0])}\n\n$method [$dataset]($corpus)")
     let (label, source) = test_source(key)
     if !source.is_empty() { out.push(" · [$label]($source)") }
     out.push("\n\n| Model |")
@@ -191,8 +154,7 @@ priv fn push_test(mut out: str, rows: [Benchmark], archive: bool) {
         for r in rows {
             if r.engine != engine { continue }
             engines.push(engine.clone())
-            // The archive has several builds of transcribe.blood in one column.
-            out.push(if archive && engine == "transcribe.blood" { " $engine |" } else { " $engine <small>${r.version}</small> |" })
+            out.push(" $engine <small>${r.version}</small> |")
             break
         }
     }
@@ -209,12 +171,7 @@ priv fn push_test(mut out: str, rows: [Benchmark], archive: bool) {
         for r in rows[i..end] { top = std.num.max(top, score(r)) }
         out.push("| $model <small>${backend(model)}</small>")
         if !rows[i].references.is_empty() {
-            let units = match rows[i].unit {
-                "CER" => "characters"
-                "MER" => "mixed units"
-                _ => "words"
-            }
-            out.push("<small>${rows[i].references} reference $units</small>")
+            out.push("<small>${rows[i].references} reference words</small>")
         }
         out.push(" |")
         let col = i
@@ -223,7 +180,6 @@ priv fn push_test(mut out: str, rows: [Benchmark], archive: bool) {
                 // Two waits closer than the clock can tell apart are equally good.
                 let close = if rows[col].wait.is_empty() { 0.0 } else { 1.0 }
                 out.push(" ${result_cell(rows[col], end - i > 1 && top - score(rows[col]) <= close)}")
-                if archive && engine == "transcribe.blood" { out.push("<small>${rows[col].version}</small>") }
                 out.push(" |")
                 col += 1
             } else {
@@ -238,32 +194,101 @@ priv fn push_test(mut out: str, rows: [Benchmark], archive: bool) {
     out.push("\n")
 }
 
-priv fn push_tests(mut out: str, rows: [Benchmark], archive: bool) {
+/// The model families, in the order of their pages.
+priv const FAMILIES: [str; 5] = ["whisper", "parakeet", "tinyasr", "cohere", "qwen"]
+
+priv fn family_of(model: str) -> str {
+    let lower = model.lower()
+    for family in FAMILIES { if lower.starts_with(family) { return family.clone() } }
+    ""
+}
+
+/// The runs of the release that the site is about. Pages quote those of older builds themselves.
+priv fn current_runs(rows: [Benchmark]) -> Vec<Benchmark> {
+    let out: Vec<Benchmark> = []
+    let current = false
+    for r in rows {
+        if r.engine == "transcribe.blood" { current = r.version == "v$VERSION" }
+        if current { out.push(r.clone()) }
+    }
+    out
+}
+
+/// Every test of a family's models.
+priv fn family_tests(rows: [Benchmark], family: str) -> str {
+    let own: Vec<Benchmark> = []
+    for r in rows { if family_of(r.model) == family { own.push(r.clone()) } }
+    let out = ""
+    let i: u64 = 0
+    while i < own.len() {
+        let end = i + 1
+        while end < own.len() && own[end].sample_id == own[i].sample_id { end += 1 }
+        push_test(mut out, own[i..end], family)
+        i = end
+    }
+    out
+}
+
+/// What transcribe.blood measured for each model on the clips that several families share.
+priv fn model_table(rows: [Benchmark]) -> str {
+    let tests: Vec<str> = ["en55", "en55", "fr43", "es40"]
+    let models: Vec<str> = []
+    for family in FAMILIES {
+        for r in rows {
+            if family_of(r.model) == family && tests.contains(r.sample_id) && !models.contains(r.model) { models.push(r.model.clone()) }
+        }
+    }
+    let out = """
+| Model | Speed <small>English</small> | Word errors <small>English</small> | Word errors <small>French</small> | Word errors <small>Spanish</small> |
+| --- | --- | --- | --- | --- |
+
+""".trim_end()
+    out.push("\n")
+    for model in models {
+        out.push("| [$model](/benchmarks/${family_of(model)}/) |")
+        for i in 0..tests.len() {
+            let shown = ""
+            let own = 0.0
+            let best = if i == 0 { 0.0 } else { 1.0e12 }
+            for r in rows {
+                if r.engine != "transcribe.blood" || r.sample_id != tests[i] { continue }
+                let text = if i == 0 { r.speed } else { r.error_rate }
+                let value = std.num.parse_f64(text) catch { _ => continue }
+                if (i == 0) == (value > best) { best = value }
+                if r.model == model { shown = "$text${if i == 0 { "×" } else { "%" }}"; own = value }
+            }
+            if shown.is_empty() { out.push(" — |") } else if own == best { out.push(" **$shown** |") } else { out.push(" $shown |") }
+        }
+        out.push("\n")
+    }
+    out
+}
+
+/// How many speed comparisons there are, and in how many transcribe.blood was the fastest.
+priv fn speed_wins(rows: [Benchmark]) -> (u64, u64) {
+    let (wins, all) = (0u64, 0u64)
     let i: u64 = 0
     while i < rows.len() {
         let end = i + 1
-        while end < rows.len() && rows[end].sample_id == rows[i].sample_id { end += 1 }
-        if (rows[i].version != rows[0].version) == archive { push_test(mut out, rows[i..end], archive) }
+        while end < rows.len() && rows[end].sample_id == rows[i].sample_id && rows[end].model == rows[i].model { end += 1 }
+        if !rows[i].speed.is_empty() {
+            all += 1
+            let first = true
+            for r in rows[i + 1..end] { if score(r) >= score(rows[i]) { first = false } }
+            if first { wins += 1 }
+        }
         i = end
     }
+    (wins, all)
 }
 
-pub fn results_page(rows: [Benchmark]) -> str {
-    let out = """
----
-title: All results
-description: Every benchmark result of transcribe.blood next to blood-stt, whisper.blood, whisper.cpp and transcribe.cpp, with the recordings and method of each test.
-searchTitle: All benchmark results | transcribe.blood
-full: true
-icon: list
----
-
-Every result behind the [benchmark table](/benchmarks/), by test, on an Apple M4 Pro with 48 GB and macOS 27.3. Speed is × real time, and the best result of each model is in bold. WER is word error rate. A dash means we have no comparable run. [Test setup](/benchmarks/#file-method) · [Download the results (TSV)](/data/benchmarks.tsv)
-
-
-"""
-    push_tests(mut out, rows, false)
-    out.push("## Earlier builds [#archive]\n\nQwen3-ASR and Parakeet Unified ran on the same M4 Pro with Q8_0 weights. Each result names the transcribe.blood build. [Trial notes and data](/benchmarks/earlier/)\n\n")
-    push_tests(mut out, rows, true)
-    out
+/// Writes the parts that pages include.
+pub fn write_parts(rows: [Benchmark]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(PARTS)?
+    let current = current_runs(rows)
+    for family in FAMILIES {
+        let tests = family_tests(current, family)
+        if !tests.is_empty() { std.sys.write_text("$PARTS/$family.md", tests)? }
+    }
+    std.sys.write_text("$PARTS/models.md", model_table(current))?
 }

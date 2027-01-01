@@ -4,6 +4,12 @@
   "installCommand": "",
   "buildCommand": "bash site/vercel.sh",
   "outputDirectory": "site/out",
+  "redirects": [
+    { "source": "/benchmarks/results", "destination": "/benchmarks/compare/", "permanent": true },
+    { "source": "/benchmarks/results/", "destination": "/benchmarks/compare/", "permanent": true },
+    { "source": "/benchmarks/earlier", "destination": "/benchmarks/compare/", "permanent": true },
+    { "source": "/benchmarks/earlier/", "destination": "/benchmarks/compare/", "permanent": true }
+  ],
   "headers": [
     {
       "source": "/(.*)",

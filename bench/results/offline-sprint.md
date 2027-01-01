@@ -525,7 +525,7 @@ Each cell gives **English / French / Spanish WER in percent** on the first 55 US
 
 ### FLEURS timing
 
-The [single-pass speed table](https://transcribe-blood.chocology.dev/benchmarks/?metric=speed&dataset=FLEURS) includes 28 model and sample combinations. Each engine processed the same recordings with its model loaded. We recovered these times from separate accuracy runs. They include the first request and do not measure run-to-run variation.
+The [single-pass speed table](https://transcribe-blood.chocology.dev/benchmarks/compare/?metric=speed&dataset=FLEURS) includes 28 model and sample combinations. Each engine processed the same recordings with its model loaded. We recovered these times from separate accuracy runs. They include the first request and do not measure run-to-run variation.
 
 We divided total audio duration by total recognition time, excluding WAV reads. The [transcribe.blood replay client](../tools/latency/replay/main.blood) timed the session from the start of a request through the last 20 ms frame and final response. Blood-stt timed its recognition call and reported milliseconds to one decimal place. Both C++ clients timed the recognition call before reading the text back. Blood-stt used CPU for Cohere 2 Nano. The other two engines ran it on Metal.
 

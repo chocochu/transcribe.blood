@@ -1,0 +1,97 @@
+/// The best result of each model family, drawn as bars on the benchmark overview.
+namespace pages
+
+/// Which result stands for a family: the test and model, and what the page says about them.
+priv struct Highlight {
+    family: str
+    sample_id: str
+    model: str
+    sample: str
+}
+
+priv fn highlights() -> Vec<Highlight> {
+    [
+        Highlight { family: "whisper", sample_id: "files3", model: "Whisper base.en", sample: "23 min 52 s of English from LibriSpeech" }
+        Highlight { family: "tinyasr", sample_id: "files3", model: "TinyASR en-es-it-pt", sample: "The same 23 min 52 s, on the CPU" }
+        Highlight { family: "cohere", sample_id: "en55", model: "Cohere 2 Nano", sample: "55 English FLEURS clips, blood-stt on the CPU" }
+        Highlight { family: "parakeet", sample_id: "en55", model: "Parakeet v2", sample: "The same 55 English clips" }
+        Highlight { family: "qwen", sample_id: "short-live", model: "Qwen3-ASR 1.7B", sample: "35 short English dictations" }
+    ]
+}
+
+/// The result of each engine, a line each, as `::best[family]` is given it. The first line is
+/// about all of them.
+priv fn highlight_data(rows: [Benchmark]) -> Vec<bloody.Attr> {
+    let out: Vec<bloody.Attr> = []
+    for h in highlights() {
+        let text = ""
+        for r in rows {
+            if r.sample_id != h.sample_id || r.model != h.model { continue }
+            let live = !r.wait.is_empty()
+            if text.is_empty() {
+                assert r.engine == "transcribe.blood"
+                text = "${h.model}\t${h.sample}\t${if live { "wait" } else { "speed" }}\t${r.version}"
+            }
+            text.push("\n${r.engine}\t${if live { r.wait } else { r.speed }}")
+        }
+        assert !text.is_empty()
+        out.push(bloody.Attr { name: h.family.clone(), value: text })
+    }
+    out
+}
+
+priv fn bar_value(line: str) -> f64 { std.num.parse_f64(line.split("\t")[1]) catch { _ => 0.0 } }
+
+/// transcribe.blood next to the best of the others, in words.
+priv fn lead(lines: [str], live: bool) -> str {
+    let ours = bar_value(lines[1])
+    let (rival, best) = ("", 0.0f64)
+    for line in lines[2..] {
+        let value = bar_value(line)
+        if rival.is_empty() || (if live { value < best } else { value > best }) { rival = line.split("\t")[0].clone(); best = value }
+    }
+    if live { return "${std.text.fmt_f64_fixed((1.0 - ours / best) * 100.0, 0)}% shorter than $rival" }
+    "${std.text.fmt_f64_fixed(ours / best, 1)}× as fast as $rival"
+}
+
+pub fn best_result(p: bloody.Props) -> str {
+    let lines = p.source.split("\n")
+    let about = lines[0].split("\t")
+    let live = about[2] == "wait"
+    let unit = if live { " ms" } else { "×" }
+    let longest = 0.0
+    for line in lines[1..] { longest = std.num.max(longest, bar_value(line)) }
+    let bars = ""
+    for i in 1..lines.len() {
+        let cells = lines[i].split("\t")
+        let width = std.text.fmt_f64_fixed(bar_value(lines[i]) / longest * 100.0, 1)
+        bars.push("<li${if i == 1 { " class=\"ours\"" } else { "" }}><span>${cells[0]}</span><span class=\"track\"><i style=\"width:$width%\"></i></span><b>${cells[1]}$unit</b></li>")
+    }
+    let first = lines[1].split("\t")[1]
+    """
+<section class="best">
+  <div>
+    <h3><a href="${bloody.html.escape(p.target)}">${about[0]}</a></h3>
+    <p class="best-value"><strong>$first$unit</strong> ${if live { "wait for final text" } else { "real time" }}</p>
+    <p>${lead(lines, live)}</p>
+  </div>
+  <div>
+    <ul>$bars</ul>
+    <p>${about[1]} · ${about[3]}${if live { " · Shorter is better" } else { "" }}</p>
+  </div>
+</section>
+"""
+}
+
+/// The same for a plain Markdown export.
+pub fn best_text(p: bloody.Props) -> str {
+    let lines = p.source.split("\n")
+    let about = lines[0].split("\t")
+    let live = about[2] == "wait"
+    let out = "**[${about[0]}](${p.target})** · ${about[1]} · ${about[3]} · ${if live { "wait for final text" } else { "speed vs real time" }}\n"
+    for line in lines[1..] {
+        let cells = line.split("\t")
+        out.push("\n- ${cells[0]}: ${cells[1]}${if live { " ms" } else { "×" }}")
+    }
+    out
+}

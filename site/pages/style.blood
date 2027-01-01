@@ -24,8 +24,24 @@ priv const STYLE: str = r#"
 .proof:hover .proof-footer span { text-decoration: underline; text-underline-offset: .2em; }
 .bd-prose td, .bd-prose th { font-variant-numeric: tabular-nums; }
 .bd-prose :is(td, th) small { display: block; color: var(--bd-muted); font-size: .8125rem; font-weight: 400; line-height: 1.4; }
+.best { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 1rem 2.5rem; align-items: center; padding: 1.5rem 0; border-top: 1px solid var(--bd-line); }
+.best:last-of-type { border-bottom: 1px solid var(--bd-line); margin-bottom: 2rem; }
+.bd-prose .best :is(h3, p, ul, li) { margin: 0; padding: 0; }
+.bd-prose .best h3 { font-size: 1rem; }
+.bd-prose .best p { font-size: .875rem; line-height: 1.5; color: var(--bd-muted); }
+.bd-prose .best .best-value { margin: .35rem 0 .2rem; color: var(--bd-ink); }
+.best-value strong { font-size: 2.25rem; line-height: 1.1; font-weight: 625; letter-spacing: -.035em; margin-right: .2em; }
+.bd-prose .best ul { list-style: none; display: grid; gap: .35rem; margin-bottom: .6rem; }
+.bd-prose .best li { display: grid; grid-template-columns: 7.6rem minmax(0, 1fr) 4rem; align-items: center; gap: .6rem; font-size: .875rem; color: var(--bd-muted); }
+.best li b { font-weight: 500; text-align: right; font-variant-numeric: tabular-nums; }
+.best .track { height: .7rem; }
+.best i { display: block; height: 100%; border-radius: 0 3px 3px 0; background: var(--bd-faint); opacity: .55; }
+.best .ours { color: var(--bd-ink); }
+.best .ours i { background: var(--bd-accent); opacity: 1; }
+.best .ours b { font-weight: 625; }
+@container article (width < 600px) { .best { grid-template-columns: minmax(0, 1fr); } }
 .bd-ui[data-view="benchmarks"] .bd-ui-stage { min-height: 662px; }
-.bd-article:has(.bd-ui) { container: article / inline-size; }
+.bd-article:has(.bd-ui, .best) { container: article / inline-size; }
 @container article (width < 800px) { .bd-ui[data-view="benchmarks"] .bd-ui-stage { min-height: 772px; } }
 @media (max-width: 850px) {
   .launch { width: min(38rem, 90vw); padding-block: 2.5rem; }

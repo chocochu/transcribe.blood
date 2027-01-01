@@ -125,7 +125,7 @@ Pass the name or a local file path to `-m`. Download TDT and Whisper manually. E
 | [Parakeet TDT 0.6B v3](https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v3-gguf/blob/d8d8c32cb2017c57e5307767343e97870f8a7f53/parakeet-tdt-0.6b-v3-Q8_0.gguf)<small>Multilingual</small> `./tdt.gguf` | No | Yes |
 | [Whisper base](https://huggingface.co/handy-computer/whisper-base-gguf/blob/42fcd2077de47c36d779309e0e91b76ec620f56d/whisper-base-Q8_0.gguf)<small>Multilingual</small> `./whisper.gguf` | No | Yes |
 
-Qwen requests a new preview every 400 ms. Unified uses 160 ms chunks with 160 ms of lookahead. Whisper supports multiple windows. GGUF models above are `Q8_0`. The CLI also accepts additional Whisper (`tiny` through `large-v3-turbo`, including `.en`) and Parakeet RNN-T/TDT variants in `Q8_0`/`F16`/`F32`. See the [Whisper and TinyASR benchmarks](/benchmarks/) and [earlier model tests](/benchmarks/earlier/).
+Qwen requests a new preview every 400 ms. Unified uses 160 ms chunks with 160 ms of lookahead. Whisper supports multiple windows. GGUF models above are `Q8_0`. The CLI also accepts additional Whisper (`tiny` through `large-v3-turbo`, including `.en`) and Parakeet RNN-T/TDT variants in `Q8_0`/`F16`/`F32`. See the [benchmarks for each model family](/benchmarks/).
 
 ## Transcribe a WAV [#transcribe]
 
@@ -271,4 +271,4 @@ let result = session.finish(tail)?
 show(result.text)
 ```
 
-`.Offline` defers work until finish; Unified `.Stream` keeps streaming state ([accuracy & timing](/benchmarks/earlier/#dictation)).
+`.Offline` defers work until finish; Unified `.Stream` keeps streaming state ([accuracy & timing](/benchmarks/parakeet/#dictation)).

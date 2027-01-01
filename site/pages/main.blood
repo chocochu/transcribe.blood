@@ -6,7 +6,7 @@ priv const REPOSITORY: str = "https://github.com/chocochu/transcribe.blood"
 priv const ABOUT: str = "Transcribe recordings or stream dictation on your own machine. An open-source CLI and library for macOS, Linux and Windows."
 
 /// A plain Markdown export should link to the numbers instead of embedding the UI source.
-priv fn grid_text(_: bloody.Props) -> str { "[All benchmark results](/benchmarks/results/)" }
+priv fn grid_text(_: bloody.Props) -> str { "[Results by model family](/benchmarks/) · [Download the results (TSV)](/data/benchmarks.tsv)" }
 
 priv fn site(rows: [Benchmark]) -> bloody.Site {
     let theme = bloody.ui.with(bloody.ui.Options {
@@ -16,6 +16,7 @@ priv fn site(rows: [Benchmark]) -> bloody.Site {
     for component in mut theme.components {
         if component.name == "ui" { component.markdown = .Some(grid_text) }
     }
+    theme.components.push(bloody.Component { name: "best", render: best_result, markdown: .Some(best_text), data: highlight_data(rows) })
     theme.script.push(bloody.ui.in_place(BOOKMARKS))
     bloody.Site {
         title: "transcribe.blood"
@@ -36,8 +37,7 @@ priv fn site(rows: [Benchmark]) -> bloody.Site {
         ]
         footer_html: "<a href=\"/credits/\">Credits and licenses</a> · <a href=\"$REPOSITORY/releases/tag/v$VERSION\">v$VERSION</a>"
         style: STYLE.clone()
-        vars: featured_result(rows)
-        files: [bloody.File { path: "benchmarks/results.md", text: results_page(rows) }]
+        vars: site_vars(rows)
         routes: [bloody.Route {
             url: "/"
             search_title: "transcribe.blood | Local speech to text"
@@ -54,16 +54,33 @@ pub fn main() -> u8 needs { bloody.System } {
         std.sys.Stdio.eprintln("site: cannot read $BENCHMARKS_TABLE. Run this from site/.")
         return 1
     }
-    let whole = site(benchmark_data(input))
+    let rows = benchmark_data(input)
+    // Content takes these in when it is loaded.
+    try { write_parts(rows)? } catch {
+        _ => { std.sys.Stdio.eprintln("site: cannot write $PARTS."); return 1 }
+    }
+    let whole = site(rows)
     whole.origin = std.sys.Env.var("SITE_ORIGIN") ?? ""
     bloody.run(whole)
 }
 
-/// Preserve links into the former combined results page.
+/// Links into pages that the benchmarks had before lead to where their sections are now. Hosts keep
+/// the part after the # when they redirect.
 priv const BOOKMARKS: str = r#"(function () {
-  if (location.pathname !== '/benchmarks/' && location.pathname !== '/benchmarks') return;
-  var url = new URL(location.href), id = url.hash.slice(1);
-  if (url.searchParams.get('dataset') === 'files3') id = 'test-files3';
-  if (/^(test-|english-files$|tinyasr-live$)/.test(id)) location.replace('/benchmarks/results/#' + id);
-  else if (id && !/^(archive|compare|memory)$/.test(id) && !document.getElementById(id)) location.replace('/benchmarks/earlier/#' + id);
+  var at = location.pathname.replace(/\/?$/, '/'), id = location.hash.slice(1);
+  if (at !== '/benchmarks/' && at !== '/benchmarks/compare/') return;
+  if (at === '/benchmarks/' && /[?&](metric|dataset)=/.test(location.search)) return location.replace('/benchmarks/compare/' + location.search);
+  if (!id || document.getElementById(id)) return;
+  var clips = /^test-(en55|fr43|es40)$/.exec(id);
+  if (clips) return location.replace('/benchmarks/compare/?dataset=' + clips[1]);
+  if (id === 'english-files') id = 'test-files5';
+  if (id === 'tinyasr-live') id = 'test-live';
+  var pages = {
+    compare: 'archive compare memory file-method trials footprint repeat method',
+    whisper: 'test-files5 test-files3 test-whispered test-read test-en100 whisper-update paced-offline cohere-whisper cohere-whisper-score multilingual samples',
+    tinyasr: 'test-live test-release test-pause',
+    parakeet: 'parakeet parakeet-update modes full files rounds longer joined transcription accuracy public tuning test-clean test-short test-voxpopuli test-ami test-calls test-ls-other',
+    qwen: 'dictation qwen-english qwen-repeat qwen-files english-score wsyue mixed silence test-cantonese test-other test-earnings test-mixed test-hk test-mce test-short-live test-other-live test-earnings-live test-mixed-live'
+  };
+  for (var page in pages) if (pages[page].split(' ').indexOf(id) >= 0) return location.replace('/benchmarks/' + page + '/' + (id === 'archive' || /^test-/.test(id) && /parakeet|qwen/.test(page) ? '' : '#' + id));
 })();"#
