@@ -86,6 +86,8 @@ The first run downloads the selected model from Hugging Face and verifies its SH
 | Smallest, on the CPU · [TinyASR][tiny] English, Russian, Ukrainian | `transcribe -m tinyasr-en-ru-uk -l en recording.wav` | 35 MB |
 | Smallest, on the CPU · [TinyASR][tiny] English, Spanish, Italian, Portuguese | `transcribe -m tinyasr-en-es-it-pt -l en recording.wav` | 33 MB |
 
+[Build from source](#build-from-source) to try the faster defaults and `--parity` described below. These changes came after the 0.3.0 release.
+
 **Offline files** use parallel decoding by default with TinyASR on CPU, Parakeet TDT and F16 or Q8_0 Whisper on Apple Silicon. Whisper uses less padding for short files and detects the language once per recording. The file decoders split near pauses, skip steady noise and raise quiet voices.
 
 **Live dictation** uses `--live` to replay the WAV at speaking speed with Parakeet Unified, Qwen or TinyASR. Previews go to `stderr`, final text to `stdout`. TinyASR now keeps completed sentences and prepares the final text during pauses. The CLI never opens the microphone. If [silence produces text](bench/results/accuracy.md#silence-and-short-replies), try `--live --vad vad.gguf` with [Silero VAD](native/silero/README.md).
@@ -133,6 +135,10 @@ ffmpeg -i site/public/voices/english.mp3 -ar 16000 -ac 1 -c:a pcm_s16le english.
 ```
 
 ## Benchmarks on an M4 Pro
+
+With stock Whisper `base.en`, the [new decoder](bench/results/offline-sprint.md) transcribed 23 min 52 s of English in **1.58 s**, compared with **6.88 s** for [0.3.0](bench/results/readme-comparison-0.3.0.md) and **1.99 s** for blood-stt in the same run series. The reports compare five engines and include word errors, memory use and [live dictation](bench/results/offline-sprint.md#live-dictation).
+
+The graphic and tables below cover the earlier 0.1.0 comparison.
 
 <p align="center">
   <img src="assets/readme/benchmarks.webp" width="100%" alt="Apple M4 Pro vs. transcribe.cpp v0.6.0: 93 ms live wait (3.8× faster than 350 ms), 121× real-time file speed on Parakeet, and 1.16 MB C library (89% smaller than 10.51 MB).">

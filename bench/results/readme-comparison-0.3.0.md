@@ -1,5 +1,7 @@
 # transcribe.blood 0.3.0 compared with four speech engines
 
+This report measures the 0.3.0 release. The [follow-up comparison](offline-sprint.md) reruns the benchmarks with the faster file and live decoders.
+
 **On 23.9 minutes of English audio, transcribe.blood finished in 6.97 s (205× real time).** That took 28% less time than transcribe.cpp and 37% less time than whisper.cpp greedy. On the same stock `base.en` weights, blood-stt took 2.02 s and whisper.blood took 3.20 s in its default mode.
 
 **Our engine and transcribe.cpp returned identical text** on all 84 paired LibriSpeech runs with stock `base.en` and `small.en`. On the five-file test with `base.en`, both scored 3.43% word error rate (234 errors in 6,825 words). On those files, blood-stt scored 3.14%. On the 100 short English FLEURS clips, ours scored 7.51% and blood-stt scored 7.74%.
