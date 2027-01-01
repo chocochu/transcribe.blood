@@ -1,24 +1,35 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "git": { "deploymentEnabled": { "**": false, "main": true } },
+  "ignoreCommand": "bash site/vercel.sh --ignore",
   "installCommand": "",
   "buildCommand": "bash site/vercel.sh",
-  "outputDirectory": "site/dist",
-  "trailingSlash": true,
+  "outputDirectory": "site/out",
+  "redirects": [
+    { "source": "/benchmarks/results", "destination": "/benchmarks/compare/", "permanent": true },
+    { "source": "/benchmarks/results/", "destination": "/benchmarks/compare/", "permanent": true },
+    { "source": "/benchmarks/earlier", "destination": "/benchmarks/compare/", "permanent": true },
+    { "source": "/benchmarks/earlier/", "destination": "/benchmarks/compare/", "permanent": true }
+  ],
   "headers": [
     {
       "source": "/(.*)",
       "headers": [
         { "key": "X-Content-Type-Options", "value": "nosniff" },
         { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" },
-        { "key": "X-Frame-Options", "value": "DENY" }
+        { "key": "X-Frame-Options", "value": "SAMEORIGIN" }
       ]
     },
     {
       "source": "/assets/(.*)",
+      "has": [{ "type": "query", "key": "v" }],
       "headers": [
         { "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }
       ]
+    },
+    {
+      "source": "/(.*)\\.md",
+      "headers": [{ "key": "Content-Type", "value": "text/markdown; charset=utf-8" }]
     },
     {
       "source": "/install.sh",

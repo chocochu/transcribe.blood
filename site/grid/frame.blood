@@ -1,0 +1,157 @@
+/// What the browser calls to run live views: the WebAssembly exports of Blood's `ui.web` host,
+/// bound to the `Model`, `Msg`, `draw` and `on` of the module being compiled, and to the two
+/// functions `scripts/ui-views.sh` writes beside them, `open_model` and `follow`.
+/// It follows `tools/ui-preview/frame.blood` in the Blood repository (MIT), whose host expects
+/// exactly these names. `theme_surface`, and the last argument of `open_surface`, are this
+/// frame's own, and `frame.html` passes them.
+namespace preview
+
+struct State {
+    model: Model
+    surface: ui.web.Surface<Msg>
+}
+
+@export("open_surface")
+pub fn open_surface(width: f32, height: f32, reduced: bool, view: [u8]) -> u64 {
+    std.hot.box_new<State>(State {
+        model: open_model(std.text.from_utf8_lossy(view))
+        surface: ui.web.Surface.open<Msg>(width, height, reduced)
+    })
+}
+
+@export("close_surface")
+pub fn close_surface(handle: u64) -> bool {
+    std.hot.try_box_drop<State>(handle)
+}
+
+/// Tells a running view which theme the page has. False when the view keeps to its own: it
+/// follows the page when its `Model` has a field `theme: ui.tokens.Theme`, which `follow` sets.
+/// The window has the same theme, because text without a color of its own takes its ink from it.
+@export("theme_surface")
+pub fn theme_surface(handle: u64, light: bool) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let theme: ui.tokens.Theme = if light { .Light } else { .Dark }
+    if !follow(mut s.model, theme) { return false }
+    s.surface.shell.core.theme = theme
+    s.surface.win.invalidate()
+    true
+}
+
+@export("step_surface")
+pub fn step_surface(
+    handle: u64, now_ns: u64, kind: u32, mods: u32, a: i32, b: i32, mut header: [u32],
+) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let h = s.surface.step_with(mut s.model, now_ns, kind, mods, a, b, draw, on)
+    ui.web.write_header(finish_runs(mut s.surface, h), mut header)
+}
+
+@export("edit_surface")
+pub fn edit_surface(
+    handle: u64, id: u64, time_ns: u64, basis: u64, command: u32, anchor: u32, caret: u32, data: [u8],
+) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.surface.edit_with(mut s.model, id, time_ns, basis, command, anchor, caret, data, draw, on)
+}
+
+// Each reader below copies one plane of the frame out. `out` is reborrowed as `out[0u64..len]`
+// so that borrow ends before `defer` puts the state back.
+
+@export("read_surface_text")
+pub fn read_surface_text(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_text(mut out[0u64..len])
+}
+
+@export("read_surface_quads")
+pub fn read_surface_quads(handle: u64, mut out: [ui.engine.QuadInst]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_quads(mut out[0u64..len])
+}
+
+@export("read_surface_tris")
+pub fn read_surface_tris(handle: u64, mut out: [ui.engine.TriInst]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_tris(mut out[0u64..len])
+}
+
+@export("read_surface_icons")
+pub fn read_surface_icons(handle: u64, mut out: [ui.engine.IconRun]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_icons(mut out[0u64..len])
+}
+
+@export("read_surface_runs")
+pub fn read_surface_runs(handle: u64, mut out: [ui.engine.TextRun]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_runs(mut out[0u64..len])
+}
+
+@export("read_surface_glyphs")
+pub fn read_surface_glyphs(handle: u64, mut out: [ui.engine.GlyphInst]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_glyphs(mut out[0u64..len])
+}
+
+@export("read_surface_strokes")
+pub fn read_surface_strokes(handle: u64, mut out: [ui.engine.StrokeInst]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_strokes(mut out[0u64..len])
+}
+
+@export("read_surface_images")
+pub fn read_surface_images(handle: u64, mut out: [ui.engine.ImageInst]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_images(mut out[0u64..len])
+}
+
+@export("read_surface_clips")
+pub fn read_surface_clips(handle: u64, mut out: [ui.engine.ClipRect]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_clips(mut out[0u64..len])
+}
+
+@export("read_surface_controls")
+pub fn read_surface_controls(handle: u64, mut out: [ui.engine.A11yNode]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_controls(mut out[0u64..len])
+}
+
+@export("read_surface_names")
+pub fn read_surface_names(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_names(mut out[0u64..len])
+}
+
+@export("read_surface_surfaces")
+pub fn read_surface_surfaces(handle: u64, mut out: [ui.web.SurfaceWire]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_surfaces(mut out[0u64..len])
+}

@@ -195,3 +195,80 @@ kernel void enc_attention(const device float2 *q, const device float *k, const d
     }
     if (row < rows) y[pos] = output[tid] * (1.0f / total);
 }
+
+// Each SIMD group holds two blocks of eight queries and their outputs in
+// registers. Two 8x8 products per query block cover the next 16 keys.
+// Four lanes own a row on Apple GPUs, paired by lane bits 0 and 3.
+inline float2 enc_pair(simdgroup_float8x8 m) {
+    return float2(m.thread_elements()[0], m.thread_elements()[1]);
+}
+
+inline simdgroup_float8x8 enc_fragment(float2 pair) {
+    simdgroup_float8x8 m;
+    m.thread_elements()[0] = pair.x;
+    m.thread_elements()[1] = pair.y;
+    return m;
+}
+
+#define ENC_UNROLL _Pragma("clang loop unroll(full)")
+kernel void enc_attention_16(const device float *q, const device float *k, const device float *v,
+                             device float *out, constant uint *p, uint2 group [[threadgroup_position_in_grid]]) {
+    const uint rows = p[0], stride = p[1], head = group.x * 64;
+    const uint base = group.y * 16 * stride + head;
+    simdgroup_half8x8 query[2][8];
+    simdgroup_float8x8 acc[2][8];
+    float peak[2] = {-FLT_MAX, -FLT_MAX}, total[2] = {0, 0};
+    ENC_UNROLL for (uint a = 0; a < 2; ++a) {
+        ENC_UNROLL for (uint d = 0; d < 8; ++d) {
+            simdgroup_float8x8 src;
+            simdgroup_load(src, q + base + a * 8 * stride + d * 8, stride);
+            query[a][d].thread_elements()[0] = half(src.thread_elements()[0]);
+            query[a][d].thread_elements()[1] = half(src.thread_elements()[1]);
+            acc[a][d] = make_filled_simdgroup_matrix<float, 8, 8>(0);
+        }
+    }
+    for (uint key = 0; key < rows; key += 16) {
+        simdgroup_float8x8 scores[2][2];
+        ENC_UNROLL for (uint b = 0; b < 2; ++b) {
+            ENC_UNROLL for (uint a = 0; a < 2; ++a)
+                scores[a][b] = make_filled_simdgroup_matrix<float, 8, 8>(0);
+            ENC_UNROLL for (uint d = 0; d < 8; ++d) {
+                simdgroup_float8x8 kt;
+                simdgroup_load(kt, k + (key + 8*b) * stride + head + d*8, stride, ulong2(0), true);
+                ENC_UNROLL for (uint a = 0; a < 2; ++a)
+                    simdgroup_multiply_accumulate(scores[a][b], query[a][d], kt, scores[a][b]);
+            }
+        }
+        ENC_UNROLL for (uint a = 0; a < 2; ++a) {
+            const float2 x = enc_pair(scores[a][0]) * 0.125f, y = enc_pair(scores[a][1]) * 0.125f;
+            float next = max(peak[a], max(max(x.x, x.y), max(y.x, y.y)));
+            next = max(next, simd_shuffle_xor(next, 1));
+            next = max(next, simd_shuffle_xor(next, 8));
+            const float old = exp(peak[a] - next);
+            const float2 u = exp(x - next), w = exp(y - next);
+            float sum = (u.x + u.y) + (w.x + w.y);
+            sum += simd_shuffle_xor(sum, 1);
+            sum += simd_shuffle_xor(sum, 8);
+            peak[a] = next;
+            total[a] = total[a] * old + sum;
+            scores[a][0] = enc_fragment(u);
+            scores[a][1] = enc_fragment(w);
+            ENC_UNROLL for (uint d = 0; d < 8; ++d)
+                acc[a][d] = enc_fragment(enc_pair(acc[a][d]) * old);
+        }
+        ENC_UNROLL for (uint b = 0; b < 2; ++b) {
+            ENC_UNROLL for (uint d = 0; d < 8; ++d) {
+                simdgroup_float8x8 value;
+                simdgroup_load(value, v + (key + 8*b) * stride + head + d*8, stride);
+                ENC_UNROLL for (uint a = 0; a < 2; ++a)
+                    simdgroup_multiply_accumulate(acc[a][d], scores[a][b], value, acc[a][d]);
+            }
+        }
+    }
+    ENC_UNROLL for (uint a = 0; a < 2; ++a) {
+        const float inv = 1.0f / total[a];
+        ENC_UNROLL for (uint d = 0; d < 8; ++d)
+            simdgroup_store(enc_fragment(enc_pair(acc[a][d]) * inv), out + base + a*8*stride + d*8, stride);
+    }
+}
+#undef ENC_UNROLL

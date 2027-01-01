@@ -30,6 +30,8 @@ test "model names are distinct from local paths and never match arbitrary URLs" 
         manage(.List)?
         let output = std.sys.Stdio.Capture.stdout_text()?
         assert output.contains("parakeet") && output.contains("731 MB")
+        assert output.contains("parakeet-tdt") && output.contains("740 MB")
+        assert output.contains("whisper-base") && output.contains("85 MB")
         assert output.contains("qwen-hk") && output.contains("2.19 GB")
         assert output.contains("multilingual") && output.contains("Cantonese")
         assert !std.sys.Fs.exists(model_dir()?)?
@@ -143,6 +145,10 @@ test "model cache directory and curl path follow each OS convention" {
 
         let parakeet = checkpoint("parakeet")?
         assert checkpoint_path_in(parakeet, .Windows, "D:\\Cache\\models") == "D:\\Cache\\models\\parakeet.gguf"
+        let tdt = checkpoint("parakeet-tdt")?
+        assert checkpoint_path_in(tdt, .Posix, "/m") == "/m/parakeet-tdt.gguf"
+        let whisper = checkpoint("whisper-base")?
+        assert checkpoint_path_in(whisper, .Posix, "/m") == "/m/whisper-base.gguf"
         let tiny = checkpoint("tinyasr-yue")?
         assert checkpoint_path_in(tiny, .Windows, "D:\\Cache\\models") == "D:\\Cache\\models\\tinyasr-yue.tzf.gz"
     }
@@ -254,5 +260,24 @@ test "an interrupt is reported after restoring the signal handler" {
             _ => ?
         }
         assert interrupted && std.sys.Signals.Test.open_count() == 0
+    }
+}
+
+test "every catalog entry has a unique path-safe name, pinned digest and HTTPS URL" {
+    let seen: Vec<str> = []
+    let items = catalog()
+    assert items.len() == 60
+    for item in items {
+        assert !item.name.is_empty()
+        assert !item.name.contains("/") && !item.name.contains("\\") && !item.name.contains(".")
+        assert !seen.contains(item.name)
+        seen.push(item.name.clone())
+        assert item.size > 0
+        assert item.url.starts_with("https://huggingface.co/")
+        assert item.sha256.len() == 64
+        for i in 0..item.sha256.len() {
+            let b = item.sha256.byte(i)
+            assert (b >= 48 && b <= 57) || (b >= 97 && b <= 102)
+        }
     }
 }

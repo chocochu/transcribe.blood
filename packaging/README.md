@@ -1,48 +1,40 @@
 # Release packages (macOS, Linux, Windows)
 
-## Draft a GitHub release
+## Ship a version
 
-Update [RELEASE_NOTES.md](../RELEASE_NOTES.md) before tagging the release commit. Pushing a new tag such as `v0.3.0` starts the [release workflow](../.github/workflows/release.yml). Use `vMAJOR.MINOR.PATCH` without a suffix. The notes can call the software an alpha while GitHub treats it as a regular release.
+1. Open a PR from a version branch such as `0.4.0` in this repository to `main`. Use `MAJOR.MINOR.PATCH` without a `v`. The [release workflow](../.github/workflows/release.yml) checks [release notes](../RELEASE_NOTES.md), [install instructions](INSTALL.md), the [README](../README.md), the [site version](../site/pages/main.blood) and [site downloads](../site/content/install.md). Leave [Scoop](../bucket/transcribe-blood.json) at the last published version.
+2. Wait for **Verify release candidate** and CI. GitHub-hosted runners test the site and all three platforms. Download `release-candidate` from Actions to inspect the archives, checksums, changelog and package manifests. PR builds have no signing or publishing credentials.
+3. **Merge to release.** GitHub rebuilds Linux and Windows from the merged commit. The private Mac runner builds the same commit, signs the standalone macOS CLI and waits for Apple to accept it. GitHub verifies the Mac package, recalculates the checksums, tags that commit (`v0.4.0`) and publishes the GitHub release as latest. The SDK and full archives retain their reproducible binaries.
+4. Actions downloads the published `SHA256SUMS`, verifies its digest and updates the [Homebrew formula](https://github.com/chocochu/homebrew-tap) and Scoop in that order. The Scoop commit on `main` lets [Vercel deploy the site](../site/README.md#deployment) with working download links.
 
-To dry-run the full three-platform build, offline verification, packaging, and manifest generation on GitHub Actions **before** creating a tag, trigger **Draft GitHub release** manually via `workflow_dispatch` (creates no tag or GitHub release).
+## One-time setup
 
-On a tag push, the workflow builds and verifies all three targets in parallel, then assembles a draft titled `transcribe.blood X.Y.Z`:
+Follow the [private Mac runner setup](https://github.com/chocochu/transcribe-blood-mac#readme) for `chocochu/transcribe-blood-mac`. Register the signing Mac only in that private repository. Its workflow accepts a merged version PR number and commit SHA, checks both against this public repository and uses the Mac’s login Keychain. Keep the Mac awake and signed in for releases. PR previews, manual dry runs and direct tag pushes use GitHub-hosted runners.
+
+Create a GitHub Actions [environment](https://github.com/chocochu/transcribe.blood/settings/environments) named `release` here. Restrict deployment branches to `main`. Add two fine-grained GitHub tokens, each restricted to one repository.
+
+| Secret | Repository | Permission |
+| --- | --- | --- |
+| `MAC_RUNNER_TOKEN` | `chocochu/transcribe-blood-mac` | Actions read and write to dispatch the private job and download its signed artifact |
+| `HOMEBREW_TAP_TOKEN` | `chocochu/homebrew-tap` | Contents read and write to update the formula |
+
+The built-in `GITHUB_TOKEN` creates the tag and release and writes `bucket/transcribe-blood.json` to `main`. Repository rules must allow those operations and a direct formula update on the tap’s `main`. The website uses its existing Vercel Git integration.
+
+## Dry runs and recovery
+
+- **Actions → Release → Run workflow** exercises packaging with a synthetic tag. It creates no tag, release or package updates. A direct push of a new `vX.Y.Z` tag keeps the old draft-only behavior. Creating that tag in advance blocks the automatic release.
+- If the Mac job fails, open the private run linked in **Request the signed build**. Check runner availability, Keychain access and notarization, then use **Re-run failed jobs** in the public workflow. A conflicting tag, draft or published release stops publication. Investigate the tag and commit before taking further action.
+- If a package update fails after publication, **Re-run failed jobs** resumes distribution using the published checksums. Matching manifests are skipped. Newer versions and conflicting checksums at the same version are protected. Final manifests are available in the `release-manifests` artifact.
+
+## Release files
 
 | Target | Runner / base | CLI archive | C SDK archive | Full package |
 | --- | --- | --- | --- | --- |
-| Apple Silicon macOS 15+ | `macos-26` | `transcribe-blood-X.Y.Z-arm64-macos.tar.gz` | `transcribe-blood-X.Y.Z-sdk-arm64-macos.tar.gz` | `transcribe.blood-macos-arm64.tar.gz` |
+| Apple Silicon macOS 15+ | `macos-26` previews, private Mac for publication | `transcribe-blood-X.Y.Z-arm64-macos.tar.gz` | `transcribe-blood-X.Y.Z-sdk-arm64-macos.tar.gz` | `transcribe.blood-macos-arm64.tar.gz` |
 | Linux `x86_64` (CUDA 7.5+ & CPU) | `ubuntu-24.04` in `ubuntu:22.04` (glibc 2.35) + `nvcc 12.9` | `transcribe-blood-X.Y.Z-x86_64-linux.tar.gz` | `transcribe-blood-X.Y.Z-sdk-x86_64-linux.tar.gz` | `transcribe.blood-linux-x86_64.tar.gz` |
 | Windows `x86_64` (CPU) | `windows-2025` | `transcribe-blood-X.Y.Z-x86_64-windows.zip` | `transcribe-blood-X.Y.Z-sdk-x86_64-windows.zip` | `transcribe.blood-windows-x86_64.zip` |
 
-The draft also includes per-full-package `.sha256` files, `INSTALL.md`, the combined `CHANGELOG.md`, and a unified `SHA256SUMS`. Review the draft in **Releases**, leave **Pre-release** off, and select **Publish release** when ready. Existing drafts and published releases are left alone.
-
-### Sign the macOS CLI and update package managers
-
-Do step 1–2 before publishing the draft, then run step 3–5 after publishing so every package manager URL is live:
-
-1. Take `bin/transcribe` out of the draft's macOS CLI archive (`transcribe-blood-X.Y.Z-arm64-macos.tar.gz`), sign it with your Developer ID certificate, and notarize it (`xcrun notarytool store-credentials transcribe-blood` if the Keychain profile is missing):
-
-   ```sh
-   codesign --force --sign "Developer ID Application" --options runtime --timestamp \
-     --identifier blood.transcribe.cli bin/transcribe
-   ditto -c -k --norsrc --keepParent bin notary.zip
-   xcrun notarytool submit notary.zip --keychain-profile transcribe-blood --wait
-   codesign --verify --strict --check-notarization -R='notarized' bin/transcribe
-   ```
-
-   The last check can fail until Apple's ticket is available. Wait before the first try, because a failure is cached.
-2. Rebuild `transcribe-blood-X.Y.Z-arm64-macos.tar.gz` with `write_archive` from [package.py](package.py). Upload it to the draft with an updated `SHA256SUMS`, note in `CHANGELOG.md` and the release text that the macOS CLI is signed and notarized, and **Publish release**.
-3. Generate the exact Homebrew (macOS + Linux), Scoop, and Winget manifests from the published `SHA256SUMS`:
-
-   ```sh
-   python3 -B packaging/manifests.py --version X.Y.Z dist/SHA256SUMS dist/manifests
-   ```
-
-4. Publish the generated manifests:
-   - **Homebrew (macOS arm64 + Linux x86-64):** Copy `dist/manifests/homebrew/Formula/transcribe-blood.rb` and `dist/manifests/homebrew/README.md` into [chocochu/homebrew-tap](https://github.com/chocochu/homebrew-tap) and push `main`. Both macOS and Linux pull directly from the `transcribe.blood` GitHub release (pass `--homebrew-macos-base-url` if mirroring to `homebrew-tap` releases).
-   - **Scoop (Windows x86-64):** Copy `dist/manifests/scoop/bucket/transcribe-blood.json` to `bucket/transcribe-blood.json` in this repository (or a Scoop bucket repo) and push `main`.
-   - **WinGet (Windows x86-64):** Open a PR to [`microsoft/winget-pkgs`](https://github.com/microsoft/winget-pkgs) adding `dist/manifests/winget/manifests/c/chocochu/transcribe-blood/X.Y.Z/`.
-5. Update the download size and link in [benchmarks.blood](../site/pages/benchmarks.blood) and [install.blood](../site/pages/install.blood) and push `main`, which deploys the site.
+Each release also includes three full-package `.sha256` files, `INSTALL.md`, `CHANGELOG.md` and a combined `SHA256SUMS`.
 
 ## Assemble a local candidate
 
@@ -58,7 +50,7 @@ rc=$(mktemp -d "$PWD/.native/rc.XXXXXXXX")
 mkdir "$rc/bin"
 BLOOD_CPU=generic MACOSX_DEPLOYMENT_TARGET=15.0 blood --frozen build asr.main --release --offline -o "$rc/bin/transcribe"
 BLOOD_CPU=generic MACOSX_DEPLOYMENT_TARGET=15.0 TRANSCRIBE_ABI_TESTS=1 bash abi/build.sh "$rc/bin/libtranscribe.dylib"
-BLOOD_CPU=generic python3 -B packaging/package.py --verify-source "$rc/bin" "$rc/dist"
+BLOOD_CPU=generic python3 -B packaging/package.py --release-tag v0.4.0 "$rc/bin" "$rc/dist"
 BLOOD_CPU=generic bash packaging/test.sh "$rc/bin" --verify-source
 ```
 
@@ -71,7 +63,7 @@ mkdir -p .native/bin
 BLOOD_CPU=generic blood --frozen build asr.main --release --offline -o .native/bin/transcribe
 BLOOD_CPU=generic TRANSCRIBE_ABI_TESTS=1 python3 -B abi/build.py .native/bin/libtranscribe.so
 BLOOD_CPU=generic bash packaging/test.sh .native/bin --verify-source
-BLOOD_CPU=generic python3 -B packaging/package.py --release-tag v0.3.0 .native/bin .native/dist-linux
+BLOOD_CPU=generic python3 -B packaging/package.py --release-tag v0.4.0 .native/bin .native/dist-linux
 ```
 
 ### Windows (`x86_64`, Git Bash)
@@ -80,12 +72,12 @@ BLOOD_CPU=generic python3 -B packaging/package.py --release-tag v0.3.0 .native/b
 mkdir -p .native/bin
 BLOOD_CPU=generic blood --frozen build asr.main --release --offline -o .native/bin/transcribe.exe
 BLOOD_CPU=generic TRANSCRIBE_ABI_TESTS=1 python -B abi/build.py .native/bin/transcribe.dll
-BLOOD_CPU=generic python -B packaging/package.py --release-tag v0.3.0 .native/bin .native/dist-windows
+BLOOD_CPU=generic python -B packaging/package.py --release-tag v0.4.0 .native/bin .native/dist-windows
 ```
 
 ## What verification covers
 
-- **Offline rebuild (`--verify-source`):** Exports Git `HEAD` into a fresh scratch directory, rebuilds the CLI and C library offline using the packaged headers, and requires byte-for-byte identical outputs (recording the commit, compiler, Clang, SDK/libc, and CUDA fatbin SHA-256 in `provenance/inputs.txt`). Omit `--verify-source` for quick local experiments with uncommitted edits.
+- **Offline rebuild.** Both `--release-tag` and `--verify-source` rebuild the CLI and C library from Git `HEAD` using the packaged headers. Both binaries must match byte for byte. The full package records the commit, compiler, Clang, SDK/libc and CUDA fatbin SHA-256 in `provenance/inputs.txt`. For a quick local experiment with uncommitted edits, omit both flags.
 - **Binary & ABI inspection:** Verifies architecture, `LC_ID_DYLIB`/SONAME/aliases, zero unexpected shared library or network imports (allowing the documented Blood 0.0.28 Windows `PoolTasks` `ws2_32.dll` loopback-waker imports on `transcribe.exe` and `transcribe_runtime.dll`), zero `ggml`/`gguf` symbols, and an exact match across all **171** public `transcribe_*` symbols parsed directly from the pinned v0.6.0 headers via Clang AST (plus stock dylib parity and `sandbox-exec` client relocation on macOS).
 - **Client & CLI smoke tests:** Compiles [client.c](client.c) against the unpacked headers and library, runs it from an empty temporary directory verifying the exact loaded image path, version, commit, and struct layout, and verifies `transcribe --help`.
 - **Determinism & manifests:** [test.sh](test.sh) verifies byte-identical archives across shifted paths, timestamps, and permissions, verifies damaged checksums are rejected, and exercises [manifests.py](manifests.py) (`ruby -c` and JSON validation).

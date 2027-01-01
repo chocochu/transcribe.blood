@@ -1,0 +1,61 @@
+namespace tiny
+
+// The encoder needs context after a final word. Only synthesize it for
+// short replies or a cut with audible speech in the last 40 ms.
+priv fn needs_tail(input: [f32]) -> bool {
+    if input.len() < RATE / 2 { return true }
+    let energy: f32 = 0.0
+    for x in input[input.len() - FRAME..] { energy += x * x }
+    energy > 0.005 * 0.005 * FRAME.to_f32()
+}
+
+// A complete recording needs just one forward pass per piece. The
+// sentence decoder also checks for an endpoint after each pause.
+priv fn Recognizer.text(r: Recognizer, pcm: [f32], lang: u64) -> str needs { std.tasks.Tasks } {
+    let boosted = transcribe.pcm.adjusted(pcm)
+    let input = if boosted.is_empty() { pcm } else { boosted.view_of() }
+    let tokens = if needs_tail(input) {
+        let padded = Vec.filled<f32>(input.len() + 8 * FRAME, 0.0)
+        padded.items.copy_from_slice(0, input, 0, input.len())
+        r.model.full(padded, lang, BEAM)
+    } else { r.model.full(input, lang, BEAM) }
+    let words = tiny.text.words(r.model.pieces, tokens, 0.0)
+    let l = r.model.langs[lang]
+    let out = ""
+    for w in tiny.text.units(tiny.text.balance_quotes(words), l.units) {
+        if !out.is_empty() && !w.join { out.push(" ") }
+        out.push(tiny.text.show_quotes(w.w, l))
+    }
+    out
+}
+
+// Aim for four pieces on a minute of speech. Split longer files into
+// 20-second pieces before moving the cuts to quiet points.
+priv fn piece_count(samples: u64) -> u64 {
+    let target = FRAME * LONGEST
+    let parallel = std.num.min(4u64, samples / (target / 2))
+    std.num.max((samples + target - 1) / target, parallel)
+}
+
+pub fn Engine.offline(e: Engine, pcm: [f32], language: str, stop: std.sync.Atomic<u32>)
+    -> transcribe.Transcript needs { std.tasks.Tasks } fails { transcribe.Error } {
+    let lang = resolve_language(e, language)?
+    // Reach the pause between speakers on shorter pieces without growing
+    // the longest piece beyond the previous 20 s + two 2 s shifts.
+    let spans = transcribe.pcm.split(pcm, piece_count(pcm.len()), stop, 24 * RATE, 4 * RATE)?
+    let parts = provide { tiny.par.Few(decode_width()) } {
+        std.tasks.par_map_dynamic(spans, 1) { span =>
+            if stop.load(.Acquire) != 0 { "" } else {
+                e.recognizer.text(pcm[span.0..span.1], lang)
+            }
+        }
+    }
+    transcribe.check_cancelled(stop)?
+    let text = ""
+    for part in parts {
+        if part.is_empty() { continue }
+        if !text.is_empty() { text.push(" ") }
+        text.push(part)
+    }
+    transcribe.Transcript { text, language: e.recognizer.model.langs[lang].code.clone() }
+}

@@ -1,0 +1,184 @@
+/// The benchmark table of the site. Frame code calls `draw` and `on`.
+namespace preview
+
+enum Msg {
+    Show { metric: Metric }
+    Grid { narrow: bool, action: serumui.components.DataGridAction }
+}
+
+struct Model {
+    theme: ui.tokens.Theme = .Dark
+    metric: Metric = .Speed
+    runs: Vec<Run> = []
+    grid: serumui.components.DataGridState = serumui.components.DataGridState {}
+    /// The same, for the layout of small screens, whose columns are others.
+    narrow: serumui.components.DataGridState = serumui.components.DataGridState {}
+}
+
+/// Below this width each engine gets a row, not a column.
+const NARROW: f32 = 640.0
+const METRICS: [Metric; 4] = [.Speed, .Error, .Memory, .Wait]
+
+priv fn filter_value(query: str, key: str) -> str {
+    let value: Option<str> = try std.url.query_param(query, key)
+    value ?? ""
+}
+
+/// Resolve shared links from the table itself. For example, "Qwen3-ASR" selects a
+/// family, "Qwen3-ASR 1.7B" selects one model and "hk" selects the Cantonese FLEURS test.
+fn open_model(view: str) -> Model {
+    let fields = view.split("#")
+    let memory = fields.len() == 2 && fields[1] == "memory"
+    let metric = if memory { "memory" } else { filter_value(fields[0], "metric") }
+    let model = filter_value(fields[0], "model")
+    let dataset = filter_value(fields[0], "dataset")
+    let runs = read_runs(RESULTS)
+    let selected: Vec<str> = []
+    let query = ""
+    let tab: Metric = match metric {
+        "error" => .Error
+        "memory" => .Memory
+        "wait" => .Wait
+        _ => .Speed
+    }
+    for r in runs {
+        if r.engine != ENGINES[0] { continue }
+        if !model.is_empty() && (r.model == model || r.model.split(" ")[0] == model) {
+            let found = for name in selected { if name == r.model { break true } } else { false }
+            if !found { selected.push(r.model.clone()) }
+        }
+        if dataset.is_empty() { continue }
+        let (corpus, part) = test_name(r.sample)
+        if dataset == corpus { query = corpus.clone() }
+        if dataset == r.sample {
+            query = part.clone()
+            if metric.is_empty() && !r.wait.is_empty() { tab = .Wait }
+        }
+    }
+    let base = serumui.components.DataGridState {
+        query, page_size: 10, selection: .None, export: false, resize_rows: false, row_height: 46.0
+    }
+    let s = Model {
+        metric: tab, runs
+        grid: base.clone()
+        narrow: serumui.components.DataGridState { panels: false, ..base }
+    }
+    if selected.len() > 0 {
+        let action = serumui.components.DataGridAction.SetFilterValues { column: 0, values: selected, include: true }
+        s.grid = apply(s, action, false)
+        s.narrow = apply(s, action, true)
+    }
+    s
+}
+
+fn follow(mut m: Model, theme: ui.tokens.Theme) -> bool {
+    m.theme = theme
+    true
+}
+
+fn metric_name(metric: Metric) -> str {
+    match metric {
+        .Speed => "Speed"
+        .Error => "Error rate"
+        .Memory => "Peak memory"
+        .Wait => "Live wait"
+    }
+}
+
+fn metric_hint(metric: Metric) -> str {
+    match metric {
+        .Speed => "Audio length ÷ processing time. Higher is faster."
+        .Error => "Errors per 100 reference units. Lower is better."
+        .Memory => "Peak footprint including Metal. Lower is better."
+        .Wait => "Time from release to final text. Lower is faster."
+    }
+}
+
+fn columns(runs: [Run], metric: Metric, narrow: bool) -> Vec<serumui.components.DataGridColumn> {
+    if narrow {
+        return [
+            serumui.components.DataGridColumn { id: "model", label: "Model and test", width: 168.0, hideable: false, movable: false, resizable: false }
+            serumui.components.DataGridColumn { id: "engine", label: "Engine", width: 114.0, filter_kind: .Set, hideable: false, movable: false, resizable: false }
+            serumui.components.DataGridColumn { id: "value", label: metric_name(metric), width: 86.0, filterable: false, best_high: metric is .Speed, hideable: false, movable: false, resizable: false }
+        ]
+    }
+    let out: Vec<serumui.components.DataGridColumn> = [
+        serumui.components.DataGridColumn { id: "model", label: "Model", width: 176.0, filter_kind: .Set, hideable: false, movable: false, pin: .Left }
+        serumui.components.DataGridColumn { id: "test", label: "Recordings", width: 168.0, filter_kind: .Set, hideable: false, movable: false, pin: .Left }
+    ]
+    for engine in ENGINES {
+        let version = ""
+        for run in runs { if run.engine == engine { version = run.version.clone(); break } }
+        out.push(serumui.components.DataGridColumn {
+            id: engine.clone(), label: engine.clone(), width: 119.0, note: version, filterable: false
+            best_high: metric is .Speed, accent: engine == ENGINES[0], hideable: false, movable: false
+        })
+    }
+    out
+}
+
+fn apply(s: Model, action: serumui.components.DataGridAction, narrow: bool) -> serumui.components.DataGridState {
+    serumui.components.data_grid_apply(
+        if narrow { s.narrow } else { s.grid }, action,
+        grid_rows(s.runs, s.metric, narrow), columns(s.runs, s.metric, narrow),
+    )
+}
+
+fn c(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
+
+/// The site's own colors, so the table looks like part of the page.
+fn colors(theme: ui.tokens.Theme) -> serumui.Palette {
+    let base = serumui.palette(theme, .CrimsonNocturne)
+    match theme {
+        .Dark => serumui.Palette {
+            bg: c(0x0d0d0du32), sunken: c(0x141414u32), surface: c(0x141414u32), raised: c(0x1e1e1eu32), overlay: c(0x1e1e1eu32)
+            selected: c(0x2b2b2bu32), border: c(0x303030u32), subtle: c(0x303030u32), text: c(0xedededu32), muted: c(0xa3a3a3u32)
+            faint: c(0x8c8c8cu32), accent: c(0xff5a5fu32), ..base
+        }
+        .Light => serumui.Palette {
+            bg: c(0xffffffu32), sunken: c(0xffffffu32), surface: c(0xffffffu32), raised: c(0xf4f4f4u32), overlay: c(0xf4f4f4u32)
+            selected: c(0xe8e8e8u32), border: c(0xdcdcdcu32), subtle: c(0xdcdcdcu32), text: c(0x141414u32), muted: c(0x575757u32)
+            faint: c(0x646464u32), accent: c(0xd3001fu32), ..base
+        }
+    }
+}
+
+pub fn draw(s: Model, mut v: ui.View<Msg>) {
+    let p = colors(s.theme)
+    let width = v.width()
+    let narrow = width < NARROW
+    let small = width < 790.0
+    let hint = v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: .Some(p.muted), text_align: .Some(if small { .Left } else { .Right }) })
+    v.col("page", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
+        v.row("metrics", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 }, gap: 4.0, align: .Center }) { mut v =>
+            let selected = for i in 0..METRICS.len() { if METRICS[i] == s.metric { break i } } else { 0u64 }
+            let labels = if narrow { ["Speed", "Error", "Memory", "Live wait"] } else {
+                ["Speed", "Error rate", "Peak memory", "Live wait"]
+            }
+            serumui.components.tabs(mut v, "choose", labels, selected, if narrow { width } else { 382.0 }, p,
+                |i| Msg.Show { metric: METRICS[i] })
+            if !small {
+                v.text_box("hint", metric_hint(s.metric), .Fill, .Fixed { pt: 20.0 }, hint)
+            }
+        }
+        if small { v.text_box("hint", metric_hint(s.metric), .Fill, .Fixed { pt: 34.0 }, hint) }
+        serumui.components.data_grid(
+            mut v, "results", columns(s.runs, s.metric, narrow), grid_rows(s.runs, s.metric, narrow),
+            if narrow { s.narrow } else { s.grid }, p, |action| Msg.Grid { narrow, action: action.clone() },
+        )
+    }
+}
+
+pub fn on(mut s: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        Msg.Show { metric } => {
+            s.metric = metric
+            s.grid.page = 0
+            s.narrow.page = 0
+        }
+        Msg.Grid { narrow, action } => {
+            if narrow { s.narrow = apply(s, action, true) } else { s.grid = apply(s, action, false) }
+        }
+    }
+    cmds
+}

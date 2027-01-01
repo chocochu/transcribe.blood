@@ -1,21 +1,18 @@
-/// Writes the static site. Run through build.sh.
+/// The website: a Bloody site, built by build.sh.
 Package {
     name: "pages"
     entry: "pages.main"
-    caps: [.Fs, .Stdio, .Env]
     deps: [
+        Dep { name: "voice" }
         Dep {
-            name: "web"
-            source: .Git { url: "https://github.com/anomalyco/blood-web.git", rev: "7455e0ebf55a8fe4691380ed100dc1eef2054687", path: "pkg/web" }
-            caps: []
+            name: "bloody"
+            source: .Git { url: "https://github.com/madster456/bloody.git", tag: "v0.3.3", path: "packages/bloody" }
+            caps: [.Clock, .Env, .Fs, .Net, .Process, .Stdio]
         }
         Dep {
-            name: "web.build"
-            source: .Git { url: "https://github.com/anomalyco/blood-web.git", rev: "7455e0ebf55a8fe4691380ed100dc1eef2054687", path: "pkg/web/build" }
-            caps: [.Fs, .Stdio]
+            name: "bloody.ui"
+            source: .Git { url: "https://github.com/madster456/bloody.git", tag: "v0.3.3", path: "packages/ui" }
+            caps: [.Clock, .Env, .Fs, .Net, .Process, .Stdio]
         }
-        Dep { name: "replay", caps: [], allow_ffi: true }
-        Dep { name: "syntax", source: .Blood }
-        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
     ]
 }

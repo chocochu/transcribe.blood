@@ -46,6 +46,10 @@ pub struct Capabilities {
     /// A successful periodic decode can serve as the final for identical
     /// audio. The worker may then omit the last Backend.run call.
     pub exact_preview: bool = false
+    /// When nonzero, Live sends only new samples to Backend.stream at
+    /// this interval (in samples), including the final tail. Parity
+    /// sessions keep the original periodic full-prefix decoder.
+    pub live_step: u64 = 0
     pub languages: Vec<str>
     pub detect_language: bool
     pub max_samples: u64
@@ -66,6 +70,7 @@ pub struct Loaded {
 /// worker exclusively borrows the model for a forward pass.
 pub struct Decoder {
     pub handle: u64
+    pub parity: bool = false
     pub stop: std.sync.Atomic<u32> = std.sync.Atomic.new(0)
 }
 
@@ -87,6 +92,10 @@ pub shareable service Backend {
     /// Periodic previews and the final use the full PCM prefix. First
     /// marks a fresh utterance, including a one-shot offline request.
     fn run(decoder: Decoder, pcm: [f32], language: str, first: bool, is_final: bool) -> Transcript fails { Error }
+    /// A complete offline utterance, without previews or time alignment.
+    fn offline(decoder: Decoder, pcm: [f32], language: str) -> Transcript fails { Error } {
+        Backend.run(decoder, pcm, language, true, true)?
+    }
     fn stream(decoder: Decoder, pcm: [f32], language: str, first: bool, flush: bool) -> Transcript fails { Error }
     /// Also signal an external runtime with its own cancellation mechanism.
     fn interrupt(_decoder: u64, _stop: bool) {}
@@ -125,7 +134,10 @@ priv fn resolve(c: Capabilities, language: str) -> str fails { Error } {
 
 /// A single worker owns the model's mutable decoder state. Supplying a
 /// Silero GGUF enables silence filtering for Live dictation only.
-pub fn Model.session(mut m: Model, vad: Option<[u8]> = .None) -> Session needs { Backend, std.sys.Threads } fails { Error } {
+/// Set parity to keep the original Whisper, TinyASR and Parakeet file
+/// decoders and the original TinyASR live previews and final.
+pub fn Model.session(mut m: Model, vad: Option<[u8]> = .None, parity: bool = false)
+    -> Session needs { Backend, std.sys.Threads } fails { Error } {
     if m.weights.strong_count() != 1 {
         fail Error { message: "model already has an open session" }
     }
@@ -133,6 +145,6 @@ pub fn Model.session(mut m: Model, vad: Option<[u8]> = .None) -> Session needs {
     let decoder = Backend.open(handle)?
     errdefer Backend.close(decoder)
     if vad is .Some(bytes) { Backend.enable_vad(decoder, bytes)? }
-    let worker = start_worker(decoder)?
+    let worker = start_worker(decoder, parity)?
     Session { model: Model { weights: m.weights.share() }, worker, filtered: vad is .Some }
 }

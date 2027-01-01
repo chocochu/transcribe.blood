@@ -1,2 +1,11 @@
 dist/
+out/
 target/
+.bloody/
+# Written by build.sh
+grid/data.blood
+home/data.blood
+public/data/
+public/home/home.wasm
+public/licenses/
+public/links.wasm

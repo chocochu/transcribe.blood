@@ -1,8 +1,28 @@
 # Dictation and transcription on the M4 Pro
 
-We compared [transcribe.blood 0.1.0 alpha](#tested-package) with [transcribe.cpp v0.6.0](https://github.com/handy-computer/transcribe.cpp/tree/fcdf11ce393741db1bf7a84c9d3b6d74c6684866) on a 48 GB M4 Pro running macOS 27.3 on AC power. Both engines used Metal, the same Q8_0 weights in memory and identical 16 kHz audio. We ran one request at a time with voice activity detection off.
+**[Five engines compared with transcribe.blood v0.4.0](offline-sprint.md)** · [Changes from v0.3.0 to v0.4.0](0.4.0.md) · [File trials](files-0.4.0.tsv) · [Live trials](live-0.4.0.tsv)
 
-[Multilingual Qwen3-ASR](../tools/latency/dictation/README.md#multilingual-qwen3-asr) · [Current Parakeet build](#parakeet-after-010) · [Cohere and Whisper files](#cohere-and-whisper-files) · [Recompute results](#reproduce) · [Earlier package](#earlier-package)
+From the project root, run [`python3 -B bench/results/medians.py`](medians.py) to recompute the full-file and live results. Add `--upgrade` to compare the two transcribe.blood versions or `--whispers` to recompute [paired speech speed and error rates](offline-sprint.md#speed-on-whisperedaudio) from [4,592 timed requests](whisperedAudio-0.4.0.tsv).
+
+The [website table](benchmarks.tsv) has one row per test, model and engine. Each row keeps the speed, memory and error rate of the same decoder mode. Blank cells mean no comparable measurement. The five-file set includes the three-file subset. `en100`, `en55`, `fr43` and `es40` identify [FLEURS samples](offline-sprint.md#accuracy) by language and clip count. Their error rates use the aggregate edit counts. The [FUTO file trials](files-acft-0.4.0.tsv) use separate weights.
+
+Use `python3 -B bench/results/medians.py --fleurs` to recompute the [single-pass speeds](offline-sprint.md#fleurs-timing) from [6,291 timings](fleurs-0.4.0.tsv). After updating the table, run `python3 -B -m unittest discover -s bench/results` to check the scores and the links between the displayed metrics and their underlying trials.
+
+## Qwen3-ASR and Parakeet Unified
+
+We reran the 18 [Qwen3-ASR](https://transcribe-blood.chocology.dev/benchmarks/compare/?model=Qwen3-ASR) and [Parakeet Unified](https://transcribe-blood.chocology.dev/benchmarks/compare/?model=Parakeet+Unified+EN+0.6B) tests with [transcribe.blood v0.4.0 · `61c7af9`](https://github.com/chocochu/transcribe.blood/tree/61c7af93035ff644ec8e1b6326242440b68f5d3d). We used the same M4 Pro, Q8_0 weights and samples as the [transcribe.cpp v0.6.0 results](#earlier-benchmarks). The new runs used macOS 27.4 on a shared machine. We kept all 18 original C++ measurements from macOS 27.3. Small timing differences may reflect other work on the Mac.
+
+We ran [one pass per test and model](qwen-unified-0.4.0.tsv), with 41,450 file requests and 190 live releases. Run `python3 -B bench/results/medians.py --qwen-unified` to recompute the table from the per-request measurements.
+
+The short tests reuse recordings from the larger collections. Each `id` identifies a recording within its test. For files, `ns` measures recognition in nanoseconds, excluding model loading, audio reads and scoring. Divide the total 16 kHz samples by 16,000 and then by total processing seconds for speed relative to real time. For live requests, `ns` measures the wait from the last sample to final text. We report median time to first text (`preview_ns` from the start of audio) only when every recording has a preview before release. The median and nearest-rank p95 use all requests in the pass. All 190 dictations produced a preview and matched the final text of their file runs.
+
+We counted errors once per scored recording. The eight public collections contain 41,260 recordings. We timed 1,218 unlabeled Common Voice clips and 994 AMI and Earnings22 clips with empty normalized references, and excluded them from scoring. Six collections have a single timed pass for transcribe.blood and no saved C++ timing. Their C++ error rates remain available.
+
+## Earlier benchmarks
+
+We compared [transcribe.blood v0.1.0 alpha](#tested-package) with [transcribe.cpp v0.6.0](https://github.com/handy-computer/transcribe.cpp/tree/fcdf11ce393741db1bf7a84c9d3b6d74c6684866) on a 48 GB M4 Pro running macOS 27.3 on AC power. Both engines used Metal, the same Q8_0 weights in memory and identical 16 kHz audio. We ran one request at a time with voice activity detection off.
+
+[Multilingual Qwen3-ASR](../tools/latency/dictation/README.md#multilingual-qwen3-asr) · [Parakeet update](#parakeet-after-010) · [Cohere and Whisper files](#cohere-and-whisper-files) · [Recompute results](#reproduce) · [Earlier package](#earlier-package)
 
 ## Dictation
 
@@ -144,7 +164,7 @@ This run compares `transcribe.blood` (`8fb9f66`) with `transcribe.cpp` v0.6.0 on
 | Whisper base · `en` | 6 | **53 / 74 ms** (83.8×) | 57 / 81 ms (77.6×) | **8.1% faster**, 203/210 pairs (−7.5% time) | 4.50% (20/444) |
 | Whisper base · `auto` | 6 | **52 / 73 ms** (84.7×) | 61 / 84 ms (72.5×) | **16.9% faster**, 209/210 pairs (−14.6% time) | 4.50% (20/444) |
 
-On Whisper `auto`, C++’s median decode time rose from 22.4 to 27.8 ms for language detection while Blood’s stayed near flat (16.5 to 17.0 ms). Peak RSS was 32–45 MiB in Blood versus 155–164 MiB in C++. See [Whisper after 0.2.0](#whisper-after-020) below for updated Whisper results after GPU greedy decoding, pipelining, and Metal kernel optimizations.
+On Whisper `auto`, C++’s median decode time rose from 22.4 to 27.8 ms for language detection while Blood’s stayed near flat (16.5 to 17.0 ms). Peak RSS was 32–45 MiB in Blood versus 155–164 MiB in C++. See [Whisper after v0.2.0](#whisper-after-020) below for updated Whisper results after GPU greedy decoding, pipelining, and Metal kernel optimizations.
 
 ## Whisper after 0.2.0
 

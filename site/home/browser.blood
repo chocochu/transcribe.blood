@@ -1,0 +1,77 @@
+/// Node handles are local to this mount. Zero denotes the root when querying, or no match.
+namespace home
+
+extern service Web {
+    fn find(parent: u32, selector: [u8], index: u32) -> u32 = "web_find"
+    fn controls(tab: u32) -> u32 = "web_controls"
+    fn matches(node: u32, selector: [u8]) -> bool = "web_matches"
+    fn number(node: u32, name: [u8]) -> f64 = "web_number"
+    fn attr(node: u32, name: [u8], value: [u8]) = "web_attr"
+    fn style(node: u32, name: [u8], value: [u8]) = "web_style"
+    fn toggle(node: u32, name: [u8], on: bool) = "web_toggle"
+    fn hidden(node: u32, on: bool) = "web_hidden"
+    fn text(node: u32, value: [u8]) = "web_text"
+    fn focus(node: u32) = "web_focus"
+    fn listen(node: u32, kind: [u8]) = "web_listen"
+    fn watch(node: u32, threshold: f64) = "web_watch"
+    fn observe(node: u32) = "web_observe"
+    fn frame() = "web_frame"
+    fn copy(button: u32, source: u32) = "web_copy"
+    fn select(node: u32) = "web_select"
+    fn after(node: u32, ms: u32) = "web_after"
+    fn sound(url: [u8]) = "web_sound"
+    fn play(seconds: f64) = "web_play"
+    fn pause() = "web_pause"
+    fn time() -> f64 = "web_time"
+    fn image(url: [u8]) = "web_image"
+    fn light() -> bool = "web_light"
+    fn width(node: u32) -> u32 = "web_width"
+    fn height(node: u32) -> u32 = "web_height"
+    fn padding(node: u32) -> f32 = "web_padding"
+    fn scale() -> f32 = "web_scale"
+    fn canvas() -> u32 = "web_canvas"
+    fn size(node: u32, w: u32, h: u32, scale: f32) = "web_size"
+    fn read(node: u32, channel: u32, mut data: [u8]) = "web_read"
+    fn write(node: u32, pixels: [u8]) = "web_write"
+    fn font(node: u32, spec: [u8]) = "web_font"
+    fn measure(node: u32, text: [u8]) -> f32 = "web_measure"
+    fn ink(node: u32, source: u32, property: [u8], alpha: f32) = "web_ink"
+    fn print(node: u32, text: [u8], x: f32, y: f32) = "web_print"
+    fn rect(node: u32, x: f32, y: f32, w: f32, h: f32) = "web_rect"
+    fn clear(node: u32) = "web_clear"
+    fn blit(node: u32, source: u32, sx: f32, sy: f32, sw: f32, sh: f32, x: f32, y: f32, w: f32, h: f32, alpha: f32) = "web_blit"
+    fn transform(node: u32, x: f32, y: f32, angle: f32) = "web_transform"
+    fn restore(node: u32) = "web_restore"
+    fn composite(node: u32, mode: [u8]) = "web_composite"
+}
+
+fn find(selector: str) -> u32 needs { Web } { Web.find(0, selector, 0) }
+
+fn children(parent: u32, selector: str) -> Vec<u32> needs { Web } {
+    let nodes: Vec<u32> = []
+    loop {
+        let id = Web.find(parent, selector, nodes.len().to_u32())
+        if id == 0 { break }
+        nodes.push(id)
+    }
+    nodes
+}
+
+// Keep CSS values to a fraction of a pixel, including the tracking of individual letters.
+fn px(value: f32) -> str { "${std.text.fmt_f32_fixed(value, 3)}px" }
+
+fn font(canvas: u32, weight: u32, size: f32) needs { Web } {
+    Web.font(canvas, "$weight ${px(size)} \"Helvetica Neue\",Helvetica,\"Segoe UI\",system-ui,sans-serif")
+}
+
+@derive(Copy)
+struct Size { w: f32, h: f32, scale: f32, width: u32, height: u32 }
+
+fn size_of(canvas: u32) -> Size needs { Web } {
+    let w = Web.width(canvas).to_f32()
+    let h = Web.height(canvas).to_f32()
+    let scale = Web.scale().min(2.0)
+    Size { w, h, scale, width: (w * scale + 0.5).to_u32(), height: (h * scale + 0.5).to_u32() }
+}
+
+fn Size.fit(s: Size, node: u32) needs { Web } { Web.size(node, s.width, s.height, s.scale) }

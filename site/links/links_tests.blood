@@ -1,0 +1,21 @@
+namespace links
+
+test "moved and retired fragments leave existing anchors and unrelated pages alone" {
+    assert destination("/install", "", "transcribe", false).0 == "/quick-start/"
+    assert destination("/install/", "", "vad", false).0 == "/models/#vad"
+    assert destination("/benchmarks/", "", "english-files", false).0 == "/benchmarks/whisper/#test-files5"
+    assert destination(COMPARE, "", "dictation", false).0 == "/benchmarks/qwen/"
+    assert destination("/benchmarks/", "", "test-fr43", false).0 == "${COMPARE}?dataset=fr43"
+    assert destination("/benchmarks/", "", "live", true).0.is_empty()
+    assert destination("/cli/", "model=a", "vad", false).0.is_empty()
+}
+
+test "filters survive redirects and an archived comparison is only cleaned up once" {
+    let query = "metric=error&model=Qwen3-ASR%201.7B"
+    assert destination("/benchmarks/", query, "memory", false).0 == "${COMPARE}?$query#memory"
+    assert destination(COMPARE, "dataset=files3", "", false).0 == "/benchmarks/whisper/#test-files3"
+    let (clean, local) = destination(COMPARE, "build=earlier&$query", "archive", false)
+    assert local && clean == "${COMPARE}?$query"
+    assert destination(COMPARE, query, "", false).0.is_empty()
+    assert destination(COMPARE, "metric=error", "memory", false).0.is_empty()
+}

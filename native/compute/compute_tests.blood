@@ -2,7 +2,8 @@ namespace compute
 
 // Exactly representable values expose layout, stride, sign and edge-tile errors
 // without making the test depend on a particular floating point reduction tree.
-priv fn check_product(g: Gpu, kind: u32, k: u64, n: u64, m: u64) needs { Api } fails { transcribe.Error } {
+priv fn check_product(g: Gpu, kind: u32, k: u64, n: u64, m: u64, whisper: bool = false)
+    needs { Api } fails { transcribe.Error } {
     let packed: Vec<u8> = []
     let weights: Vec<f32> = []
     for i in 0..n * k {
@@ -32,7 +33,11 @@ priv fn check_product(g: Gpu, kind: u32, k: u64, n: u64, m: u64) needs { Api } f
     y.write_f32(4 + 4 * n * m, [98.0])?
     let e = g.begin()?
     defer e.discard()
-    e.matmul(w.view(4), kind, x.view(4), y.view(4), k.to_u32(), n.to_u32(), m.to_u32())?
+    if whisper {
+        e.whisper_project(w.view(4), x.view(4), y.view(4), k.to_u32(), n.to_u32(), m.to_u32())?
+    } else {
+        e.matmul(w.view(4), kind, x.view(4), y.view(4), k.to_u32(), n.to_u32(), m.to_u32())?
+    }
     let span = e.submit()?
     assert span.end_ns >= span.start_ns
     let out = Vec.filled<f32>(2 + n * m, 0.0)
@@ -59,6 +64,11 @@ test "Q8_0, F16 and F32 products cover odd columns, short rows and tile tails" {
             check_product(g, kind, 256, 11, 2)?
             check_product(g, kind, 64, 9, 13)?
             check_product(g, kind, 64, 65, 33)?
+            if kind != 0 {
+                // Full 64-row tiles followed by a partial tile in both axes.
+                check_product(g, kind, 64, 65, 803)?
+                if kind == 1 { check_product(g, kind, 35, 65, 803)? }
+            }
             if kind == 8 {
                 // Exercise full and partial tiles, including multi-block K reductions.
                 check_product(g, kind, 512, 65, 7)?
@@ -66,11 +76,27 @@ test "Q8_0, F16 and F32 products cover odd columns, short rows and tile tails" {
                 check_product(g, kind, 96, 64, 32)?
                 check_product(g, kind, 64, 65, 70)?
                 check_product(g, kind, 64, 65, 79)?
+                check_product(g, kind, 96, 65, 199)?
+                check_product(g, kind, 64, 64, 200)?
+                check_product(g, kind, 64, 65, 201)?
             } else {
                 check_product(g, kind, 35, 7, 3)?
                 check_product(g, kind, 35, 7, 17)?
             }
         }
+    }
+}
+
+test "batched Whisper F16 projections include the last input row and the last vocabulary tile" {
+    if !(std.os.target() is .MacOs) { return }
+    provide { Api } {
+        let g = Gpu.open()?
+        defer g.close()
+        check_product(g, 1, 64, 11, 1, true)?
+        check_product(g, 1, 768, 129, 19, true)?
+        check_product(g, 1, 3072, 33, 9, true)?
+        check_product(g, 1, 128, 4097, 17, true)?
+        check_product(g, 1, 192, 4105, 24, true)?
     }
 }
 
@@ -116,10 +142,12 @@ test "pipelined batches retain dependencies and drain before a CPU read" {
             let e = g.begin()?
             defer e.discard()
             e.matmul(values.view(), 0, values.view(4 * (i + 1)), values.view(4 * (i + 2)), 1, 1, 1)?
-            let ns = p.submit(e, i == 2)?
-            if i == 0 { assert ns == 0 }
+            let ns = p.submit(e, i == 1)?
+            if i != 1 { assert ns == 0 }
             assert (try p.submit(e, true)).is_err()
         }
+        let _ = p.finish()?
+        assert p.finish()? == 0
         let out: [f32; 3] = [0.0; 3]
         values.read_f32(8, mut out)?
         assert out == [6.0, 12.0, 24.0]

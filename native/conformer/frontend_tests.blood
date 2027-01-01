@@ -23,6 +23,9 @@ test "offline drops the padding frame after mel tracing but buffered keeps the o
     let partial = layout(hp, 5121, offline)?
     assert partial.stride == 33 && partial.frames == 32 && partial.rows == 4 && partial.valid == 4
     assert max_samples(hp) == 6_400_000
+    let cached = max_samples(hp, true)
+    assert layout(hp, cached, offline)?.radius == TABLE_RADIUS
+    assert layout(hp, cached + 160, offline)?.radius > TABLE_RADIUS
     assert layout(hp, max_samples(hp), offline)?.rows == 5000
     assert (try layout(hp, max_samples(hp) + 1, offline)) is .Err
     // Local attention uses the offline mel layout and clamps only the

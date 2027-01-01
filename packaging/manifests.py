@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate Homebrew (macOS + Linux), Scoop, and Winget manifests from release SHA256SUMS."""
+"""Generate Homebrew (macOS + Linux) and Scoop manifests from release SHA256SUMS."""
 
 import argparse
 import json
@@ -8,8 +8,6 @@ from pathlib import Path
 
 SEMVER = re.compile(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}")
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
-WINGET_SCHEMA_VERSION = "1.28.0"
-WINGET_ID = "chocochu.transcribe-blood"
 
 
 def require(condition, message):
@@ -92,7 +90,7 @@ def homebrew_formula(version, macos_url, macos_sha, linux_url, linux_sha):
   test do
     assert_match "16 kHz mono WAV", shell_output("#{{bin}}/transcribe --help")
     models = shell_output("#{{bin}}/transcribe models list")
-    %w[parakeet parakeet-ultra qwen qwen-hk cohere-nano cohere tinyasr-yue tinyasr-en-ru-uk tinyasr-en-es-it-pt silero-vad].each do |name|
+    %w[parakeet parakeet-ultra parakeet-tdt parakeet-tdt-v2 qwen qwen-06b qwen-hk whisper-tiny whisper-base whisper-base-en whisper-small whisper-medium whisper-large-v3-turbo cohere-nano cohere tinyasr-yue tinyasr-en-ru-uk tinyasr-en-es-it-pt tinyasr-fr-de silero-vad].each do |name|
       assert_match(/^#{{name}}\\s/, models)
     end
     system "/usr/bin/codesign", "--verify", "--strict", bin/"transcribe" if OS.mac?
@@ -131,16 +129,20 @@ Homebrew installs the CLI only. On first use, `transcribe` downloads the selecte
 
 | Name | Model | Download |
 | --- | --- | ---: |
-| `parakeet` | [Parakeet Unified English 0.6B](https://huggingface.co/handy-computer/parakeet-unified-en-0.6b-gguf) *(GPU)* | 731 MB |
-| `qwen` | [Qwen3-ASR 1.7B multilingual](https://huggingface.co/handy-computer/Qwen3-ASR-1.7B-gguf) *(GPU)* | 2.19 GB |
-| `qwen-hk` | [Koelony Qwen3-ASR Cantonese HK v2.1](https://huggingface.co/koelony/Qwen3-ASR-1.7B-Cantonese-HK-GGUF) *(GPU)* | 2.19 GB |
+| `parakeet` | [Parakeet Unified English 0.6B](https://huggingface.co/handy-computer/parakeet-unified-en-0.6b-gguf) *(GPU, live)* | 731 MB |
 | `parakeet-ultra` | [Parakeet Ultra 0.6B](https://huggingface.co/handy-computer/parakeet-ultra-gguf), 25 European languages *(GPU)* | 740 MB |
+| `parakeet-tdt` | [Parakeet TDT 0.6B v3](https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v3-gguf), 25 European languages *(GPU)* | 740 MB |
+| `parakeet-tdt-v2` | [Parakeet TDT 0.6B v2](https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v2-gguf), English *(GPU)* | 730 MB |
+| `qwen` | [Qwen3-ASR 1.7B multilingual](https://huggingface.co/handy-computer/Qwen3-ASR-1.7B-gguf) *(GPU, live)* | 2.19 GB |
+| `qwen-06b` | [Qwen3-ASR 0.6B multilingual](https://huggingface.co/handy-computer/Qwen3-ASR-0.6B-gguf) *(GPU, live)* | 850 MB |
+| `qwen-hk` | [Koelony Qwen3-ASR Cantonese HK v2.1](https://huggingface.co/koelony/Qwen3-ASR-1.7B-Cantonese-HK-GGUF) *(GPU, live)* | 2.19 GB |
+| `whisper-base` | [Whisper](https://huggingface.co/handy-computer/whisper-base-gguf) (`tiny` through `large-v3-turbo` + `-en`) *(GPU)* | 46 MB–1.67 GB |
 | `cohere-nano` | [Cohere Transcribe 2 Nano](https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf), 14 languages *(GPU)* | 528 MB |
 | `cohere` | [Cohere Transcribe 2](https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf), 14 languages *(GPU)* | 2.35 GB |
-| `tinyasr-yue` | [TinyASR](https://huggingface.co/TelegramMessenger/TinyASR) Cantonese *(CPU)* | 41 MB |
-| `tinyasr-en-ru-uk` | [TinyASR](https://huggingface.co/TelegramMessenger/TinyASR) English, Russian, Ukrainian *(CPU)* | 35 MB |
-| `tinyasr-en-es-it-pt` | [TinyASR](https://huggingface.co/TelegramMessenger/TinyASR) English, Spanish, Italian, Portuguese *(CPU)* | 33 MB |
+| `tinyasr-*` | [TinyASR](https://huggingface.co/TelegramMessenger/TinyASR), 38 language packs *(CPU, live)* | 31–41 MB |
 | `silero-vad` | [Silero VAD v6.2](https://huggingface.co/handy-computer/silero-vad-v6.2-gguf) voice detector *(CPU)* | 1 MB |
+
+Run `transcribe models list` to see all 60 catalog names and exact sizes.
 
 ## Manage downloads
 
@@ -197,67 +199,9 @@ def scoop_manifest(version, repo, win_url, win_sha):
     )
 
 
-def winget_manifests(version, repo, win_url, win_sha):
-    version_yaml = f"""# yaml-language-server: $schema=https://aka.ms/winget-manifest.version.{WINGET_SCHEMA_VERSION}.schema.json
-PackageIdentifier: {WINGET_ID}
-PackageVersion: {version}
-DefaultLocale: en-US
-ManifestType: version
-ManifestVersion: {WINGET_SCHEMA_VERSION}
-"""
-    installer_yaml = f"""# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.{WINGET_SCHEMA_VERSION}.schema.json
-PackageIdentifier: {WINGET_ID}
-PackageVersion: {version}
-InstallerLocale: en-US
-InstallerType: zip
-Installers:
-  - Architecture: x64
-    NestedInstallerType: portable
-    NestedInstallerFiles:
-      - RelativeFilePath: transcribe-blood\\bin\\transcribe.exe
-        PortableCommandAlias: transcribe
-    InstallerUrl: {win_url}
-    InstallerSha256: {win_sha.upper()}
-ManifestType: installer
-ManifestVersion: {WINGET_SCHEMA_VERSION}
-"""
-    locale_yaml = f"""# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.{WINGET_SCHEMA_VERSION}.schema.json
-PackageIdentifier: {WINGET_ID}
-PackageVersion: {version}
-PackageLocale: en-US
-Publisher: chocochu
-PublisherUrl: https://github.com/chocochu
-PublisherSupportUrl: https://github.com/{repo}/issues
-PackageName: transcribe.blood
-PackageUrl: https://github.com/{repo}
-License: MIT
-LicenseUrl: https://github.com/{repo}/blob/v{version}/LICENSE
-ShortDescription: Local speech recognition CLI built in Blood (CPU models on Windows).
-Description: >-
-  Local speech-to-text CLI rebuilt from scratch in Blood. On Windows x86-64, runs CPU
-  models (TinyASR and Silero VAD) offline after downloading and SHA-256-verifying the
-  selected model on first use.
-Moniker: transcribe-blood
-Tags:
-  - asr
-  - cli
-  - offline
-  - speech-to-text
-  - transcription
-ReleaseNotesUrl: https://github.com/{repo}/releases/tag/v{version}
-ManifestType: defaultLocale
-ManifestVersion: {WINGET_SCHEMA_VERSION}
-"""
-    return {
-        f"{WINGET_ID}.yaml": version_yaml,
-        f"{WINGET_ID}.installer.yaml": installer_yaml,
-        f"{WINGET_ID}.locale.en-US.yaml": locale_yaml,
-    }
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--version", required=True, help="release version without leading v (e.g. 0.3.0)")
+    parser.add_argument("--version", required=True, help="release version in MAJOR.MINOR.PATCH form")
     parser.add_argument("--repo", default="chocochu/transcribe.blood", help="GitHub repository owner/name")
     parser.add_argument(
         "--release-base-url",
@@ -279,7 +223,7 @@ def main():
     args = parser.parse_args()
 
     version = args.version.lstrip("v")
-    require(SEMVER.fullmatch(version), f"Expected semantic version like 0.3.0, got {args.version!r}")
+    require(SEMVER.fullmatch(version), f"Expected MAJOR.MINOR.PATCH, got {args.version!r}")
     sums = parse_sums(args.checksums)
     release_base = (args.release_base_url or f"https://github.com/{args.repo}/releases/download/v{version}").rstrip("/")
     hb_macos_base = (args.homebrew_macos_base_url or release_base).rstrip("/")
@@ -324,13 +268,6 @@ def main():
         scoop_path.parent.mkdir(parents=True, exist_ok=True)
         scoop_path.write_text(scoop_manifest(version, args.repo, win_url, win_sha), encoding="utf-8")
         written.append(scoop_path)
-
-        winget_dir = dest / "winget/manifests/c/chocochu/transcribe-blood" / version
-        winget_dir.mkdir(parents=True, exist_ok=True)
-        for filename, content in winget_manifests(version, args.repo, win_url, win_sha).items():
-            path = winget_dir / filename
-            path.write_text(content, encoding="utf-8")
-            written.append(path)
 
     require(written, f"No recognized CLI archives found in {args.checksums}")
     for path in written:

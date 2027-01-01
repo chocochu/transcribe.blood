@@ -179,10 +179,13 @@ pub fn Enc.conformer_temporal(e: Enc, x: View, w: View, b: View, scale: View, y:
     dispatch(e, "pk_temporal", [x, w, b, scale, y], [d, rows, taps], [ceil_div(d, 128), rows, 1], [128, 1, 1])?
 }
 
-pub fn Enc.encoder_attention(e: Enc, q: View, k: View, v: View, out: View, rows: u32, d: u32, heads: u32)
-    needs { Api } fails { transcribe.Error } {
-    // Match the reference reduction order on each side of its 20-row cutoff.
-    if rows < 20 {
+pub fn Enc.encoder_attention(e: Enc, q: View, k: View, v: View, out: View, rows: u32, d: u32, heads: u32,
+                             fast: bool = false) needs { Api } fails { transcribe.Error } {
+    // The register-only path changes the softmax reduction order. Reference
+    // decoding and partial tiles keep the original 20-row cutoff.
+    if fast && std.os.target() is .MacOs && rows % 16 == 0 {
+        dispatch(e, "enc_attention_16", [q, k, v, out], [rows, d], [heads, rows / 16, 1], [32, 1, 1])?
+    } else if rows < 20 {
         dispatch(e, "enc_short", [q, k, v, out], [rows, d], [heads, rows, 1], [32, 1, 1])?
     } else {
         dispatch(e, "enc_attention", [q, k, v, out], [rows, d], [heads, ceil_div(rows, 8), 1], [256, 1, 1])?
@@ -316,4 +319,42 @@ pub fn Enc.cohere_heads(e: Enc, x: View, weight: View, out: View,
 pub fn Enc.cohere_attention(e: Enc, q: View, k: View, v: View, out: View, dim: u32, heads: u32, rows: u32)
     needs { Api } fails { transcribe.Error } {
     dispatch(e, "co_attention", [q, k, v, out], [dim, heads, rows], [heads, ceil_div(rows, 8), 1], [128, 1, 1])?
+}
+
+/// Metal Whisper batches store two 34-byte vectors per frame and head.
+pub fn Enc.whisper_pack_audio(e: Enc, k: View, v: View, bias: View, cache: View, rows: u32, heads: u32, capacity: u32)
+    needs { Api } fails { transcribe.Error } {
+    dispatch(e, "wh_pack_audio", [k, v, bias, cache], [rows, heads, capacity],
+             [ceil_div(rows * heads, 4), 1, 1], [128, 1, 1])?
+}
+
+pub fn Enc.whisper_read_audio(e: Enc, q: View, bias: View, cache: View, lanes: View, out: View,
+                              heads: u32, capacity: u32, batch: u32) needs { Api } fails { transcribe.Error } {
+    dispatch(e, "wh_read_audio", [q, bias, cache, lanes, out], [heads, capacity], [heads, batch, 1], [512, 1, 1])?
+}
+
+pub fn Enc.whisper_batch_self(e: Enc, q: View, bias: View, k: View, v: View, v_bias: View, cache: View, lanes: View,
+                              out: View, heads: u32, capacity: u32, past: u32, batch: u32) needs { Api } fails { transcribe.Error } {
+    dispatch(e, "wh_batch_self", [q, bias, k, v, v_bias, cache, lanes, out], [heads, 0, past, 1, capacity],
+             [heads, batch, 1], [32 * std.num.min(9, ceil_div(past + 1, 32)), 1, 1])?
+}
+
+pub fn Enc.whisper_batch_pick(e: Enc, logits: View, mask: View, next: View, confidence: View,
+                              vocab: u32, eos: u32, batch: u32) needs { Api } fails { transcribe.Error } {
+    dispatch(e, "wh_batch_pick", [logits, mask, next, confidence], [vocab, eos], [batch, 1, 1], [256, 1, 1])?
+}
+
+/// Narrow Whisper layers have too few output tiles to fill a GPU with
+/// one group per 64 columns. Split their inner dimension across SIMD groups.
+/// For the vocabulary, share the weights across all 24 input rows.
+pub fn Enc.whisper_project(e: Enc, w: View, x: View, y: View, k: u32, n: u32, rows: u32)
+    needs { Api } fails { transcribe.Error } {
+    if n <= 4096 {
+        // Eight partial sums keep two adjacent output tiles in the same group.
+        dispatch(e, "small_f16_8", [w, x, y], [k, n, rows], [ceil_div(n, 16), ceil_div(rows, 8), 1], [256, 1, 1])?
+    } else if rows > 16 {
+        dispatch(e, "wh_vocab_f16", [w, x, y], [k, n, rows], [ceil_div(n, 8), ceil_div(rows, 24), 1], [64, 1, 1])?
+    } else {
+        e.matmul(w, 1, x, y, k, n, rows)?
+    }
 }

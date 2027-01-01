@@ -1,0 +1,177 @@
+namespace home
+
+priv const TRACK: f32 = -0.045
+
+@derive(Copy)
+enum Playback { Quiet, Phrase, Word(f64) }
+
+struct Hero {
+    box: u32, opening: u32, canvas: u32, mask: u32, listen: u32, label: u32
+    buttons: Vec<u32>, size: Size
+    playback: Playback = .Quiet
+    motion: voice.Motion = voice.Motion {}
+    gpu: Graphics = Graphics {}
+    moving: bool = false
+    reduced: bool
+}
+
+fn hero(reduced: bool) -> Hero needs { Web } {
+    let canvas = find(".speech canvas")
+    let h = Hero {
+        box: find(".speech"), opening: find(".opening"), canvas, mask: Web.canvas()
+        listen: find(".listen"), label: find(".listen span"), buttons: children(0, ".said button")
+        size: size_of(canvas), reduced
+    }
+    Web.sound("/voices/sea.mp3")
+    Web.listen(h.listen, "click")
+    for button in h.buttons { Web.listen(button, "click") }
+    Web.listen(canvas, "webglcontextlost")
+    Web.observe(canvas)
+    if !reduced {
+        Web.listen(h.box, "pointermove")
+        Web.listen(h.box, "pointerleave")
+    }
+    h
+}
+
+priv fn wide(mask: u32, text: str, size: f32) -> f32 needs { Web } {
+    Web.measure(mask, text) + TRACK * size * text.len().to_f32()
+}
+
+/// Lay out the three lines, the letter mask and the clickable regions with the same font metrics.
+priv fn Hero.layout(mut h: Hero, sound: voice.Sound) needs { Web, GL } {
+    let s = size_of(h.canvas)
+    if s.width == 0 || s.height == 0 { return }
+    h.size = s
+    s.fit(h.mask)
+    let phone = s.w < 600.0
+    let pad = Web.padding(h.opening)
+    let available = (s.w - pad * 2.0).max(1.0)
+    font(h.mask, 700, 100.0)
+    let size = (available * 100.0 / wide(h.mask, voice.LINES[1], 100.0)).min(s.h / 2.5)
+    let sizes: Vec<f32> = []
+    let total: f32 = 0.0
+    for line in voice.LINES {
+        let em = if phone { (available * 100.0 / wide(h.mask, line, 100.0)).min(s.h / 2.3) } else { size }
+        total += em * 0.815
+        sizes.push(em)
+    }
+    let spare = (s.h - total - size * 0.03).max(0.0)
+    let bands: Vec<f32> = []
+    let words: Vec<f32> = []
+    let y: f32 = 0.0
+    let i: u64 = 0
+    for row in 0..voice.LINES.len() {
+        let line = voice.LINES[row]
+        let em = sizes[row]
+        y += em * 0.815
+        let x = pad - em * 0.035
+        let base = y + spare * (if phone { (row.to_f32() + 0.5) / 3.0 } else { 0.5 })
+        let top = base - em * 0.765
+        let bottom = base + em * 0.03
+        for v in [top, bottom, x, em] { bands.push(v) }
+        font(h.mask, 700, em)
+        // Measure prefixes to preserve kerning while applying the headline tracking.
+        let before: u64 = 0
+        let left = x
+        let edge = x
+        let letters: f32 = 0.0
+        for ch in line.chars() {
+            let end = before + std.text.char_width(ch)
+            let letter = line[before..end]
+            let prefix = x + Web.measure(h.mask, line[..end]) + TRACK * em * letters
+            let at = prefix - Web.measure(h.mask, letter)
+            let next = prefix + TRACK * em
+            Web.print(h.mask, letter, at, base)
+            if ch == ' ' || end == line.len() {
+                let right = if ch == ' ' { edge } else { next }
+                for v in [row.to_f32(), voice.CUES[i].to_f32(), voice.CUES[i + 1].to_f32(), left, right] { words.push(v) }
+                Web.attr(h.buttons[i], "style", "left:${px(left)};top:${px(top)};width:${px(right - left)};height:${px(bottom - top)}")
+                left = next
+                i += 1
+            }
+            before = end
+            edge = next
+            letters += 1.0
+        }
+    }
+    let ink = Vec.filled<u8>(s.width.to_u64() * s.height.to_u64(), 0)
+    Web.read(h.mask, 3, mut ink)
+    let pitch: f32 = if phone { 3.0 } else { 4.0 }
+    let picture = voice.prepare(sound.samples, sound.width, ink, s.width.to_u64(), s.scale, pitch, bands, words)
+    h.gpu.prepare(move picture, h.mask, s)
+    h.gpu.draw(s, h.motion, sound.width.to_f32())
+    Web.toggle(h.box, "ready", true)
+}
+
+fn Hero.load(mut h: Hero, sound: voice.Sound, now: f64) needs { Web, GL } {
+    if !h.gpu.open(h.canvas, sound) { h.gpu = Graphics {}; return }
+    if !h.reduced {
+        h.motion.start(now)
+        h.moving = true
+        Web.frame()
+    }
+    h.layout(sound)
+}
+
+priv fn Hero.stop(mut h: Hero, now: f64, failed: bool) needs { Web } {
+    Web.pause()
+    if h.playback is .Phrase {
+        Web.text(h.label, if failed { "Sound is not available" } else { "Hear these words" })
+        Web.toggle(h.listen, "on", false)
+        h.motion.land(now)
+    }
+    h.playback = .Quiet
+}
+
+priv fn Hero.check_audio(mut h: Hero, now: f64) -> f64 needs { Web } {
+    if h.playback is .Quiet { return 0.0 }
+    let heard = Web.time() + voice.CLIP
+    let end = if h.playback is .Word(until) { until } else { voice.END + 0.1 }
+    if heard >= end { h.stop(now, false) }
+    heard
+}
+
+fn Hero.handle(mut h: Hero, node: u32, action: str, x: f64, y: f64, now: f64, sound: Option<voice.Sound>) needs { Web, GL } {
+    if action == "click" && node == h.listen {
+        if h.playback is .Phrase { h.stop(now, false); return }
+        h.playback = .Phrase
+        Web.play(voice.START - 0.05 - voice.CLIP)
+        Web.text(h.label, "Stop")
+        Web.toggle(h.listen, "on", true)
+        if !h.reduced { h.motion.play(); h.moving = true }
+        Web.frame()
+    } else if action == "click" && !(h.playback is .Phrase) {
+        for i in 0..h.buttons.len() {
+            if node != h.buttons[i] { continue }
+            h.playback = .Word(voice.CUES[i + 1] + 0.04)
+            Web.play(voice.CUES[i] - 0.02 - voice.CLIP)
+            Web.frame()
+        }
+    } else if action == "timeupdate" {
+        let _ = h.check_audio(now)
+    } else if action == "ended" || action == "audioerror" {
+        h.stop(now, action == "audioerror")
+    } else if action == "webglcontextlost" {
+        h.gpu = Graphics {}
+        h.moving = false
+        Web.toggle(h.box, "ready", false)
+    } else if node == h.box && h.gpu.still != 0 && (action == "pointermove" || action == "pointerleave") {
+        h.motion.point(x.to_f32(), y.to_f32(), action == "pointermove")
+        h.moving = true
+        Web.frame()
+    } else if sound is .Some(s) {
+        if action == "image" { h.load(s, now) }
+        else if action == "resize" && node == h.canvas && h.gpu.still != 0 { h.layout(s) }
+        else if action == "theme" { h.gpu.draw(h.size, h.motion, s.width.to_f32()) }
+    }
+}
+
+fn Hero.tick(mut h: Hero, now: f64, sound: Option<voice.Sound>) -> bool needs { Web, GL } {
+    let heard = h.check_audio(now)
+    if h.moving {
+        h.moving = h.motion.step(now, heard)
+        if sound is .Some(s) { h.gpu.draw(h.size, h.motion, s.width.to_f32()) }
+    }
+    h.moving || !(h.playback is .Quiet)
+}

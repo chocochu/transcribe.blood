@@ -1,0 +1,59 @@
+namespace parakeet
+
+priv fn features(model: weights.Parakeet, pcm: [f32], stop: std.sync.Atomic<u32>)
+    -> Vec<f32> needs { compute.Api } fails { transcribe.Error } {
+    let loud = transcribe.pcm.adjusted(pcm)
+    let input = if loud.is_empty() { pcm } else { loud.view_of() }
+    conformer.log_mel(input, model.hp.frontend(), stop)?
+}
+
+priv fn read_frames(net: rnnt.Network, model: weights.Parakeet, frames: [f32], stop: std.sync.Atomic<u32>)
+    -> str needs { compute.Api, std.tasks.Tasks } fails { transcribe.Error } {
+    let trace = weights.Trace {}
+    let state = rnnt.new_state(net)
+    rnnt.decode(net, mut state, frames, stop, mut trace, rnnt.vocabulary(model, [])?, true)?
+    rnnt.text(model, state.ids)?
+}
+
+/// While the GPU encodes one TDT window, the CPU decodes the previous
+/// window and prepares the next spectrogram. Keep outputs in file order.
+pub fn Engine.offline(e: Engine, pcm: [f32], stop: std.sync.Atomic<u32>)
+    -> transcribe.Transcript needs { compute.Api, std.tasks.Tasks } fails { transcribe.Error } {
+    let model = e.model
+    if !model.is_tdt() || pcm.len() < 2 * model.hp.fe_hop_length.to_u64() {
+        let trace = weights.Trace {}
+        return e.run(pcm, stop, mut trace)?.transcript
+    }
+    let limit = conformer.max_samples(model.hp, true)
+    let goal = std.num.min(18 * transcribe.SAMPLE_RATE, limit)
+    let spans = transcribe.pcm.split(pcm, (pcm.len() + goal - 1) / goal, stop, limit)?
+    if spans.is_empty() { return transcribe.Transcript { text: "", language: "" } }
+    let net = e.net
+    let window = weights.Window { radius: model.att_radius }
+    let texts: Vec<str> = []
+    let frames: Vec<f32> = []
+    let mel = features(model, pcm[spans[0].0..spans[0].1], stop)?
+    for i in 0..spans.len() {
+        let (a, b) = spans[i]
+        let prev = move frames
+        let trace = weights.Trace {}
+        scope {
+            let cpu = fork {
+                let text = if prev.is_empty() { "" } else { read_frames(net, model, prev, stop)? }
+                let next: Vec<f32> = if i + 1 < spans.len() {
+                    let (start, end) = spans[i + 1]
+                    features(model, pcm[start..end], stop)?
+                } else { [] }
+                (text, next)
+            }
+            let encoded = try conformer.encode(e.gpu, e.file, model, e.tables, pcm[a..b], window, stop, mut trace, move mel)
+            let (text, next) = cpu.join()?
+            if !text.is_empty() { texts.push(move text) }
+            mel = move next
+            frames = encoded?
+        }
+    }
+    let result = read_frames(net, model, frames, stop)?
+    if !result.is_empty() { texts.push(move result) }
+    transcribe.Transcript { text: std.text.join(texts, " "), language: "" }
+}

@@ -1,0 +1,82 @@
+namespace transcribe.pcm
+
+test "offline decoding distinguishes the noise floor from quiet speech" {
+    let pcm = Vec.filled<f32>(2 * HOP, 0.0)
+    assert !audible(pcm)
+    for i in 0..pcm.len() { pcm[i] = (i % 4).to_f32() / 32768.0 }
+    assert !audible(pcm)
+    for i in 0..HOP { pcm[i] = 0.0 }
+    assert audible(pcm)
+    pcm[0] = -0.1
+    assert audible(pcm) && adjusted(pcm).is_empty()
+}
+
+test "stationary sound is skipped but a change of pitch at constant level is kept" {
+    let pcm = Vec.filled<f32>(RATE, 0.0)
+    for i in 0..pcm.len() { pcm[i] = if i % 16 < 8 { 0.1 } else { -0.1 } }
+    assert !audible(pcm) && !audible(pcm[..RATE - 1])
+    assert audible(pcm[..HOP])
+    for i in RATE / 2..RATE { pcm[i] = if i % 4 < 2 { 0.1 } else { -0.1 } }
+    assert audible(pcm)
+}
+
+test "local gain lifts sustained quiet speech without clipping a neighboring voice" {
+    let pcm = Vec.filled<f32>(4 * RATE, 0.5)
+    assert adjusted(pcm).is_empty()
+    for i in RATE..3 * RATE { pcm[i] = -0.001 }
+    let louder = adjusted(pcm)
+    assert louder.len() == pcm.len()
+    assert louder[2 * RATE] < -0.2 && louder[2 * RATE] >= -0.25
+    assert louder[RATE - 1] == 0.5 && louder[3 * RATE] == 0.5
+}
+
+test "quiet speech sets the gain of a leading block below the noise floor" {
+    let x = Vec.filled<f32>(RATE, 1.0 / 16384.0)
+    for i in RATE / 2..RATE { x[i] = 1.0 / 128.0 }
+    let y = adjusted(x)
+    assert y[0] == 32.0 * x[0] && y[RATE / 2 - 1] == y[0]
+    assert y[RATE / 2] == 0.25
+}
+
+test "the speech spans stay ordered around a silent window" {
+    let pcm = Vec.filled<f32>(30 * RATE, 0.0)
+    pcm[RATE] = 0.2
+    pcm[28 * RATE] = -0.1
+    let stop = std.sync.Atomic.new<u32>(0)
+    let spans = split(pcm, 3, stop)?
+    assert spans.len() == 2 && spans[0] == (0u64, 10 * RATE) && spans[1] == (20 * RATE, 30 * RATE)
+    assert split([], 0, stop)?.is_empty()
+    stop.store(1, .Release)
+    assert (try split(pcm, 1, stop)) is .Err(e) && e.kind == .Cancelled
+}
+
+test "opposing pause searches keep the middle window inside its limit" {
+    let x = Vec.filled<f32>(54 * RATE, 0.125)
+    for second in [16u64, 38] {
+        for i in second * RATE - 6 * HOP..second * RATE + 6 * HOP { x[i] = 0.0 }
+    }
+    // Keep the middle audible even when both pauses lie outside it.
+    x[27 * RATE] = 0.0
+    let stop = std.sync.Atomic.new<u32>(0)
+    let free = split(x, 3, stop)?
+    assert free[1] == (16 * RATE, 38 * RATE)
+    let limit = 20 * RATE + 28 * HOP
+    let spans = split(x, 3, stop, limit)?
+    assert spans.len() == 3 && spans[0].0 == 0 && spans[2].1 == x.len()
+    for (a, b) in spans { assert b - a <= limit }
+    assert spans[0].1 == spans[1].0 && spans[1].1 == spans[2].0
+}
+
+test "a wider pause search can reach distant speaker changes and still respect the span limit" {
+    let x = Vec.filled<f32>(45 * RATE, 0.125)
+    for second in [11u64, 34] {
+        for i in second * RATE - 6 * HOP..second * RATE + 6 * HOP { x[i] = 0.0 }
+    }
+    x[22 * RATE] = 0.0
+    let stop = std.sync.Atomic.new<u32>(0)
+    let wide = split(x, 3, stop, 24 * RATE, 4 * RATE)?
+    assert wide.len() == 3 && wide[1] == (11 * RATE, 34 * RATE)
+    let capped = split(x, 3, stop, 20 * RATE, 4 * RATE)?
+    assert capped.len() == 3
+    for (a, b) in capped { assert b > a && b - a <= 20 * RATE }
+}

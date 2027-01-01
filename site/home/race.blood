@@ -1,0 +1,152 @@
+/// The labels stop where each reader was when the winner finished. Their clocks keep running.
+namespace home
+
+@derive(Copy)
+struct Reader { row: u32, rule: u32, clock: u32, finish: f64, stop: f32 = 0.0 }
+struct Race {
+    canvas: u32, replay: Replay
+    text: u32, red: u32, sound: u32
+    readers: Vec<Reader> = []
+    size: Size, step: f32 = 0.0
+}
+
+fn race(reduced: bool) -> Race needs { Web } {
+    let wall = find(".wall")
+    let canvas = find(".wall canvas")
+    Web.toggle(wall, "ready", true)
+    let r = Race {
+        canvas, replay: Replay { area: wall, button: find(".again") }, size: size_of(canvas)
+        text: Web.canvas(), red: Web.canvas(), sound: Web.canvas()
+    }
+    // Rendered by pages.home in descending order of finish time.
+    for row in children(wall, "li") {
+        r.readers.push(Reader {
+            row, rule: Web.find(wall, "i", r.readers.len().to_u32()), clock: Web.find(row, "b", 0)
+            finish: Web.number(row, "data-time")
+        })
+    }
+    r.replay.duration = r.readers[0].finish
+    r.replay.arm(reduced, 0.45)
+    r.layout()
+    Web.observe(canvas)
+    r
+}
+
+@derive(Copy)
+priv struct Word { x: f32, width: f32, row: u64 }
+
+priv fn wrap(canvas: u32, width: f32, size: f32, words: [str], mut layout: Vec<Word>) -> u64 needs { Web } {
+    layout.clear()
+    font(canvas, 500, size)
+    let gap = Web.measure(canvas, " ")
+    let x: f32 = 0.0
+    let row: u64 = 0
+    let start: u64 = 0
+    for i in 0..words.len() {
+        let w = Web.measure(canvas, words[i])
+        if x + w > width && i > start {
+            let slack = width - (x - gap)
+            if i > start + 1 {
+                for j in start..i { layout[j].x += slack * (j - start).to_f32() / (i - start - 1).to_f32() }
+            }
+            x = 0.0
+            row += 1
+            start = i
+        }
+        layout.push(Word { x, width: w, row })
+        x += w + gap
+    }
+    row + 1
+}
+
+/// Cache three layers. Each frame only copies strips between the readers' positions.
+fn Race.layout(mut r: Race) needs { Web } {
+    let s = size_of(r.canvas)
+    if s.width == 0 || s.height == 0 { return }
+    r.size = s
+    for c in [r.canvas, r.text, r.red, r.sound] { s.fit(c) }
+    let words = READING.trim().split(" ")
+    let layout = Vec.with_capacity<Word>(words.len())
+    let low: f32 = 4.0
+    let high: f32 = 30.0
+    for _ in 0..10 {
+        let mid = (low + high) / 2.0
+        let count = wrap(r.canvas, s.w, mid, words, mut layout)
+        if count.to_f32() * mid * 1.25 > s.h { high = mid } else { low = mid }
+    }
+    r.step = s.h / wrap(r.canvas, s.w, low, words, mut layout).to_f32()
+    Web.ink(r.text, 0, "--ink", 1.0)
+    Web.ink(r.red, 0, "--red", 1.0)
+    Web.ink(r.sound, 0, "--quiet", 0.5)
+    font(r.text, 500, low)
+    font(r.red, 500, low)
+    for i in 0..words.len() {
+        let word = layout[i]
+        let row = word.row.to_f32()
+        let y = r.step * (row + 0.78)
+        Web.print(r.text, words[i], word.x, y)
+        Web.print(r.red, words[i], word.x, y)
+        let x: f32 = 0.0
+        while x < word.width - 1.0 {
+            let k = ((x + word.x) * 12.9 + row * 78.2).sin().abs()
+            Web.rect(r.sound, word.x + x, r.step * (row + 0.55 - k * 0.3), 1.0, (r.step * k * 0.6).max(1.0))
+            x += 3.0
+        }
+    }
+    let win = r.readers[r.readers.len() - 1].finish
+    for reader in mut r.readers {
+        reader.stop = ((win / reader.finish).to_f32() * s.h / r.step).round() * r.step
+        Web.style(reader.row, "top", px(reader.stop))
+    }
+    r.draw(true)
+}
+
+priv fn Race.strip(r: Race, layer: u32, top: f32, bottom: f32, alpha: f32) needs { Web } {
+    let height = bottom - top
+    if height <= 0.2 { return }
+    let d = r.size.scale
+    Web.blit(r.canvas, layer, 0.0, top * d, r.size.w * d, height * d, 0.0, top, r.size.w, height, alpha)
+}
+
+fn Race.draw(r: Race, paint: bool) needs { Web } {
+    let t = r.replay.elapsed
+    let h = r.size.h
+    let last = r.readers.len() - 1
+    let win = r.readers[last].finish
+    let running = t < win
+    let front = (t / win).min(1.0).to_f32() * h
+    // Once the winner finishes, only the remaining clocks change.
+    if paint {
+        Web.toggle(r.replay.area, "going", running)
+        Web.clear(r.canvas)
+    }
+    let alpha: [f32; 4] = [0.42, 0.58, 0.8, 1.0]
+    let top: f32 = 0.0
+    for i in 0..r.readers.len() {
+        let reader = r.readers[i]
+        let progress = (t / reader.finish).min(1.0)
+        let y = if running { progress.to_f32() * h } else { reader.stop }
+        if paint && i < last {
+            r.strip(r.text, top, y, alpha[std.num.min<u64>(i, 3)])
+            top = y
+        }
+        let done = t >= reader.finish
+        if paint { Web.style(reader.rule, "transform", "translateY(${px(y)})") }
+        Web.style(reader.row, "--p", std.text.fmt_f64_fixed(progress, 4))
+        Web.text(reader.clock, "${std.text.fmt_f64_fixed(t.min(reader.finish), 2)} s")
+        Web.toggle(reader.row, "running", t > 0.0 && !done)
+        Web.toggle(reader.row, "done", done)
+        Web.toggle(reader.rule, "done", done)
+    }
+    if !paint { return }
+    r.strip(r.red, top, front, 1.0)
+    r.strip(r.sound, front, h, 1.0)
+    if running { r.strip(r.text, top.max(front - r.step * 2.0), front, 1.0) }
+}
+
+fn Race.tick(mut r: Race, now: f64) -> bool needs { Web } {
+    let paint = r.replay.elapsed < r.readers[r.readers.len() - 1].finish
+    if !r.replay.advance(now) { return false }
+    r.draw(paint)
+    r.replay.elapsed < r.replay.duration
+}

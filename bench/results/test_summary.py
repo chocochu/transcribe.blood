@@ -10,6 +10,7 @@ from io import StringIO
 from pathlib import Path
 
 from collect import full_files, paired
+from medians import file_results, fleurs_results, groups, live_results, paired_speech, qwen_unified_results, read
 from summary import (
     base_qwen_trials,
     comparison,
@@ -22,6 +23,97 @@ from summary import (
 
 
 class SavedTrials(unittest.TestCase):
+    def test_benchmark_table_matches_the_downloadable_trials(self):
+        table = read("benchmarks.tsv")
+        cells = {(r["test"], r["model"], r["engine"]): r for r in table}
+        self.assertEqual(len(cells), len(table))
+        for key, engines in groups(table, "test", "model").items():
+            self.assertGreater(len(engines), 1, key)
+            self.assertEqual(engines[0]["engine"], "transcribe.blood", key)
+            self.assertEqual(engines[0]["version"], "v0.4.0", key)
+            self.assertEqual(len({r["recordings"] for r in engines}), 1, key)
+            # Some historical C++ runs reported timings without an error rate.
+            scores = {(r["error_unit"], r["reference_units"]) for r in engines if r["error_pct"]}
+            self.assertLessEqual(len(scores), 1, key)
+        for r in table:
+            self.assertEqual(bool(r["errors"]), bool(r["error_pct"]))
+            if r["errors"]:
+                self.assertIn(r["error_unit"], {"WER", "CER", "MER"})
+                self.assertEqual(r["error_pct"], f'{100 * int(r["errors"]) / int(r["reference_units"]):.2f}')
+            self.assertTrue(r["speed_x"] or r["error_pct"] or r["wait_ms"])
+
+        def check(test, model, engine, **fields):
+            name, version, *mode = engine.split()
+            r = cells[test, model, name]
+            self.assertTrue(version.startswith("v"), engine)
+            self.assertEqual(r["version"], version)
+            self.assertEqual(r["mode"], " ".join(mode))
+            for key, value in fields.items():
+                self.assertEqual(r[key], str(value), (test, model, engine, key))
+
+        files = read("files-0.4.0.tsv") + read("files-acft-0.4.0.tsv")
+        for m, n, e, seconds, speed, errors, wer, peak in file_results(files):
+            if e.endswith("default") or (e.endswith("greedy") and "ACFT" not in m):
+                continue
+            check(f"files{n}", m, e, time_s=f"{seconds:.2f}", speed_x=f"{speed:.0f}",
+                  errors=errors, error_pct=f"{wer:.2f}", peak_mib=f"{peak:.0f}")
+        for m, style, e, seconds, speed, p50, p95, errors, wer, empty in paired_speech(read("whisperedAudio-0.4.0.tsv")):
+            check(style, m, e, time_s=f"{seconds:.2f}", speed_x=f"{speed:.1f}", errors=errors,
+                  error_pct=f"{wer:.2f}", median_ms=f"{p50:.1f}", p95_ms=f"{p95:.1f}", empty=empty)
+        timed = set()
+        for m, sample, e, seconds, speed, p50, p95 in fleurs_results(read("fleurs-0.4.0.tsv")):
+            check(sample, m, e, time_s=f"{seconds:.2f}", speed_x=f"{speed:.1f}",
+                  median_ms=f"{p50:.1f}", p95_ms=f"{p95:.1f}")
+            timed.add((sample, m))
+        self.assertEqual(len(timed), 28)
+        for (test, model, engine), r in cells.items():
+            if test in ("en100", "en55", "es40", "fr43"):
+                self.assertEqual(bool(r["speed_x"]), (test, model) in timed, (test, model, engine))
+        for run, e, full, now, later, edits, wer in live_results(read("live-0.4.0.tsv")):
+            if run == "later" and "parity" not in e:
+                check("live", "TinyASR fr-de", e, wait_ms=f"{full:.2f}", edits_per_100=f"{edits:.2f}", error_pct=f"{wer:.2f}")
+                check("release", "TinyASR fr-de", e, wait_ms=f"{now:.1f}")
+                check("pause", "TinyASR fr-de", e, wait_ms=f"{later:.1f}")
+
+        measured = set()
+        for test, model, result in qwen_unified_results(read("qwen-unified-0.4.0.tsv")):
+            check(test, model, "transcribe.blood v0.4.0", **result)
+            measured.add((test, model))
+        expected = {(test, model) for test, model, engine in cells
+                    if engine == "transcribe.blood" and model.startswith(("Qwen3-ASR", "Parakeet Unified"))}
+        self.assertEqual(measured, expected)
+        self.assertEqual(len(measured), 18)
+
+    def test_qwen_and_unified_reject_repeats_and_unscored_edits(self):
+        first = read("qwen-unified-0.4.0.tsv")[0]
+        with self.assertRaisesRegex(ValueError, "one pass"):
+            list(qwen_unified_results([first, first]))
+        with self.assertRaisesRegex(ValueError, "Invalid score"):
+            list(qwen_unified_results([dict(first, units="0", reference="missing", errors="1", wrong="1")]))
+
+    def test_fleurs_rejects_mixed_clocks_and_missing_recordings(self):
+        rows = read("fleurs-0.4.0.tsv")
+        results = list(fleurs_results(rows))
+        self.assertEqual(len(results), 90)
+        self.assertFalse(any(test == "en100" and model.startswith("Whisper") for model, test, *_ in results))
+        with self.assertRaisesRegex(ValueError, "Missing"):
+            list(fleurs_results(rows[:-1]))
+
+    def test_paired_speech_includes_blank_responses_and_matches_inputs(self):
+        rows = read("whisperedAudio-0.4.0.tsv")
+        results = list(paired_speech(rows))
+        self.assertEqual(len(results), 28)
+        key = ("Whisper base.en", "whispered", "blood-stt v0.1.0")
+        elapsed, speed, p50, p95, edits, wer, blank = next(r[3:] for r in results if r[:3] == key)
+        self.assertEqual((edits, blank), (323, 8))
+        self.assertAlmostEqual(wer, 100 * edits / 1944)
+        self.assertAlmostEqual(speed, 783.063 / elapsed)
+        self.assertEqual((round(p50, 1), round(p95, 1)), (30.5, 107.8))
+        with self.assertRaisesRegex(ValueError, "duplicated"):
+            list(paired_speech(rows + rows[:1]))
+        with self.assertRaisesRegex(ValueError, "Mismatched"):
+            list(paired_speech([dict(rows[0], samples_16khz="1"), *rows[1:]]))
+
     def test_base_qwen_preserves_both_orders_and_separates_builds(self):
         path = Path(__file__).resolve().parents[1] / "tools/latency/dictation/qwen-live.tsv"
         index = manifest()

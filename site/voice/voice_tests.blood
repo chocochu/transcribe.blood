@@ -1,0 +1,50 @@
+namespace voice
+
+test "the recording has one interval per word, all inside the clip" {
+    let count: u64 = 0
+    for row in LINES { count += row.split(" ").len() }
+    assert count + 1 == CUES.len()
+    assert CLIP < START && START <= CUES[0] && CUES[count] <= END
+    for i in 0..count { assert CUES[i] < CUES[i + 1] }
+}
+
+test "playback follows the audio clock and the lens settles even after the sweep stops" {
+    let m = Motion {}
+    m.start(10.0)
+    assert m.step(11.0, 0.0)
+    assert (m.time - 3.74).abs() < 0.001
+    m.play()
+    assert m.step(21.0, 4.0)
+    assert (m.time - 4.12).abs() < 0.001
+    m.land(21.0)
+    assert m.step(21.1, 0.0)
+    assert !m.step(23.0, 0.0)
+    m.point(100.0, 20.0, true)
+    assert m.step(23.05, 0.0)
+    assert m.lens > 0.0 && m.x == 100.0
+    m.point(0.0, 0.0, false)
+    for i in 1..20 { let _ = m.step(23.05 + i.to_f64() * 0.05, 0.0) }
+    assert m.lens == 0.0
+    assert !m.step(25.0, 0.0)
+}
+
+test "the wave samples the spoken syllable and the zero spans the recording" {
+    let s = Sound { width: 4000, height: 1, samples: Vec.filled<u8>(4000, 0) }
+    s.samples[3712] = 255
+    let wave = s.strip(1, .Wave { light: true })
+    assert wave[0] == 20 && wave[3] == 255
+    s.samples[2000] = 255
+    let ring = s.strip(2, .Ring)
+    assert ring[3] == 40 && ring[7] == 255
+}
+
+test "the renderer emits moving grains only between sound and finished letters" {
+    let v = prepare([255, 0], 1, [255, 255, 255, 255], 2, 1.0, 2.0,
+                    [0.0, 2.0, 0.0, 2.0], [0.0, 1.0, 2.0, 0.0, 2.0])
+    let slices = Vec.filled<f32>(v.columns * 16, 0.0)
+    let quads = Vec.filled<f32>(capacity(v), 0.0)
+    assert frame(v, 0.0, FLIGHT, 0.0, 0.0, 0.0, 1.0, 1.0, mut slices, mut quads) == 0
+    assert frame(v, 1.7, FLIGHT, 0.0, 0.0, 0.0, 1.0, 1.0, mut slices, mut quads) > 0
+    assert frame(v, 3.0, FLIGHT, 0.0, 0.0, 0.0, 1.0, 1.0, mut slices, mut quads) == 0
+    assert slices[0] == 1.0
+}

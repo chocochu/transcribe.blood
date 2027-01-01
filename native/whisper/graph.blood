@@ -33,6 +33,7 @@ priv struct Network {
     width: u32
     window: u32
     frames: u32
+    batched: bool = false
 }
 
 priv fn affine(file: compute.Buf, model: whisperenc.Model, name: str) -> Affine fails { transcribe.Error } {
@@ -202,12 +203,18 @@ priv fn adjacent(a: weights.Tensor, b: weights.Tensor) -> bool {
     a.ggml_type == 8 && b.ggml_type == 8 && a.dims[0] == b.dims[0] && a.dims[1] == b.dims[1] && a.off + a.byte_len == b.off
 }
 
-priv fn Network.project(n: Network, e: compute.Enc, w: weights.Tensor, x: compute.View, y: compute.View, rows: u32)
+priv fn project(n: Network, e: compute.Enc, w: weights.Tensor, x: compute.View, y: compute.View, rows: u32)
     needs { compute.Api } fails { transcribe.Error } {
-    e.matmul(n.file.view(w.off), w.ggml_type, x, y, w.dims[0], w.dims[1], rows)?
+    let k = w.dims[0]
+    let columns = w.dims[1]
+    if n.batched && rows > 1 && w.ggml_type == 1 && k % 64 == 0 {
+        e.whisper_project(n.file.view(w.off), x, y, k, columns, rows)?
+    } else {
+        e.matmul(n.file.view(w.off), w.ggml_type, x, y, k, columns, rows)?
+    }
 }
 
-priv fn Graph.norm_step(s: Graph, e: compute.Enc, n: Network, a: Affine, rows: u32, pending: Option<compute.View>)
+priv fn norm_step(s: Graph, e: compute.Enc, n: Network, a: Affine, rows: u32, pending: Option<compute.View>)
     needs { compute.Api } fails { transcribe.Error } {
     let (add, res_bias): (bool, compute.View) = match pending {
         .Some(b) => (true, b)
@@ -222,14 +229,14 @@ priv fn cache_offset(n: Network, layer: u64, cross: bool) -> u64 {
     (if cross { base + n.window.to_u64() } else { base }) * n.width.to_u64() * 4
 }
 
-priv fn Graph.project_kv(s: Graph, e: compute.Enc, n: Network, a: Attention, input: compute.View,
+priv fn project_kv(s: Graph, e: compute.Enc, n: Network, a: Attention, input: compute.View,
                          rows: u32, fused: bool) needs { compute.Api } fails { transcribe.Error } {
     if fused {
         e.matmul(n.file.view(a.k.off), 8, input, s.kv.view(), n.width, 2 * n.width, rows)?
     } else {
-        n.project(e, a.k, input, s.kv.view(), rows)?
+        project(n, e, a.k, input, s.kv.view(), rows)?
         e.independent()
-        n.project(e, a.v.weight, input, s.kv.view(s.v_off), rows)?
+        project(n, e, a.v.weight, input, s.kv.view(s.v_off), rows)?
     }
 }
 
@@ -260,7 +267,7 @@ priv fn Graph.attend_core(s: Graph, e: compute.Enc, n: Network, a: Attention, la
     let v = if direct { s.kv.view(if fused_kv { n.width.to_u64() * 4 } else { s.v_off }) } else { s.cache.view(values) }
     let p4 = if direct { if fused_kv { 2 * w4 } else { w4 } } else { capacity }
     e.whisper_attention(s.q.view(), a.q.bias, k, v, a.v.bias, s.norm.view(), heads, limit, past, rows, p4)?
-    n.project(e, a.out.weight, s.norm.view(), s.delta.view(), rows)?
+    project(n, e, a.out.weight, s.norm.view(), s.delta.view(), rows)?
 }
 
 priv fn keep(e: compute.Enc, b: compute.Buf, slot: u64, elements: u32)
@@ -304,10 +311,10 @@ priv fn encode_forward(e: compute.Enc, s: Graph, n: Network, rows: u32, past: u3
         let b = n.blocks[i]
         // Causal self-attention: fuse prior residual with pre-norm, overlap Q and fused K+V.
         let causal_fused = adjacent(b.causal.k, b.causal.v.weight)
-        s.norm_step(e, n, b.causal.norm, rows, pending)?
-        n.project(e, b.causal.q.weight, s.norm.view(), s.q.view(), rows)?
+        norm_step(s, e, n, b.causal.norm, rows, pending)?
+        project(n, e, b.causal.q.weight, s.norm.view(), s.q.view(), rows)?
         e.independent()
-        s.project_kv(e, n, b.causal, s.norm.view(), rows, causal_fused)?
+        project_kv(s, e, n, b.causal, s.norm.view(), rows, causal_fused)?
         s.write_cache(e, n, b.causal, i, false, rows, past, causal_fused)?
         s.attend_core(e, n, b.causal, i, false, rows, past, causal_fused)?
         pending = .Some(b.causal.out.bias)
@@ -315,25 +322,25 @@ priv fn encode_forward(e: compute.Enc, s: Graph, n: Network, rows: u32, past: u3
         // Cross-attention: overlap encoder K/V projection with cross pre-norm and cache writes with Q.
         let cross_fused = adjacent(b.cross.k, b.cross.v.weight)
         if audio is .Some(src) {
-            s.norm_step(e, n, b.cross.norm, rows, pending)?
+            norm_step(s, e, n, b.cross.norm, rows, pending)?
             e.independent()
-            s.project_kv(e, n, b.cross, src.view(), n.frames, cross_fused)?
-            n.project(e, b.cross.q.weight, s.norm.view(), s.q.view(), rows)?
+            project_kv(s, e, n, b.cross, src.view(), n.frames, cross_fused)?
+            project(n, e, b.cross.q.weight, s.norm.view(), s.q.view(), rows)?
             e.independent()
             s.write_cache(e, n, b.cross, i, true, n.frames, 0, cross_fused)?
         } else {
-            s.norm_step(e, n, b.cross.norm, rows, pending)?
-            n.project(e, b.cross.q.weight, s.norm.view(), s.q.view(), rows)?
+            norm_step(s, e, n, b.cross.norm, rows, pending)?
+            project(n, e, b.cross.q.weight, s.norm.view(), s.q.view(), rows)?
         }
         s.attend_core(e, n, b.cross, i, true, rows, past, cross_fused)?
         pending = .Some(b.cross.out.bias)
 
         // FFN: fuse cross residual with FFN pre-norm.
-        s.norm_step(e, n, b.norm, rows, pending)?
-        n.project(e, b.up.weight, s.norm.view(), s.hidden.view(), rows)?
+        norm_step(s, e, n, b.norm, rows, pending)?
+        project(n, e, b.up.weight, s.norm.view(), s.hidden.view(), rows)?
         let size = rows * b.up.weight.dims[1]
         e.add_bias(s.hidden.view(), b.up.bias, size, b.up.weight.dims[1], true)?
-        n.project(e, b.down.weight, s.hidden.view(), s.delta.view(), rows)?
+        project(n, e, b.down.weight, s.hidden.view(), s.delta.view(), rows)?
         if capture {
             e.add_residual(s.x.view(), s.delta.view(), b.down.bias, count, n.width)?
             keep(e, s.x, 3 + i, count)?
@@ -342,7 +349,7 @@ priv fn encode_forward(e: compute.Enc, s: Graph, n: Network, rows: u32, past: u3
             pending = .Some(b.down.bias)
         }
     }
-    s.norm_step(e, n, n.norm, rows, pending)?
+    norm_step(s, e, n, n.norm, rows, pending)?
     let first: u32 = if !capture && rows > 17 { rows - 17 } else { 0 }
     let stride = n.width.to_u64() * 4
     let offset = first.to_u64() * stride
@@ -351,7 +358,7 @@ priv fn encode_forward(e: compute.Enc, s: Graph, n: Network, rows: u32, past: u3
         // Replace its otherwise unused first row with the SOT hidden state.
         e.copy_f32(s.norm.view(sot.to_u64() * stride), s.norm.view(offset), n.width)?
     }
-    n.project(e, n.embedding, s.norm.view(offset), s.logits.view(), rows - first)?
+    project(n, e, n.embedding, s.norm.view(offset), s.logits.view(), rows - first)?
     (std.num.max(first, sot) - first, rows - first - 1)
 }
 

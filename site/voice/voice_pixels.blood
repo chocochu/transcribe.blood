@@ -1,0 +1,35 @@
+/// The still parts of the homepage voice: sound that has not been read yet, and letters that have
+/// settled. SerumUI's shade turns this function into the WebGL shader in `voice_shader.blood`.
+namespace voice
+
+/// `view` is width, height and column pitch in CSS pixels. Each band is the top and bottom of a line.
+pub struct VoiceUniforms {
+    pub view: math.Vec4,
+    pub ink: math.Vec4,
+    pub bands: [math.Vec4; 4],
+}
+
+/// `sound` is the spectrogram, `letters` the finished words, and `columns` holds for every slice of
+/// every line: how settled it is, its moment in the recording and how loud to draw its sound.
+pub fn voice_pixel(g: VoiceUniforms, at: math.Vec2, sound: shade.Picture, letters: shade.Picture, columns: shade.Picture) -> math.Vec4 {
+    let px = shade.vec2(at.x * g.view.x, (1.0 - at.y) * g.view.y)
+    let line: u64 = 4
+    for i in 0..4 {
+        let b = g.bands[i]
+        if px.y >= b.x && px.y < b.y { line = i }
+    }
+    let ink = 0.0
+    if line < 4 {
+        let band = g.bands[line]
+        let slice = px.x / g.view.z
+        let col = shade.sample(columns, shade.vec2((slice.floor() + 0.5) / g.view.w, (line.to_f32() + 0.5) / 4.0), 0.0)
+        let loud = shade.sample(sound, shade.vec2(col.y, (px.y - band.x) / (band.y - band.x)), 0.0).x
+        let across = shade.fract(slice) * g.view.z
+        let gap = shade.smoothstep(0.0, 0.6, across) * (1.0 - shade.smoothstep(g.view.z - 1.6, g.view.z - 0.9, across))
+        let raw = loud.max(0.0001).pow(1.25) * gap * (1.0 - shade.smoothstep(0.0, 0.3, col.x)) * col.z
+        let settled = shade.smoothstep(0.9, 1.0, col.x)
+        let letter = shade.sample(letters, shade.vec2(at.x, 1.0 - at.y), 0.0).w
+        ink = raw.max(letter * settled * (0.74 + 0.26 * shade.smoothstep(0.1, 0.7, loud)))
+    }
+    g.ink.truncate().scale(ink).extend(ink)
+}

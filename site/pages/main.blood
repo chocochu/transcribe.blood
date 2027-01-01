@@ -1,80 +1,66 @@
-/// Builds the site: `pages OUT_DIR [ORIGIN] [BASE_PATH]`. The origin, such as https://example.com,
-/// turns on canonical links, the share image and the sitemap.
+/// Bloody owns navigation, search, documentation, live views and static output.
 namespace pages
 
-priv fn add_missing(mut site: web.build.Site, links: Links) {
-    add_page(mut site, "/404.html", links, "", "Not found | transcribe.blood", "This page doesn’t exist.", [], true, { v =>
-        v.section(web.Attrs { class: "lede" }) { v =>
-            v.div(web.Attrs { class: "wrap" }) { v =>
-                v.h1 { v => v.text("Nothing to hear here") }
-                v.p(web.Attrs { class: "lead" }) { v => v.text("This page doesn’t exist.") }
-                v.p(web.Attrs { class: "actions" }) { v =>
-                    button(mut v, links.home, "Back to the start", false)
-                }
-            }
-        }
+priv const VERSION: str = "0.4.0"
+priv const REPOSITORY: str = "https://github.com/chocochu/transcribe.blood"
+priv const ABOUT: str = "Transcribe recordings or stream dictation on your own machine. An open-source CLI and library for macOS, Linux and Windows."
+
+/// The prose below the grid already links to the results in plain Markdown.
+priv fn grid_text(_: bloody.Props) -> str { "" }
+
+priv fn site(rows: [Benchmark]) -> bloody.Site {
+    let theme = bloody.ui.with(bloody.ui.Options {
+        radius: .Small
     })
+    for component in mut theme.components {
+        if component.name == "ui" { component.markdown = .Some(grid_text) }
+    }
+    theme.components.push(bloody.Component { name: "best", render: best_result, markdown: .Some(best_text), data: highlight_data(rows) })
+    theme.components.push(bloody.Component { name: "stats", render: stat_strip, markdown: .Some(stat_strip_text), data: stats_data(rows) })
+    bloody.Site {
+        title: "transcribe.blood"
+        title_template: "%s | transcribe.blood"
+        description: ABOUT.clone()
+        theme
+        head: r#"<script type="module" src="/browser.js" data-bd-page></script>"#
+        content: "content"
+        ui: "grid"
+        base_url: ""
+        trailing_slash: true
+        logo: r#"<img src="/favicon.svg" width="22" height="22" alt="">"#
+        favicon: ["/favicon.svg"]
+        github: REPOSITORY.clone()
+        links: [
+            bloody.Link { text: "CLI", url: "/cli", on: .Home }
+            bloody.Link { text: "Benchmarks", url: "/benchmarks", on: .Home }
+            bloody.Link { text: "Quick start", url: "/quick-start", on: .Home }
+        ]
+        footer_html: "<a href=\"/credits/\">Credits and licenses</a> · <a href=\"$REPOSITORY/releases/tag/v$VERSION\">v$VERSION</a>"
+        style: STYLE.clone()
+        vars: site_vars(rows)
+        routes: [bloody.Route {
+            url: "/"
+            search_title: "transcribe.blood | Local speech to text"
+            description: ABOUT.clone()
+            render: home
+            markdown: .Some(home_text)
+        }]
+    }
 }
 
-priv fn build() needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
-    let args = std.os.args()
-    let out = args.get_cloned(0) ?? "dist"
-    let base = web.build.trim_trailing_slash(args.get_cloned(2) ?? "")
-    let site = if base.is_empty() { web.build.Site.new(out) } else { web.build.Site.for_subpath(out, base) }
-    site.origin = web.build.trim_trailing_slash(args.get_cloned(1) ?? "")
-    site.public_dir = "public"
-    site.clean = true
-    site.tap_file = "vendor/blood-tap.min.js"
-    site.runtime_file = "vendor/blood-boot.min.js"
-    site.emit_manifest = true
-    site.manifest_path = "target/build-manifest.json"
-
-    let links = Links {
-        home: site.url("/")
-        install: site.url("/install/")
-        cli: site.url("/cli/")
-        benchmarks: site.url("/benchmarks/")
-        base_trials: site.add_asset("qwen-live.tsv", "../bench/tools/latency/dictation/qwen-live.tsv")?
-        live_trials: site.add_asset("dictation-$BUILD_ID.tsv", "../bench/results/rc-live.tsv")?
-        file_trials: site.add_asset("transcription-$BUILD_ID.tsv", "../bench/results/rc-api.tsv")?
-        file_totals: site.add_asset("file-totals-$BUILD_ID.tsv", "../bench/results/rc-full.tsv")?
-        checkpoint_trials: site.add_asset("checkpoints-$BUILD_ID.tsv", "../bench/results/rc-checkpoints.tsv")?
-        parakeet_trials: site.add_asset("parakeet-$PARAKEET_BUILD.tsv", "../bench/results/parakeet-57fe6d9.tsv")?
-        cohere_whisper_trials: site.add_asset("cohere-whisper-$COHERE_WHISPER_BUILD.tsv", "../bench/results/cohere-whisper-8fb9f66.tsv")?
-        whisper_trials: site.add_asset("whisper-$WHISPER_BUILD.tsv", "../bench/results/whisper-0eb0d1e.tsv")?
-        css: site.add_asset("styles.css", "styles.css")?
-        wasm: site.add_asset("replay.wasm", "target/replay.wasm")?
-        audio: site.add_asset("blood-audio.js", "vendor/blood-audio.min.js")?
-        web_license: site.add_asset("blood-web-LICENSE.txt", "vendor/LICENSE")?
-        design_license: site.add_asset("llama.blood-LICENSE.txt", "vendor/llama.blood-LICENSE")?
-        font_license: site.url("/fonts/OFL.txt")
-        license: site.add_asset("transcribe.blood-LICENSE.txt", "../LICENSE")?
-        english: site.url("/voices/english.mp3")
-        icon: site.url("/favicon.svg")
-        font_display: site.url("/fonts/special-gothic-expanded-one.woff2")
-        font_text: site.url("/fonts/special-gothic.woff2")
-        share: site.url("/share.png")
-        origin: site.origin.clone()
+pub fn main() -> u8 needs { bloody.System } {
+    let table: Option<str> = try std.sys.Fs.read_text(BENCHMARKS_TABLE)
+    let input = table ?? ""
+    if input.is_empty() {
+        std.sys.Stdio.eprintln("site: cannot read $BENCHMARKS_TABLE. Run this from site/.")
+        return 1
     }
-    add_home(mut site, links)
-    add_install(mut site, links)
-    add_cli(mut site, links)
-    add_benchmarks(mut site, links)
-    add_missing(mut site, links)
-    let report = site.build()?
-    std.sys.Stdio.write_out(report.format_table())?
-}
-
-pub fn main() -> u8 {
-    provide { std.sys.Host } {
-        try {
-            build()?
-            0
-        } catch {
-            std.sys.IoError { path, kind } => {
-                std.sys.Stdio.eprintln("site: $path: ${kind.message()}")
-                1
-            }
-        }
+    let rows = benchmark_data(input)
+    // Content takes these in when it is loaded.
+    try { write_parts(rows)? } catch {
+        _ => { std.sys.Stdio.eprintln("site: cannot write $PARTS."); return 1 }
     }
+    let whole = site(rows)
+    whole.origin = std.sys.Env.var("SITE_ORIGIN") ?? ""
+    bloody.run(whole)
 }

@@ -1,0 +1,9 @@
+/// WebAssembly entry point for the homepage. The browser supplies the web_* imports.
+Package {
+    name: "home"
+    deps: [Dep { name: "voice" }]
+    ffi: Ffi {
+        symbols: ["web_*", "mount", "event", "tick", "unmount"]
+        common: Link { ld_flags: ["--allow-undefined"] }
+    }
+}

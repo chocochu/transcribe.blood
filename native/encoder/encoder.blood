@@ -240,6 +240,7 @@ pub struct Transformer {
     pub norm: compute.Buf
     pub work: compute.Buf
     pub packed: Option<compute.Buf> = .None
+    pub fast_attention: bool = false
 }
 
 pub fn Transformer.normalize(s: Transformer, e: compute.Enc, tensors: Map<str, weights.Tensor>, name: str)
@@ -308,7 +309,7 @@ pub fn Transformer.block(s: Transformer, e: compute.Enc, tensors: Map<str, weigh
         s.linear(e, tensors, "$p.attn.k", tmp, k)?
         s.linear(e, tensors, "$p.attn.v", tmp, v)?
     }
-    e.encoder_attention(q, k, v, tmp, s.rows, d, heads)?
+    e.encoder_attention(q, k, v, tmp, s.rows, d, heads, s.fast_attention)?
     // Once the heads have been combined, the FFN can reuse the Q/K/V buffer.
     s.residual(e, tensors, "$p.attn.out", tmp, s.work.view())?
     s.normalize(e, tensors, "$p.norm_ffn")?

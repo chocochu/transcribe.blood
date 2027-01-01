@@ -1,0 +1,85 @@
+/// Redirect bookmarks that still point at Install or the old single benchmarks page.
+namespace links
+
+priv const COMPARE: str = "/benchmarks/compare/"
+
+priv fn moved_section(id: str) -> str {
+    match id {
+        "test-en55" | "test-fr43" | "test-es40" => "${COMPARE}?dataset=${id[5..]}"
+        "english-files" => "/benchmarks/whisper/#test-files5"
+        "tinyasr-live" => "/benchmarks/tinyasr/#test-live"
+        "file-method" | "trials" => "${COMPARE}#$id"
+        "test-files5" | "test-files3" | "test-whispered" | "test-read" | "test-en100" => "/benchmarks/whisper/#$id"
+        "test-live" | "test-release" | "test-pause" => "/benchmarks/tinyasr/#$id"
+        "unified" | "test-clean" | "test-short" | "test-voxpopuli" | "test-ami" | "test-calls" |
+        "test-ls-other" | "test-short-live" => "/benchmarks/parakeet/#$id"
+        "live" | "files" | "test-cantonese" | "test-other" | "test-earnings" | "test-mixed" | "test-hk" |
+        "test-mce" | "test-other-live" | "test-earnings-live" | "test-mixed-live" => "/benchmarks/qwen/#$id"
+        // Retired sections lead to their page without a dead fragment.
+        "footprint" | "method" | "repeat" => COMPARE.clone()
+        "whisper-update" | "paced-offline" | "cohere-whisper" | "cohere-whisper-score" |
+        "multilingual" | "samples" => "/benchmarks/whisper/"
+        "parakeet" | "parakeet-update" | "modes" | "full" | "rounds" | "longer" | "joined" |
+        "transcription" | "accuracy" | "public" | "tuning" => "/benchmarks/parakeet/"
+        "dictation" | "qwen-english" | "qwen-repeat" | "qwen-files" | "english-score" |
+        "wsyue" | "mixed" | "silence" => "/benchmarks/qwen/"
+        _ => ""
+    }
+}
+
+priv fn destination(path: str, query: str, id: str, present: bool) -> (str, bool) {
+    if path == "/install" || path == "/install/" {
+        let url = match id {
+            "transcribe" => "/quick-start/"
+            "model" | "checkpoints" | "downloads" | "local" | "qwen" | "cantonese" | "vad" => "/models/#$id"
+            _ => ""
+        }
+        return (url, false)
+    }
+    let overview = path == "/benchmarks/" || path == "/benchmarks"
+    if !overview && path != COMPARE && path != "/benchmarks/compare" { return ("", false) }
+    let build: Option<str> = .None
+    let dataset: Option<str> = .None
+    let kept: Vec<str> = []
+    let filter = false
+    for field in query.split("&") {
+        let at: u64 = 0
+        // Ignore malformed fields without losing valid filters later in the address.
+        let parsed: Option<std.url.Param> = try std.url.next_param(field, mut at)
+        if parsed is .Some(param) {
+            if param.key == "build" {
+                if build is .None { build = .Some(param.value.clone()) }
+                continue
+            }
+            if param.key == "dataset" && dataset is .None { dataset = .Some(param.value.clone()) }
+            if param.key == "metric" || param.key == "dataset" || param.key == "model" { filter = true }
+        }
+        kept.push(field.clone())
+    }
+    let archive = build is .Some("earlier") || id == "archive"
+    let search = if archive { std.text.join(kept, "&") } else { query.clone() }
+    let suffix = if search.is_empty() { "" } else { "?$search" }
+    if !id.is_empty() && id != "archive" { suffix.push("#$id") }
+    if dataset is .Some("files3") { return ("/benchmarks/whisper/#test-files3", false) }
+    if overview && (archive || filter || id == "compare" || id == "memory") {
+        return ("$COMPARE$suffix", false)
+    }
+    if !present && !id.is_empty() {
+        let url = moved_section(id)
+        if !url.is_empty() { return (url, false) }
+    }
+    if archive { return ("$COMPARE$suffix", true) }
+    ("", false)
+}
+
+/// The browser lends path, query and fragment separated by newlines. A negative length
+/// replaces the history entry in place. A positive length navigates to another document.
+@export("route")
+pub fn route(address: [u8], present: bool, mut out: [u8]) -> i32 {
+    let parts = std.text.from_utf8_lossy(address).split("\n")
+    if parts.len() != 3 { return 0 }
+    let (url, local) = destination(parts[0], parts[1], parts[2], present)
+    if url.len() > out.len() { return 0 }
+    for i in 0..url.len() { out[i] = url.byte(i) }
+    if local { -url.len().to_i32() } else { url.len().to_i32() }
+}

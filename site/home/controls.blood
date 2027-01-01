@@ -1,0 +1,69 @@
+namespace home
+
+@derive(Copy)
+struct Tab { button: u32, panel: u32 }
+@derive(Copy)
+struct Command { button: u32, code: u32 }
+struct Controls { groups: Vec<Vec<Tab>> = [], commands: Vec<Command> = [] }
+
+priv fn choose(tabs: [Tab], selected: u64, focus: bool) needs { Web } {
+    for i in 0..tabs.len() {
+        let tab = tabs[i]
+        let on = i == selected
+        Web.attr(tab.button, "aria-selected", "$on")
+        Web.attr(tab.button, "tabindex", if on { "0" } else { "-1" })
+        Web.hidden(tab.panel, !on)
+    }
+    if focus { Web.focus(tabs[selected].button) }
+}
+
+fn controls(platform: str, agent: str) -> Controls needs { Web } {
+    let out = Controls {}
+    for group in children(0, "[data-tabs]") {
+        let tabs: Vec<Tab> = []
+        for button in children(group, "[role=tab]") {
+            Web.listen(button, "click")
+            Web.listen(button, "keydown")
+            tabs.push(Tab { button, panel: Web.controls(button) })
+        }
+        if Web.matches(group, "[data-tabs=system]") && tabs.len() == 3 {
+            let index: u64 = if platform.contains("Win") { 2 } else if platform.contains("Linux") && !agent.contains("Android") { 1 } else { 0 }
+            choose(tabs, index, false)
+        }
+        out.groups.push(move tabs)
+    }
+    for node in children(0, ".command") {
+        let button = Web.find(node, "[data-copy]", 0)
+        Web.listen(button, "click")
+        out.commands.push(Command { button, code: Web.find(node, "code", 0) })
+    }
+    out
+}
+
+fn Controls.handle(c: Controls, node: u32, action: str) -> bool needs { Web } {
+    for tabs in c.groups {
+        for i in 0..tabs.len() {
+            if node != tabs[i].button { continue }
+            let next = match action {
+                "ArrowDown" | "ArrowRight" => (i + 1) % tabs.len()
+                "ArrowUp" | "ArrowLeft" => (i + tabs.len() - 1) % tabs.len()
+                "click" | "Enter" | " " => i
+                _ => { return false }
+            }
+            choose(tabs, next, next != i)
+            return true
+        }
+    }
+    for cmd in c.commands {
+        if cmd.button != node { continue }
+        match action {
+            "click" => Web.copy(node, cmd.code)
+            "copied" => { Web.text(node, "Copied"); Web.after(node, 1600) }
+            "denied" => Web.select(cmd.code)
+            "timeout" => Web.text(node, "Copy")
+            _ => { return false }
+        }
+        return true
+    }
+    false
+}

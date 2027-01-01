@@ -1,0 +1,168 @@
+<!doctype html>
+<!-- The frame of the benchmark table, from Bloody's scripts/wasm/frame.html (MIT, host/LICENSE.txt).
+     Changed: the page's background, and the URL passed to open_surface. -->
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Benchmark results</title>
+<base href="./">
+<link rel="preload" href="surface.wasm" as="fetch" crossorigin="anonymous">
+<link rel="modulepreload" href="../host/abi.js">
+<link rel="modulepreload" href="../host/editor.js">
+<link rel="modulepreload" href="../host/window.js">
+<link rel="modulepreload" href="../host/render.js">
+<link rel="modulepreload" href="../host/trap.js">
+<style>
+  html, body { height: 100%; margin: 0; overflow: hidden; }
+  html { color-scheme: dark; background: #141414; }
+  html[data-theme="light"] { color-scheme: light; background: #ffffff; }
+  #surface { position: relative; height: 100%; overflow: hidden; outline: none; user-select: none; touch-action: pan-y; cursor: default; }
+  html[data-theme="light"] #surface input { color: #18181b; caret-color: #18181b; }
+  #error { position: absolute; left: 0; right: 0; bottom: 0; margin: 0; padding: 8px 12px; font: 13px/1.4 system-ui, sans-serif; color: #ffd6d5; background: #4a1218; overflow-wrap: anywhere; }
+</style>
+<div id="surface" role="group" aria-label="Benchmark results">
+  <canvas id="back" aria-hidden="true"></canvas>
+  <canvas id="labels" aria-hidden="true"></canvas>
+  <div id="access"></div>
+</div>
+<p id="error" role="alert" hidden></p>
+<script>
+(function () {
+  // The page around this frame says which theme it has: in the address at first (`?theme=light`),
+  // then in messages, `{ type: 'bd-theme', theme: 'light' }`. The frame answers once, when the view
+  // runs, with `{ type: 'bd-view', follows: true }`; `follows` is false for a view that draws
+  // itself in one theme only, which then keeps the dark ground such views are written for, unless
+  // the page holds it to a theme with `&held`.
+  var root = document.documentElement, surface = document.getElementById('surface');
+  var query = new URLSearchParams(location.search), held = query.has('held');
+  // The enclosing page owns the address. The Blood grid interprets it.
+  var view = new TextEncoder().encode(parent.location.search.slice(1) + parent.location.hash);
+  var light = query.get('theme') === 'light', follows = true, app = null, handle = null;
+
+  function ground() { root.dataset.theme = light && (follows || held) ? 'light' : 'dark'; }
+  function tell() {
+    if (!app) return;
+    follows = !!app.theme_surface(handle, light ? 1 : 0);
+    ground();
+    // The host steps a view when something happens to it; the pointer leaving is the mildest.
+    if (follows) surface.dispatchEvent(new PointerEvent('pointerleave'));
+  }
+  function answer() {
+    if (parent !== window) parent.postMessage({ type: 'bd-view', follows: follows && !held }, '*');
+  }
+  ground();
+  addEventListener('message', function (e) {
+    if (e.source !== parent || !e.data || e.data.type !== 'bd-theme' || held) return;
+    if (light === (e.data.theme === 'light')) return;
+    light = !light;
+    ground();
+    tell();
+  });
+  // A view that could not start says so itself, so it is ready to be seen too.
+  new MutationObserver(answer).observe(document.getElementById('error'), { attributes: true, attributeFilter: ['hidden'] });
+
+  // Blood's browser host opens the module, does not say which of its views to open, and keeps the
+  // handle to itself. So the export that opens is wrapped here.
+  var instantiate = WebAssembly.instantiate;
+  WebAssembly.instantiate = function () {
+    return instantiate.apply(WebAssembly, arguments).then(function (made) {
+      var own = made.instance.exports;
+      var exports = Object.assign({}, own, {
+        open_surface: function (width, height, reduced) {
+          var ptr = view.length ? own.blood_alloc(view.length, 16) : 0;
+          if (view.length && !ptr) throw Error('Unable to allocate the view address.');
+          try {
+            new Uint8Array(own.memory.buffer, ptr, view.length).set(view);
+            handle = own.open_surface(width, height, reduced, ptr, view.length);
+          } finally {
+            if (ptr) own.blood_free(ptr, view.length);
+          }
+          app = own;
+          tell();
+          requestAnimationFrame(function () { requestAnimationFrame(answer); });
+          return handle;
+        }
+      });
+      return { module: made.module, instance: { exports: exports } };
+    });
+  };
+
+  // Blood's host is handed the names of symbols and draws none. `runs.blood.txt` turns each into a
+  // run of text whose size is odd in 64ths, and these are the shapes, in a box of 16.
+  var SHAPES = {
+    'checkmark': 'M3.5 8.5 6.5 11.5 12.5 4.5', 'xmark': 'M4 4 12 12 M12 4 4 12',
+    'plus': 'M8 3V13 M3 8H13', 'minus': 'M3 8H13',
+    'chevron.up': 'M4 10 8 6 12 10', 'chevron.down': 'M4 6 8 10 12 6',
+    'chevron.left': 'M10 4 6 8 10 12', 'chevron.right': 'M6 4 10 8 6 12',
+    'magnifyingglass': 'M11 7A4 4 0 1 1 3 7 4 4 0 0 1 11 7Z M10 10 13.5 13.5',
+    'star': 'M8 2.2 9.8 6 13.9 6.5 10.9 9.3 11.7 13.4 8 11.4 4.3 13.4 5.1 9.3 2.1 6.5 6.2 6Z',
+    'gearshape': 'M8 1.8V4 M8 12V14.2 M1.8 8H4 M12 8H14.2 M3.6 3.6 5.2 5.2 M10.8 10.8 12.4 12.4 M12.4 3.6 10.8 5.2 M5.2 10.8 3.6 12.4 M12 8A4 4 0 1 1 4 8 4 4 0 0 1 12 8Z',
+    'tray': 'M2.5 9.5 4 3.5H12L13.5 9.5V12.5H2.5Z M2.5 9.5H5.5L6.5 11H9.5L10.5 9.5H13.5',
+    'trash': 'M3 4.5H13 M6 4.5V3H10V4.5 M4.5 4.5 5 13H11L11.5 4.5 M6.8 7V10.8 M9.2 7V10.8'
+  };
+  var pen = CanvasRenderingContext2D.prototype, fillText = pen.fillText, rect = pen.rect, box = [0, 0, 0, 0];
+  // The host cuts text off at its box, whose width layout only estimates. So text a little wider
+  // than that is squeezed into it. The box is the last rectangle the host makes before the text.
+  pen.rect = function (x, y, w, h) {
+    box = [x, x + w / 2, x + w, w];
+    return rect.call(this, x, y, w, h);
+  };
+  pen.fillText = function (text, x, y) {
+    var size = parseFloat((/([\d.]+)px/.exec(this.font) || [0, 0])[1]);
+    // A browser rounds the size it answers, and a layer that zooms has text of any size.
+    var parts = Math.round(size * 64), odd = parts % 2 === 1 && Math.abs(size * 64 - parts) < 0.01;
+    if (!odd || !/^[a-z0-9]+(\.[a-z0-9]+)*$/.test(text)) {
+      var edge = box[{ left: 0, center: 1, right: 2 }[this.textAlign]], wide = this.measureText(text).width;
+      var squeeze = Math.abs(edge - x) < 0.01 && wide > box[3] && wide < box[3] * 1.3;
+      return squeeze ? fillText.call(this, text, x, y, box[3]) : fillText.call(this, text, x, y);
+    }
+    if (!SHAPES[text]) return;
+    this.save();
+    this.translate(x, y);
+    this.scale(size / 12, size / 12);
+    this.translate(-8, -8);
+    this.strokeStyle = this.fillStyle;
+    this.lineWidth = 1.6;
+    this.lineCap = this.lineJoin = 'round';
+    this.stroke(new Path2D(SHAPES[text]));
+    this.restore();
+  };
+
+  // On WebGPU the host clears its canvas to nothing, and what is half transparent then blends with
+  // the page in the wrong color space: too bright, so a grey line on white is lost. A window has a
+  // ground of its own to blend with. So does the canvas here: the first pass of a frame clears to
+  // the theme's background, given in linear light. Later passes lie on top of it.
+  var fresh = true;
+  if (window.GPUCommandEncoder) {
+    var beginRenderPass = GPUCommandEncoder.prototype.beginRenderPass;
+    GPUCommandEncoder.prototype.beginRenderPass = function (pass) {
+      if (fresh) {
+        fresh = false;
+        queueMicrotask(function () { fresh = true; });
+        pass.colorAttachments[0].clearValue = root.dataset.theme === 'light' ? [1, 1, 1, 1] : [0.007, 0.007, 0.007, 1];
+      }
+      return beginRenderPass.call(this, pass);
+    };
+  }
+
+  // The host passes on letters, Space, Enter and Escape. The rest of the keys a control may
+  // listen for go in as the private characters that stand for them in a native window.
+  var KEYS = {
+    ArrowUp: '\uf700', ArrowDown: '\uf701', ArrowLeft: '\uf702', ArrowRight: '\uf703',
+    Home: '\uf729', End: '\uf72b', PageUp: '\uf72c', PageDown: '\uf72d'
+  };
+  // It keeps Enter and Escape to itself while a text field has the focus. Those go in by way of
+  // the surface, so that Enter can send a form and Escape can close what the field is in.
+  var FROM_FIELD = { Enter: '\r', Escape: 'Escape' };
+  addEventListener('keydown', function (e) {
+    var at = e.target, field = at.tagName === 'INPUT', key = (field ? FROM_FIELD : KEYS)[e.key];
+    if (!key || e.isComposing || e.ctrlKey || e.metaKey || e.altKey || !(field || at.tagName === 'BUTTON')) return;
+    if (field) at = surface;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    at.dispatchEvent(new KeyboardEvent('keydown', { key: key, shiftKey: e.shiftKey, bubbles: true, cancelable: true }));
+  }, true);
+})();
+</script>
+<script type="module" src="../host/host.js"></script>
+</html>

@@ -168,9 +168,16 @@ void asr_release(uint64_t h) {
     }
 }
 
+// A single GPU needs no display lookup. With more than one device,
+// let macOS choose the default as usual.
+static id<MTLDevice> select_device(void) {
+    NSArray<id<MTLDevice>> *devices = MTLCopyAllDevices();
+    return devices.count == 1 ? devices.firstObject : MTLCreateSystemDefaultDevice();
+}
+
 int32_t asr_device_info(uint8_t *name, size_t cap, ASRDeviceInfo *info) {
     @autoreleasepool {
-        id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+        id<MTLDevice> device = select_device();
         if (!device) return 0;
         const char *utf8 = device.name.UTF8String ?: "";
         size_t n = MIN(strlen(utf8), cap);
@@ -187,7 +194,7 @@ int32_t asr_device_info(uint8_t *name, size_t cap, ASRDeviceInfo *info) {
 
 uint64_t asr_open(void) {
     @autoreleasepool {
-        id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+        id<MTLDevice> device = select_device();
         if (!device || ![device supportsFamily:MTLGPUFamilyApple7]) {
             fail("an Apple Silicon Metal device is required");
             return 0;
@@ -250,7 +257,9 @@ uint64_t asr_map_file(uint64_t gpu, const uint8_t *path, size_t len, uint64_t *f
             }
             close(fd);
         } else {
-            void *base = mmap(NULL, bytes, PROT_READ, MAP_PRIVATE, fd, 0);
+            // Share clean file pages with Metal. Wiring private mappings for
+            // the first dispatch costs tens of milliseconds on large models.
+            void *base = mmap(NULL, bytes, PROT_READ, MAP_SHARED, fd, 0);
             int err = errno;
             close(fd);
             if (base == MAP_FAILED) { fail(strerror(err)); return 0; }
@@ -568,14 +577,30 @@ int32_t asr_matmul(uint64_t enc, const View *w, uint32_t kind, const View *x, co
             key = kind == 8 ? @"mm_q8" : kind == 1 ? @"mm_f16" : @"mm_f32";
             rows = 32;
             cols = 64;
-            // Beyond six 24-row tiles, the extra weight passes can cost more
-            // than the padding. Prefer 24 rows whenever they already save work.
-            if (kind == 8 && m > 16 && m <= 6 * 24) {
-                uint32_t padded = (m + 31) / 32 * 32;
-                if ((m + 23) / 24 * 24 < padded) {
+            // Taller tiles amortize weight loads across encoder frames.
+            // On narrower products keep enough groups to fill the GPU and
+            // avoid padding an extra half tile at the end.
+            const bool samePadding = (m - 1) % 64 >= 32;
+            if (kind == 1 && k % 32) {
+                key = @"mm_f16_tail";
+            } else if (kind != 0 && m >= 512 && (n >= 2048 || (m >= 768 && samePadding))) {
+                key = kind == 8 ? @"mm_q8_64" : @"mm_f16_64";
+                rows = 64;
+            }
+            // A Conformer window can leave most of a 32-row tile empty.
+            // Favor fewer padded rows, keeping the smaller tiles for short
+            // inputs or wide outputs where more parallel groups pay off.
+            if (kind == 8 && m > 16 && m <= 8 * 40) {
+                const uint32_t p32 = (m + 31) / 32 * 32;
+                const uint32_t p24 = (m + 23) / 24 * 24;
+                const uint32_t p40 = (m + 39) / 40 * 40;
+                if (m > 6 * 24 && n <= 2048 && p40 < p32 && p40 < p24) {
+                    key = @"mm_q8_40";
+                    rows = 40;
+                } else if (p24 < p32) {
                     key = @"mm_q8_24";
                     rows = 24;
-                } else if (padded - m >= 16) {
+                } else if (m <= 6 * 24 && p32 - m >= 16) {
                     key = @"mm_q8_16";
                     rows = 16;
                 }
@@ -597,10 +622,12 @@ uint64_t asr_commit(uint64_t enc) {
     @autoreleasepool {
         ASRBatch *b = OBJ(ASRBatch, enc);
         if (!b->encoder) { fail("Metal batch already submitted"); return 0; }
-        if (b->weights) touch_residency(b->weights, false);
         [b->encoder endEncoding];
         b->encoder = nil;
+        // Submit first. The bounded residency hint can wire the mapped
+        // weights while the queue starts this batch.
         [b->commands commit];
+        if (b->weights) touch_residency(b->weights, false);
         // The encoder's caller may discard its handle before the wait.
         return keep(b);
     }

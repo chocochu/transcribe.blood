@@ -1,0 +1,186 @@
+/// Visual benchmark highlights: overview comparison bars (`::best`) and family KPI cards (`::stats`).
+namespace pages
+
+/// Which result stands for a family: the test and model, and what the page says about them.
+priv struct Highlight {
+    family: str
+    sample_id: str
+    model: str
+    sample: str
+}
+
+priv fn highlights() -> Vec<Highlight> {
+    [
+        Highlight { family: "whisper", sample_id: "files3", model: "Whisper base.en", sample: "23 min 52 s of English · LibriSpeech" }
+        Highlight { family: "tinyasr", sample_id: "files3", model: "TinyASR en-es-it-pt", sample: "Same 23 min 52 s · CPU only" }
+        Highlight { family: "cohere", sample_id: "en55", model: "Cohere 2 Nano", sample: "55 English FLEURS clips · Metal" }
+        Highlight { family: "parakeet", sample_id: "en55", model: "Parakeet v2", sample: "55 English FLEURS clips · Metal" }
+        Highlight { family: "qwen", sample_id: "short-live", model: "Qwen3-ASR 1.7B", sample: "35 English dictations · Metal" }
+    ]
+}
+
+/// The result of each engine, a line each, as `::best[family]` is given it.
+priv fn highlight_data(rows: [Benchmark]) -> Vec<bloody.Attr> {
+    let out: Vec<bloody.Attr> = []
+    for h in highlights() {
+        let text = ""
+        for r in rows {
+            if r.sample_id != h.sample_id || r.model != h.model { continue }
+            if h.family == "cohere" && r.engine == "blood-stt" { continue }
+            let live = !r.wait.is_empty()
+            if text.is_empty() {
+                assert r.engine == "transcribe.blood"
+                text = "${h.model}\t${h.sample}\t${if live { "wait" } else { "speed" }}"
+            }
+            text.push("\n${r.engine}\t${if live { r.wait } else { r.speed }}\t${r.version}")
+        }
+        assert !text.is_empty()
+        out.push(bloody.Attr { name: h.family.clone(), value: text })
+    }
+    out
+}
+
+priv fn bar_value(line: str) -> f64 { std.num.parse_f64(line.split("\t")[1]) catch { _ => 0.0 } }
+
+/// transcribe.blood next to the best of the others, in words.
+priv fn lead(lines: [str], live: bool) -> str {
+    let ours = bar_value(lines[1])
+    let (rival, best) = ("", 0.0f64)
+    for line in lines[2..] {
+        let value = bar_value(line)
+        if rival.is_empty() || (if live { value < best } else { value > best }) { rival = line.split("\t")[0].clone(); best = value }
+    }
+    if live { return "${std.text.fmt_f64_fixed(best / ours, 1)}× faster than $rival" }
+    "${std.text.fmt_f64_fixed(ours / best, 1)}× as fast as $rival"
+}
+
+pub fn best_result(p: bloody.Props) -> str {
+    let lines = p.source.split("\n")
+    let about = lines[0].split("\t")
+    let live = about[2] == "wait"
+    let unit = if live { " ms" } else { "×" }
+    let longest = 0.0
+    for line in lines[1..] { longest = std.num.max(longest, bar_value(line)) }
+    let bars = ""
+    for i in 1..lines.len() {
+        let cells = lines[i].split("\t")
+        let width = std.text.fmt_f64_fixed(bar_value(lines[i]) / longest * 100.0, 1)
+        bars.push("<li${if i == 1 { " class=\"ours\"" } else { "" }}><span>${cells[0]} <small>${cells[2]}</small></span><span class=\"track\"><i style=\"width:$width%\"></i></span><b>${cells[1]}$unit</b></li>")
+    }
+    let first = lines[1].split("\t")[1]
+    let heading = if p.target.is_empty() { about[0].clone() } else { "<a href=\"${bloody.html.escape(p.target)}\">${about[0]}</a>" }
+    """
+<section class="best">
+  <div>
+    <h3>$heading</h3>
+    <p class="best-value"><strong>$first$unit</strong> ${if live { "wait for final text" } else { "real time" }}</p>
+    <p class="best-lead">${lead(lines, live)}</p>
+  </div>
+  <div>
+    <ul>$bars</ul>
+    <p>${about[1]}${if live { " · Lower is better" } else { "" }}</p>
+  </div>
+</section>
+"""
+}
+
+/// The same for a plain Markdown export.
+pub fn best_text(p: bloody.Props) -> str {
+    let lines = p.source.split("\n")
+    let about = lines[0].split("\t")
+    let live = about[2] == "wait"
+    let title = if p.target.is_empty() { "**${about[0]}**" } else { "**[${about[0]}](${p.target})**" }
+    let out = "$title · ${about[1]} · ${if live { "wait for final text" } else { "speed vs real time" }}\n"
+    for line in lines[1..] {
+        let cells = line.split("\t")
+        out.push("\n- ${cells[0]} ${cells[2]} · ${cells[1]}${if live { " ms" } else { "×" }}")
+    }
+    out
+}
+
+priv fn stat_ratio(num: str, den: str) -> str {
+    let a = std.num.parse_f64(num) catch { _ => 0.0 }
+    let b = std.num.parse_f64(den) catch { _ => 0.0 }
+    if a <= 0.0 || b <= 0.0 { return "" }
+    let r = a / b
+    if r >= 2.0 { "${std.text.fmt_f64_fixed(r, 1)}×" } else { "${std.text.fmt_f64_fixed(r, 2)}×" }
+}
+
+priv fn lookup(rows: [Benchmark], sample_id: str, model: str, engine: str) -> Benchmark {
+    for r in rows {
+        if r.sample_id == sample_id && r.model == model && r.engine == engine { return r.clone() }
+    }
+    assert false
+    rows[0].clone()
+}
+
+/// Three headline cards per model family, computed from `benchmarks.tsv`.
+priv fn stats_data(rows: [Benchmark]) -> Vec<bloody.Attr> {
+    let w_base = lookup(rows, "files3", "Whisper base.en", "transcribe.blood")
+    let w_small = lookup(rows, "files3", "Whisper small.en", "transcribe.blood")
+    let w_base_rival = lookup(rows, "files3", "Whisper base.en", "blood-stt")
+
+    let p_v2 = lookup(rows, "en55", "Parakeet v2", "transcribe.blood")
+    let p_v2_rival = lookup(rows, "en55", "Parakeet v2", "blood-stt")
+    let p_uni = lookup(rows, "clean", "Parakeet Unified EN 0.6B", "transcribe.blood")
+    let p_uni_cpp = lookup(rows, "clean", "Parakeet Unified EN 0.6B", "transcribe.cpp")
+    let p_live = lookup(rows, "short-live", "Parakeet Unified EN 0.6B", "transcribe.blood")
+    let p_live_cpp = lookup(rows, "short-live", "Parakeet Unified EN 0.6B", "transcribe.cpp")
+
+    let t_long = lookup(rows, "files5", "TinyASR en-es-it-pt", "transcribe.blood")
+    let t_long_r = lookup(rows, "files5", "TinyASR en-es-it-pt", "blood-stt")
+    let t_rel = lookup(rows, "release", "TinyASR fr-de", "transcribe.blood")
+    let t_rel_r = lookup(rows, "release", "TinyASR fr-de", "blood-stt")
+
+    let c_en = lookup(rows, "en55", "Cohere 2 Nano", "transcribe.blood")
+    let c_en_cpp = lookup(rows, "en55", "Cohere 2 Nano", "transcribe.cpp")
+    let c_fr = lookup(rows, "fr43", "Cohere 2 Nano", "transcribe.blood")
+    let c_es = lookup(rows, "es40", "Cohere 2 Nano", "transcribe.blood")
+
+    let q_live = lookup(rows, "short-live", "Qwen3-ASR 1.7B", "transcribe.blood")
+    let q_live_cpp = lookup(rows, "short-live", "Qwen3-ASR 1.7B", "transcribe.cpp")
+    let q_hk = lookup(rows, "cantonese", "Qwen3-ASR 1.7B · Koelony HK", "transcribe.blood")
+    let q_hk_cpp = lookup(rows, "cantonese", "Qwen3-ASR 1.7B · Koelony HK", "transcribe.cpp")
+
+    [
+        bloody.Attr {
+            name: "whisper"
+            value: "Peak speed\t${w_base.speed}×\tbase.en · ${w_base.elapsed} s for 23m 52s (${stat_ratio(w_base.speed, w_base_rival.speed)} vs blood-stt)\nSmall model\t${w_small.speed}×\tsmall.en · ${w_small.error_rate}% WER on 3 files\nAll speed tests\tFastest\tTop speed across all 5 engines · Metal"
+        }
+        bloody.Attr {
+            name: "parakeet"
+            value: "Parakeet v2\t${p_v2.speed}×\t${stat_ratio(p_v2.speed, p_v2_rival.speed)} vs blood-stt · ${p_v2.error_rate}% WER\nUnified files\t${p_uni.speed}×\t${stat_ratio(p_uni.speed, p_uni_cpp.speed)} vs C++ · 2,620 files (${p_uni.error_rate}% WER)\nUnified live\t${p_live.wait} ms\t${stat_ratio(p_live_cpp.wait, p_live.wait)} faster than C++ · p95 ${p_live.p95} ms"
+        }
+        bloody.Attr {
+            name: "tinyasr"
+            value: "Long files (CPU)\t${t_long.speed}×\t${stat_ratio(t_long.speed, t_long_r.speed)} vs blood-stt · 5 files\nLive dictation\t${t_rel.wait} ms\t${stat_ratio(t_rel_r.wait, t_rel.wait)} faster at last sound · French\nAccuracy\t≤ blood-stt\tSame or fewer errors in every test"
+        }
+        bloody.Attr {
+            name: "cohere"
+            value: "English speed\t${c_en.speed}×\t${stat_ratio(c_en.speed, c_en_cpp.speed)} faster than C++ · Metal\n3 languages\t${c_fr.speed}–${c_en.speed}×\tEnglish, French & Spanish · FLEURS\nBest accuracy\t${c_es.error_rate}% WER\tSpanish · matches C++ across all 3"
+        }
+        bloody.Attr {
+            name: "qwen"
+            value: "Live dictation\t${q_live.wait} ms\t${stat_ratio(q_live_cpp.wait, q_live.wait)} faster than C++ · 35 English clips\nFile speed\t${q_hk.speed}×\t${stat_ratio(q_hk.speed, q_hk_cpp.speed)} vs C++ · 17,400 Cantonese files\nAccuracy\t0.00 pp\tIdentical transcripts across all 11 tests"
+        }
+    ]
+}
+
+pub fn stat_strip(p: bloody.Props) -> str {
+    let cards = ""
+    for line in p.source.split("\n") {
+        let cells = line.split("\t")
+        cards.push("<div class=\"stat\"><p class=\"stat-label\">${cells[0]}</p><p class=\"stat-value\">${cells[1]}</p><p class=\"stat-note\">${cells[2]}</p></div>")
+    }
+    "<section class=\"stats\">$cards</section>\n"
+}
+
+pub fn stat_strip_text(p: bloody.Props) -> str {
+    let out = ""
+    for line in p.source.split("\n") {
+        let cells = line.split("\t")
+        if !out.is_empty() { out.push("\n") }
+        out.push("- **${cells[0]}:** ${cells[1]} — ${cells[2]}")
+    }
+    out
+}

@@ -1,0 +1,11 @@
+/// The homepage recording and its visualizations. SerumUI's shade translates the pixel shader.
+Package {
+    name: "voice"
+    deps: [
+        Dep { name: "math", source: .Blood }
+        Dep {
+            name: "shade"
+            source: .Git { url: "https://github.com/rishabhx29/serumui.git", rev: "47794747f1d280281632af0c33aaa975563d9165", path: "shade" }
+        }
+    ]
+}

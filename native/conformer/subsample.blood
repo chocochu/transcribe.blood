@@ -33,6 +33,8 @@ priv fn subsample(g: compute.Gpu, file: compute.Buf, model: weights.Parakeet, me
     let flat = g.buffer(4 * width * t.rows.to_u64())?
     defer flat.free()
     let prefix = "enc.pre_encode.conv"
+    let pipeline = compute.Pipeline.new()
+    defer compute.Pipeline.close(move pipeline)
     let first: u32 = 0
     while first < t.rows {
         transcribe.check_cancelled(stop)?
@@ -61,7 +63,7 @@ priv fn subsample(g: compute.Gpu, file: compute.Buf, model: weights.Parakeet, me
         }
         let out = flat.view(4 * first.to_u64() * width)
         e.conformer_flatten(image.view(), parameter(file, model, "$prefix.6.bias")?, out, c, w, h, skip)?
-        let _ = e.submit()?
+        let _ = pipeline.submit(e, false)?
         first += h - skip
     }
     // Project all rows together. A short last tile would otherwise change
@@ -71,6 +73,6 @@ priv fn subsample(g: compute.Gpu, file: compute.Buf, model: weights.Parakeet, me
     defer e.discard()
     product(e, file, model.tensor("enc.pre_encode.out.weight")?, flat.view(), state.view(), t.rows)?
     bias(e, state.view(), parameter(file, model, "enc.pre_encode.out.bias")?, t.rows, d)?
-    let _ = e.submit()?
+    let _ = pipeline.submit(e, true)?
     if trace.enabled { trace.add("enc.pre_encode.out", read(state, t.rows * d)?) }
 }

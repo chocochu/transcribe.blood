@@ -8,7 +8,8 @@ priv layer Backend.Fake: Backend {
             handle: 7
             caps: Capabilities {
                 variant: path.clone()
-                exact_preview: path == "exact"
+                exact_preview: path == "exact" || path == "adaptive"
+                live_step: if path == "adaptive" { 640 } else { 0 }
                 preview: if buffered { .Buffered } else { .Periodic }
                 languages: if buffered { ["en"] } else { ["yue", "en"] }
                 detect_language: !buffered
@@ -226,6 +227,41 @@ test "silence produces exactly one empty live final, leaving offline and direct 
             let _ = s.begin("en", .Live)?
             assert s.finish([0.0])?.text.is_empty()
         }
+    }
+}
+
+test "incremental live speech passes each sample once even with a gate and parity keeps the prefix" {
+    provide { Backend.Fake, std.sys.Threads.Live, std.sys.Clock.Live } {
+        let m = Model.open("adaptive")?
+        defer Model.close(move m)
+        for gated in [false, true] {
+            let s = m.session(if gated { .Some(b"vad") } else { .None })?
+            defer Session.close(move s)
+            assert (try s.begin("en", .Stream)) is .Err
+            let id = s.begin("en", .Live)?
+            if gated { s.feed(Vec.filled<f32>(640, 0.0))? }
+            s.feed(Vec.filled<f32>(640, 0.1))?
+            let first = next_snapshot(mut s)?
+            assert first.text == (if gated { "stream/1280/false" } else { "stream/640/false" })
+            assert first.utterance == id && !first.is_final
+            let final = s.finish([0.25])?
+            assert final.text == "stream/1/true" && final.samples == first.samples + 1
+            let _ = s.begin("en", .Live)?
+            s.feed(Vec.filled<f32>(640, 0.1))?
+            let _ = next_snapshot(mut s)?
+            assert s.finish()?.text == "stream/0/true"
+            let _ = s.begin("en", .Live)?
+            s.feed(Vec.filled<f32>(640, 0.1))?
+            s.cancel()
+            let _ = s.begin("en", .Live)?
+            assert s.finish([0.1])?.text == "stream/1/true"
+        }
+        let parity = m.session(.Some(b"vad"), true)?
+        defer Session.close(move parity)
+        let _ = parity.begin("en", .Live)?
+        parity.feed(Vec.filled<f32>(6400, 0.1))?
+        assert next_snapshot(mut parity)?.text == "en/6400"
+        assert parity.finish([0.1])?.text == "en/6401"
     }
 }
 
@@ -582,6 +618,28 @@ test "an added sample, a new utterance or a different backend needs a normal fin
             other.feed(frame)?
             let _ = next_snapshot(mut other)?
             assert other.finish()?.text == "en/6400"
+        }
+    }
+}
+
+priv layer Backend.Files: Backend needs { Backend } {
+    fn offline(_d: Decoder, _pcm: [f32], _language: str) -> Transcript fails { Error } {
+        Transcript { text: "file", language: "" }
+    }
+    ..
+}
+
+test "a one-shot live final and a parity session both use the original decoder" {
+    provide { Backend.Fake, Backend.Files, std.sys.Threads.Live } {
+        let m = Model.open("mix")?
+        defer Model.close(move m)
+        for parity in [false, true] {
+            let s = m.session(.None, parity)?
+            defer Session.close(move s)
+            let _ = s.begin("en", .Live)?
+            assert s.finish([0.2])?.text == "en/1"
+            let text = s.transcribe([0.2])?.text
+            assert text == (if parity { "/1" } else { "file" })
         }
     }
 }

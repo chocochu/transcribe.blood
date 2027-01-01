@@ -248,6 +248,26 @@ pub fn show_quotes(w: str, l: tiny.langs.Lang) -> str {
     w.replace("«", l.open_quote).replace("»", l.close_quote)
 }
 
+/// During speech keep confirmed words, leaving the last word open
+/// until the next word or a pause confirms its boundary.
+pub fn preview(old: str, now: str, mut shown: str, pause: bool, l: tiny.langs.Lang) {
+    let value = if pause { now.clone() } else if l.units is .Word {
+        let a = old.split(" ")
+        let b = now.split(" ")
+        let k: u64 = 0
+        while k < a.len() && k + 1 < b.len() && a[k] == b[k] { k += 1 }
+        if shown.is_empty() && k == 0 && b.len() > 1 { k = 1 }
+        std.text.join(b[..k].to_vec(), " ")
+    } else {
+        let n: u64 = 0
+        while n < old.len() && n < now.len() && old.byte(n) == now.byte(n) { n += 1 }
+        while n > 0 && n < now.len() && (now.byte(n) & 0xc0) == 0x80 { n -= 1 }
+        now[..n].clone()
+    }
+    let candidate = without_last(value, { c => among(".,;:?!…。؟", c) || among(l.ends, c) || among(l.trim, c) })
+    if candidate.len() > shown.len() { shown = candidate.clone() }
+}
+
 /// Without the commas and dashes at its end.
 pub fn trim_trail(w: str, l: tiny.langs.Lang) -> str { without_last(w, { c => among(",;:—–-،؛", c) || among(l.trim, c) }) }
 

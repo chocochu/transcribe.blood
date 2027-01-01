@@ -395,7 +395,7 @@ def write_archive(path, root, files, aliases=(), lib_name="libtranscribe.dylib")
         write_tar_gz(path, root, files, aliases, lib_name=lib_name)
 
 
-def changelog(tag, downloads):
+def changelog(tag, downloads, notarized=False):
     repo = os.environ.get("GITHUB_REPOSITORY", "chocochu/transcribe.blood")
     url = f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/{repo}"
     # Release pages resolve relative links differently from the repository.
@@ -406,6 +406,8 @@ def changelog(tag, downloads):
     tags = output("git", "-C", ROOT, "tag", "--merged", "HEAD", "--no-contains", "HEAD", "--sort=-v:refname")
     previous = next((t for t in tags.splitlines() if RELEASE_TAG.fullmatch(t)), None)
     lines = [notes, "", "## Downloads", ""]
+    if notarized:
+        lines.extend(["The standalone macOS CLI is signed with Developer ID and notarized by Apple.", ""])
     for label, cli, sdk, full, lib_desc in downloads:
         lines.extend(
             [
@@ -774,28 +776,34 @@ def rehearse(target_name, directory, temp):
         require("--model" in output(str(cli), "--help", cwd=home, env=clean_env), "Missing CLI --model option")
 
 
-def assemble_release(tag, directory):
+def assemble_release(tag, directory, notarized=False):
     """Merge multi-platform archives in directory into unified CHANGELOG.md, INSTALL.md, and SHA256SUMS."""
-    require(RELEASE_TAG.fullmatch(tag), f"Expected a release tag like v0.3.0, got {tag!r}")
+    require(RELEASE_TAG.fullmatch(tag), f"Expected a vMAJOR.MINOR.PATCH release tag, got {tag!r}")
     ver = tag[1:]
     base = f"transcribe-blood-{ver}"
     downloads = []
+    expected = {"CHANGELOG.md", "INSTALL.md", "SHA256SUMS"}
     for target_name, spec in TARGETS.items():
         full_name = spec["full_name"] + spec["ext"]
         full_path = directory / full_name
-        if not full_path.is_file():
-            continue
         cli_name = f"{base}-{spec['cli_suffix']}"
         sdk_name = f"{base}-{spec['sdk_suffix']}"
+        sha_path = directory / (full_name + ".sha256")
+        if not any(p.exists() for p in (full_path, sha_path, directory / cli_name, directory / sdk_name)):
+            continue
+        require(full_path.is_file(), f"Missing {full_name} in {directory}")
         require((directory / cli_name).is_file(), f"Missing {cli_name} in {directory}")
         require((directory / sdk_name).is_file(), f"Missing {sdk_name} in {directory}")
-        sha_path = directory / (full_name + ".sha256")
         require(sha_path.is_file(), f"Missing {sha_path.name} in {directory}")
+        require(set(parse_checksum_file(sha_path)) == {full_name}, f"Wrong archive in {sha_path.name}")
         verify_checksum_file(sha_path, directory)
+        expected.update((full_name, cli_name, sdk_name, sha_path.name))
         downloads.append((spec["label"], cli_name, sdk_name, full_name, lib_description(target_name)))
     require(downloads, f"No packaged platform archives found in {directory}")
+    extra = {p.name for p in directory.iterdir()} - expected
+    require(not extra, f"Unexpected release files: {', '.join(sorted(extra))}")
     (directory / "INSTALL.md").write_bytes((HERE / "INSTALL.md").read_bytes())
-    (directory / "CHANGELOG.md").write_bytes(changelog(tag, downloads))
+    (directory / "CHANGELOG.md").write_bytes(changelog(tag, downloads, notarized))
     files = {p.name: p.read_bytes() for p in directory.iterdir() if p.is_file() and p.name != "SHA256SUMS"}
     (directory / "SHA256SUMS").write_bytes(checksums(files))
     verify_checksum_file(directory / "SHA256SUMS", directory)
@@ -813,6 +821,7 @@ def main():
         "--verify-source", action="store_true", help="rebuild HEAD offline and require identical binaries"
     )
     parser.add_argument("--release-tag", help="verify source and also package the CLI and SDK for vMAJOR.MINOR.PATCH")
+    parser.add_argument("--notarized", action="store_true", help="mark the signed macOS CLI in the assembled changelog")
     parser.add_argument(
         "--assemble-release",
         metavar="TAG",
@@ -826,7 +835,7 @@ def main():
         dist = args.products or args.destination
         if dist is None:
             parser.error("--assemble-release requires a dist directory")
-        assemble_release(args.assemble_release, dist.resolve())
+        assemble_release(args.assemble_release, dist.resolve(), args.notarized)
         print(dist.resolve() / "SHA256SUMS")
         return
 
@@ -836,7 +845,7 @@ def main():
     spec = TARGETS[target_name]
     if args.release_tag is not None:
         if not RELEASE_TAG.fullmatch(args.release_tag):
-            parser.error("expected a release tag like v0.1.0")
+            parser.error("expected a vMAJOR.MINOR.PATCH release tag")
         args.verify_source = True
     destination = args.destination.absolute()
     require(not destination.exists(), f"{destination} already exists")

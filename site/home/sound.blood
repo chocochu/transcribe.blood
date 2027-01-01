@@ -1,0 +1,112 @@
+namespace home
+
+@derive(Copy)
+struct Lane { canvas: u32, word: u32, wait: f64 }
+struct Live {
+    replay: Replay, strip: u32
+    lanes: Vec<Lane> = []
+}
+
+fn live() -> Live needs { Web } {
+    let gap = find(".gap")
+    let l = Live { replay: Replay { area: gap, button: find(".replay") }, strip: Web.canvas() }
+    for node in children(gap, ".lane") {
+        let wait = Web.number(node, "data-wait") / 1000.0
+        l.replay.duration = l.replay.duration.max(voice.SPOKEN + wait)
+        l.lanes.push(Lane {
+            canvas: Web.find(node, "canvas", 0), word: Web.find(node, ".word", 0)
+            wait
+        })
+    }
+    Web.observe(gap)
+    l
+}
+
+/// Both lanes replay the same audio. Only the wait after the last sample differs.
+fn Live.paint(l: Live, s: voice.Sound) needs { Web } {
+    let columns = (Web.width(l.lanes[0].canvas).to_u64() + 3) / 4
+    if columns == 0 { return }
+    Web.size(l.strip, columns.to_u32(), s.height.to_u32(), 1.0)
+    Web.write(l.strip, s.strip(columns, .Wave { light: Web.light() }))
+    for lane in l.lanes {
+        let size = size_of(lane.canvas)
+        size.fit(lane.canvas)
+        for x in 0..columns {
+            Web.blit(lane.canvas, l.strip, x.to_f32(), 0.0, 1.0, s.height.to_f32(), x.to_f32() * 4.0, 0.0, 3.0, size.h, 1.0)
+        }
+    }
+    l.draw()
+}
+
+fn Live.draw(l: Live) needs { Web } {
+    let hidden = (1.0 - l.replay.elapsed / voice.SPOKEN).max(0.0) * 100.0
+    for lane in l.lanes {
+        Web.style(lane.canvas, "clip-path", "inset(0 ${std.text.fmt_f64_fixed(hidden, 3)}% 0 0)")
+        let waiting = l.replay.elapsed < voice.SPOKEN + lane.wait
+        Web.toggle(lane.word, "wait", waiting)
+    }
+}
+
+@derive(Copy)
+struct Ring {
+    box: u32, canvas: u32, mask: u32, slices: u32
+    size: Size, height: f32
+    start: Option<f64> = .None
+    visible: bool = false
+}
+
+fn ring() -> Ring needs { Web } {
+    let canvas = find(".none canvas")
+    let r = Ring {
+        box: find(".none"), canvas, mask: Web.canvas(), slices: Web.canvas()
+        size: size_of(canvas), height: 0.0
+    }
+    Web.observe(canvas)
+    r
+}
+
+fn Ring.paint(mut r: Ring, sound: voice.Sound) needs { Web } {
+    if r.height == 0.0 {
+        r.height = sound.height.to_f32()
+        Web.size(r.slices, voice.SLICES.to_u32(), sound.height.to_u32(), 1.0)
+        Web.write(r.slices, sound.strip(voice.SLICES, .Ring))
+    }
+    let s = size_of(r.canvas)
+    if s.width == 0 || s.height == 0 { return }
+    r.size = s
+    s.fit(r.canvas)
+    s.fit(r.mask)
+    font(r.mask, 700, s.h / 0.735)
+    Web.print(r.mask, "0", (s.w - Web.measure(r.mask, "0")) * 0.5, s.h * 0.985)
+    Web.composite(r.slices, "source-in")
+    Web.ink(r.slices, r.box, "--ink", 1.0)
+    Web.rect(r.slices, 0.0, 0.0, voice.SLICES.to_f32(), r.height)
+    r.draw(0.0)
+}
+
+priv fn Ring.draw(r: Ring, elapsed: f32) needs { Web } {
+    let s = r.size
+    let outer = (s.w * s.w + s.h * s.h).sqrt() * 0.52
+    let tau: f32 = 6.283185307
+    let angle = tau / voice.SLICES.to_f32()
+    Web.clear(r.canvas)
+    for i in 0..voice.SLICES {
+        let a = angle * i.to_f32() + elapsed * tau / 60.0
+        let (y, x) = a.sin_cos()
+        let edge = (s.w * 0.5 / x.abs().max(0.001)).min(s.h * 0.5 / y.abs().max(0.001)).min(outer)
+        let wide = (edge * angle - 1.1).max(1.0)
+        Web.transform(r.canvas, s.w * 0.5, s.h * 0.5, a - tau * 0.25)
+        Web.blit(r.canvas, r.slices, i.to_f32(), 0.0, 1.0, r.height, -wide * 0.5, edge * 0.3, wide, edge * 0.7, 1.0)
+        Web.restore(r.canvas)
+    }
+    Web.composite(r.canvas, "destination-in")
+    Web.blit(r.canvas, r.mask, 0.0, 0.0, s.width.to_f32(), s.height.to_f32(), 0.0, 0.0, s.w, s.h, 1.0)
+    Web.composite(r.canvas, "source-over")
+}
+
+fn Ring.tick(mut r: Ring, now: f64) -> bool needs { Web } {
+    if !r.visible { return false }
+    if r.start is .None { r.start = .Some(now) }
+    r.draw((now - (r.start ?? now)).to_f32())
+    true
+}

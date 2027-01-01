@@ -1,0 +1,99 @@
+namespace home
+
+/// A demo runs once on entering the viewport, then only when its button is pressed.
+@derive(Copy)
+struct Replay {
+    area: u32, button: u32
+    duration: f64 = 0.0
+    start: Option<f64> = .None
+    elapsed: f64 = 0.0
+}
+
+fn Replay.arm(mut r: Replay, reduced: bool, threshold: f64) needs { Web } {
+    if reduced { r.elapsed = r.duration; return }
+    Web.hidden(r.button, false)
+    Web.listen(r.button, "click")
+    Web.watch(r.area, threshold)
+}
+
+fn Replay.begin(mut r: Replay, node: u32, action: str, value: f64, now: f64) -> bool needs { Web } {
+    let first = action == "visible" && node == r.area && value > 0.0 && r.start is .None
+    if !first && !(action == "click" && node == r.button) { return false }
+    r.start = .Some(now)
+    r.elapsed = 0.0
+    Web.frame()
+    true
+}
+
+fn Replay.advance(mut r: Replay, now: f64) -> bool {
+    let .Some(start) = r.start else { return false }
+    if r.elapsed >= r.duration { return false }
+    r.elapsed = (now - start).max(0.0).min(r.duration)
+    true
+}
+
+struct Page {
+    controls: Controls
+    race: Race
+    live: Live
+    ring: Ring
+    sound: Option<voice.Sound> = .None
+    hero: Hero
+}
+
+@export("mount")
+pub fn mount(reduced: bool, platform: [u8], agent: [u8]) -> u64 needs { Web } {
+    Web.image("/home/voice.webp")
+    let page = Page {
+        controls: controls(std.text.from_utf8_lossy(platform), std.text.from_utf8_lossy(agent))
+        race: race(reduced), live: live(), ring: ring(), hero: hero(reduced)
+    }
+    Web.toggle(0, "interactive", true)
+    std.hot.box_new<Page>(move page)
+}
+
+@export("event")
+pub fn event(handle: u64, node: u32, name: [u8], x: f64, y: f64, now: f64) -> bool needs { Web, GL } {
+    let .Some(page) = std.hot.try_box_take<Page>(handle) else { return false }
+    defer { std.hot.box_put<Page>(handle, move page) }
+    let action = std.text.from_utf8_lossy(name)
+    if action == "image" && node != 0 {
+        let width = x.to_u64()
+        let height = y.to_u64()
+        let samples = Vec.filled<u8>(width * height, 0)
+        Web.read(node, 0, mut samples)
+        page.sound = .Some(voice.Sound { width, height, samples })
+        page.live.replay.arm(page.hero.reduced, 0.6)
+        if !page.hero.reduced { Web.watch(page.ring.canvas, 0.0) }
+    }
+    page.hero.handle(node, action, x, y, now, page.sound)
+    let repaint = action == "theme" || action == "image"
+    if action == "theme" || (action == "resize" && node == page.race.canvas) { page.race.layout() }
+    if page.sound is .Some(sound) {
+        if repaint || (action == "resize" && node == page.live.replay.area) { page.live.paint(sound) }
+        if repaint || (action == "resize" && node == page.ring.canvas) { page.ring.paint(sound) }
+    }
+    if action == "visible" && node == page.ring.canvas {
+        page.ring.visible = x > 0.0
+        if page.ring.visible { Web.frame() }
+    } else if page.race.replay.begin(node, action, x, now) { page.race.draw(true) }
+    else if page.live.replay.begin(node, action, x, now) { page.live.draw() }
+    else { return page.controls.handle(node, action) }
+    false
+}
+
+/// A single frame request drives every active scene. Idle pages never poll the browser.
+@export("tick")
+pub fn tick(handle: u64, now: f64) -> bool needs { Web, GL } {
+    let .Some(page) = std.hot.try_box_take<Page>(handle) else { return false }
+    defer { std.hot.box_put<Page>(handle, move page) }
+    let race = page.race.tick(now)
+    let live = page.live.replay.advance(now)
+    if live { page.live.draw() }
+    let ring = page.ring.tick(now)
+    let hero = page.hero.tick(now, page.sound)
+    race || live || ring || hero
+}
+
+@export("unmount")
+pub fn unmount(handle: u64) -> bool { std.hot.try_box_drop<Page>(handle) }

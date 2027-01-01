@@ -1,7 +1,0 @@
-/// The single `bw_call` entry point called by `blood-boot.min.js` (v4).
-namespace replay
-
-@export("bw_call")
-pub fn bw_call(op: u32, h: u64, arg: u32, input: [u8], mut out: [u8]) -> u64 {
-    web.host.dispatch(app(), op, h, arg, input, mut out)
-}

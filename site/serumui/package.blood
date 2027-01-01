@@ -1,0 +1,10 @@
+/// Data grid, tabs, badge and empty state adapted from SerumUI f3f95c4 (MIT).
+/// https://github.com/rishabhx29/serumui
+Package {
+    name: "serumui"
+    caps: []
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.tokens", source: .Blood }
+    ]
+}

@@ -51,7 +51,7 @@ pub fn new_state(net: Network) -> State { State { buffers: allocate(net) } }
 /// Snapshot of the committed [layer, h then c, hidden] state.
 pub fn carry(s: State) -> Vec<f32> { s.buffers.committed.clone() }
 
-priv fn predict(net: Network, last: i32, mut s: Buffers) needs { compute.Api, std.tasks.Tasks } {
+priv fn predict(net: Network, last: i32, mut s: Buffers, fast: bool) needs { compute.Api, std.tasks.Tasks } {
     let h = net.hidden
     for l in 0..net.layers.len() {
         let off = 2 * l * h
@@ -64,20 +64,20 @@ priv fn predict(net: Network, last: i32, mut s: Buffers) needs { compute.Api, st
             let row = last.to_u64() * h
             net.embed[row..row + h]
         }
-        gates(net.layers[l], x, s.committed[off..off + h], mut s.gates)
+        gates(net.layers[l], x, s.committed[off..off + h], mut s.gates, fast)
         step(s.gates, s.committed[off + h..off + 2 * h], mut s.candidate[off..off + 2 * h])
     }
     let top = s.candidate.len() - 2 * h
-    project(net.pred, s.candidate[top..top + h], mut s.pred)
+    project(net.pred, s.candidate[top..top + h], mut s.pred, false, fast)
     s.ready = true
 }
 
-priv fn joint(net: Network, mut s: Buffers, start: u64) needs { std.tasks.Tasks } {
+priv fn joint(net: Network, mut s: Buffers, start: u64, fast: bool) needs { std.tasks.Tasks } {
     let enc = s.enc[start..start + s.joint.len()]
     for i in 0..s.joint.len() {
         s.joint[i] = std.f32.max(enc[i] + s.pred[i], 0.0)
     }
-    project(net.out, s.joint, mut s.logits)
+    project(net.out, s.joint, mut s.logits, false, fast)
 }
 
 priv fn argmax(logits: [f32]) -> u32 {
@@ -130,7 +130,7 @@ priv fn trace_first(net: Network, s: Buffers, mut trace: weights.Trace) {
 /// bounds the whole call instead of each frame.
 pub fn decode(
     net: Network, mut s: State, frames: [f32], stop: Atomic<u32>, mut trace: weights.Trace,
-    hints: Vocabulary = Vocabulary {},
+    hints: Vocabulary = Vocabulary {}, text_only: bool = false,
 ) needs { compute.Api, std.tasks.Tasks } fails { transcribe.Error } {
     transcribe.check_cancelled(stop)?
     let begin = std.perf.now_ns()
@@ -159,7 +159,7 @@ pub fn decode(
         // The original call length selects the reduction even for a short tail.
         let start = if t < grouped { t % 4 * net.enc.bias.len() } else { 0 }
         if t >= grouped {
-            project(net.enc, frames[off..off + net.width], mut s.buffers.enc, batch)
+            project(net.enc, frames[off..off + net.width], mut s.buffers.enc, batch, text_only)
         } else if start == 0 {
             project_four(net.enc, frames[off..off + 4 * net.width], mut s.buffers.enc)
         }
@@ -167,8 +167,8 @@ pub fn decode(
         for _ in 0..(if net.global_budget { budget } else { cap }) {
             transcribe.check_cancelled(stop)?
             budget -= 1
-            if !s.buffers.ready { predict(net, s.last, mut s.buffers) }
-            joint(net, mut s.buffers, start)
+            if !s.buffers.ready { predict(net, s.last, mut s.buffers, text_only) }
+            joint(net, mut s.buffers, start, text_only)
             if first {
                 trace_first(net, s.buffers, mut trace)
                 first = false
@@ -183,9 +183,11 @@ pub fn decode(
             let id = if hints.phrases.is_empty() { best } else {
                 boosted(s.buffers.logits[..classes - 1], best, s.ids, hints.phrases, mut next)
             }
-            let duration: u32 = if net.durations.is_empty() { 1 } else { skip }
-            let p = confidence(mut s.buffers.logits[..classes], best)
-            s.emissions.push(Emission { id, frame: s.frame, duration, p })
+            if !text_only {
+                let duration: u32 = if net.durations.is_empty() { 1 } else { skip }
+                let p = confidence(mut s.buffers.logits[..classes], best)
+                s.emissions.push(Emission { id, frame: s.frame, duration, p })
+            }
             s.ids.push(id)
             s.last = id.to_i32()
             std.mem.swap(mut s.buffers.committed, mut s.buffers.candidate)

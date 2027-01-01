@@ -171,3 +171,32 @@ test "reuse compares all bands at their own stride and stops at the first change
     assert common_chunks(p, 1, input, t) == 0
     assert common_chunks(p, 1, [1.0, 2.0, 0.0, 1.0], timing(2, 2)) == 1
 }
+
+test "tiled encoder attention agrees across heads, score scales and a partial tile" {
+    provide { compute.Api } {
+        if !(std.os.target() is .MacOs) || compute.gpu_missing() { return }
+        let g = compute.Gpu.open()?
+        defer g.close()
+        for rows in [16u32, 47, 80, 1280] {
+            let n = rows.to_u64() * 128
+            let q = upload(g, [((i * 13 + i / 7) % 47).to_f32() - 23.0 for i in 0..n])?
+            defer q.free()
+            let k = upload(g, [((i * 7 + i / 5) % 23).to_f32() / 11.0 - 1.0 for i in 0..n])?
+            defer k.free()
+            let v = upload(g, [(i % 31).to_f32() / 31.0 for i in 0..n])?
+            defer v.free()
+            let expected = g.buffer(n * 4)?
+            defer expected.free()
+            let actual = g.buffer(n * 4)?
+            defer actual.free()
+            let e = g.begin()?
+            defer e.discard()
+            e.encoder_attention(q.view(), k.view(), v.view(), expected.view(), rows, 128, 2)?
+            e.encoder_attention(q.view(), k.view(), v.view(), actual.view(), rows, 128, 2, true)?
+            let _ = e.submit()?
+            let a = floats(expected, 0, n)?
+            let b = floats(actual, 0, n)?
+            for i in 0..n { assert (a[i] - b[i]).abs() < 0.0001 }
+        }
+    }
+}

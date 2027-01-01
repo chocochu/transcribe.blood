@@ -69,3 +69,121 @@ test "integer attention stays close to the exact one" {
         for i in 0..t * d { assert (out[i] - want[i]).abs() < 0.03 }
     }
 }
+
+test "offline TinyASR adds context for short replies and speech cut mid-word" {
+    let x = Vec.filled<f32>(RATE, 0.1)
+    assert needs_tail(x)
+    for i in RATE - FRAME..RATE { x[i] = 0.0001 }
+    assert !needs_tail(x)
+    assert needs_tail(x[RATE - 3 * FRAME..])
+}
+
+test "offline TinyASR splits near pauses and skips silence before recognition" {
+    assert piece_count(0) == 0 && piece_count(1) == 1
+    assert piece_count(20 * RATE - 1) == 1 && piece_count(20 * RATE) == 2
+    assert piece_count(42 * RATE) == 4 && piece_count(81 * RATE) == 5
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let .Some(path) = std.sys.Env.var("TINYASR_PACK") else { return }
+        let .Some(vad) = std.sys.Env.var("SILERO_GGUF") else { return }
+        let bytes = std.sys.Fs.read(path)?
+        let engine = Engine.new(move bytes, std.sys.Fs.read(vad)?)?
+        let stop = std.sync.Atomic.new<u32>(0)
+        let x = Vec.filled<f32>(42 * RATE, 0.0)
+        let lang = engine.languages()[0]
+        let result = engine.offline(x, lang, stop)?
+        assert result.text.is_empty() && result.language == lang
+        assert (try engine.offline(x, "invalid", stop)) is .Err(e) && e.kind == .UnsupportedLanguage
+        stop.store(1, .Release)
+        assert (try engine.offline(x, lang, stop)) is .Err(e) && e.kind == .Cancelled
+    }
+}
+
+test "live previews wait for agreement and never split a UTF-8 character" {
+    let l = tiny.langs.Lang.new("fr")
+    let text = ""
+    tiny.text.preview("", "Je pars.", mut text, false, l)
+    assert text == "Je"
+    tiny.text.preview("Je pars.", "Je parle.", mut text, false, l)
+    assert text == "Je"
+    tiny.text.preview("Je parle.", "Je parle.", mut text, false, l)
+    assert text == "Je"
+    tiny.text.preview("Je pars.", "Je parle.", mut text, true, l)
+    assert text == "Je parle"
+    tiny.text.preview("Je parle.", "Je", mut text, false, l)
+    assert text == "Je parle"
+    l.units = .Char
+    text = ""
+    tiny.text.preview("明天到", "明天再", mut text, false, l)
+    assert text == "明天"
+}
+
+test "a quiet speaker reaches the live detector across packet boundaries" {
+    let x = Vec.filled<f32>(32 * FRAME, -0.001)
+    x[0] = 0.25
+    let peak: f32 = 0.0
+    let all = detector_input(x, mut peak)
+    let split: f32 = 0.0
+    assert detector_input(x[..FRAME], mut split).is_empty()
+    let rest = detector_input(x[FRAME..], mut split)
+    assert rest.view_of().eq(all[FRAME..]) && peak == split
+    assert all[0] == 0.25 && all[FRAME] == x[FRAME]
+    assert all[all.len() - 1] == x[x.len() - 1] * 32.0 && x[x.len() - 1] == -0.001
+}
+
+test "only quiet live pieces use one bounded gain without changing the recording" {
+    let s = Recording { lang: 0, pcm: Vec.filled<f32>(2 * FRAME, 0.001), voiced: [true, true] }
+    let (old, _) = s.heard(0, 2)
+    assert old.view_of().eq(s.pcm)
+    s.live = true
+    let (faint, _) = s.heard(0, 2)
+    assert faint[0] == 32.0 * s.pcm[0] && s.pcm[0] == 0.001
+    s.pcm[FRAME] = -0.03125
+    let (quiet, _) = s.heard(0, 2)
+    assert quiet[0] == 8.0 * s.pcm[0] && quiet[FRAME] == -0.25
+    s.pcm[FRAME] = -0.0625
+    let (normal, _) = s.heard(0, 2)
+    assert normal.view_of().eq(s.pcm)
+}
+
+test "TinyASR live keeps the final text across pauses, irregular packets and a partial last frame" {
+    assert refresh_at(0, 40, 0, true) is .None
+    assert refresh_at(4, 4, 0, false) is .None
+    assert refresh_at(4, 4, 0, true) is .Some(4)
+    assert refresh_at(8, 10, 5, false) is .Some(10)
+    assert refresh_at(8, 80, 10, true) is .None
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let .Some(pack) = std.sys.Env.var("TINYASR_PACK") else { return }
+        let .Some(vad) = std.sys.Env.var("SILERO_GGUF") else { return }
+        let path = ".bench/references/tdt/pcm/turn-complete-en.f32"
+        if !std.sys.Fs.exists(path)? { return }
+        let e = Engine.new(std.sys.Fs.read(pack)?, std.sys.Fs.read(vad)?)?
+        if !e.languages().contains("en") { return }
+        let bytes = std.sys.Fs.read(path)?
+        let pcm = [std.f32.from_bits(std.bytes.load_u32_le(bytes, 4 * i)) for i in 0..bytes.len() / 4]
+        let stride = pcm.len() + 4 * RATE
+        let file = Vec.filled<f32>(2 * stride + 37, 0.0)
+        for i in 0..2 { file.items.copy_from_slice(i * stride, pcm, 0, pcm.len()) }
+        let stop = std.sync.Atomic.new<u32>(0)
+        let whole = e.start_live("en")?
+        let expected = e.feed(mut whole, file, true, stop)?
+        assert !expected.text.is_empty()
+        let faint = [v / 500.0 for v in pcm]
+        let soft = e.start_live("en")?
+        assert !e.feed(mut soft, faint, true, stop)?.text.is_empty()
+        assert soft.recording.pcm[..faint.len()].eq(faint)
+        let s = e.start_live("en")?
+        let start: u64 = 0
+        for end in [37u64, FRAME + 17, stride + 73, file.len() - 37] {
+            let _ = e.feed(mut s, file[start..end], false, stop)?
+            start = end
+        }
+        let result = e.feed(mut s, file[start..], true, stop)?
+        assert result.text == expected.text && result.language == "en"
+        assert !s.prefix.is_empty() && s.recording.voiced.view_of().eq(whole.recording.voiced)
+        let empty = e.start_live("en")?
+        assert e.feed(mut empty, file[pcm.len()..stride], true, stop)?.text.is_empty()
+        let cancelled = e.start_live("en")?
+        stop.store(1, .Release)
+        assert (try e.feed(mut cancelled, pcm, false, stop)) is .Err(err) && err.kind == .Cancelled
+    }
+}

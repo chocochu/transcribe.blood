@@ -1,0 +1,135 @@
+//! Shared preparation for text-only file decoding at 16 kHz.
+namespace transcribe.pcm
+
+priv const RATE: u64 = transcribe.SAMPLE_RATE
+priv const HOP: u64 = 320
+priv const SEARCH: u64 = 2 * RATE
+
+// Speech changes in level or spectrum, even when whispered. Compare
+// 20 ms blocks at full bandwidth and after first differencing. Stop
+// scanning as soon as either energy varies by more than about 3.5 dB.
+priv fn audible(pcm: [f32]) -> bool {
+    let low = std.f32.MAX
+    let high: f32 = 0.0
+    let low_diff = std.f32.MAX
+    let high_diff: f32 = 0.0
+    let short = pcm.len() < RATE / 2
+    for i in 0..(pcm.len() + HOP - 1) / HOP {
+        let end = std.num.min((i + 1) * HOP, pcm.len())
+        let start = end - std.num.min(end, HOP)
+        let energy: f32 = 0.0
+        let diff: f32 = 0.0
+        let prev = pcm[start]
+        for x in pcm[start..end] {
+            // A very short word may have no quiet frames.
+            if short && x.abs() > 4.0 / 32768.0 { return true }
+            energy += x * x
+            let d = x - prev
+            diff += d * d
+            prev = x
+        }
+        low = std.num.min(low, energy)
+        high = std.num.max(high, energy)
+        low_diff = std.num.min(low_diff, diff)
+        high_diff = std.num.max(high_diff, diff)
+        if (high > 0.0 && high > 2.25 * low) ||
+            (high_diff > 0.0 && high_diff > 2.25 * low_diff) { return true }
+    }
+    false
+}
+
+// Bring up sustained quiet speakers before log-mel flooring loses them.
+// Limit each half-second boundary by both neighboring peaks. Interpolating
+// between those gains cannot clip a sample. Normal speech needs no copy.
+pub fn adjusted(pcm: [f32]) -> Vec<f32> {
+    let step = RATE / 2
+    let floor: f32 = 1.0 / 1024.0
+    let gains: Vec<f32> = []
+    let prev: f32 = 0.0
+    let count = (pcm.len() + step - 1) / step
+    for i in 0..count + 1 {
+        let start = std.num.min(i * step, pcm.len())
+        let end = std.num.min(start + step, pcm.len())
+        let peak: f32 = 0.0
+        for x in pcm[start..end] {
+            peak = std.num.max(peak, x.abs())
+            if peak >= 0.0625 { break }
+        }
+        let level = std.num.max(peak, prev)
+        gains.push(if level >= 0.0625 { 1.0 } else { 0.25 / std.num.max(level, floor) })
+        // With only room noise at the start, use the next block to set
+        // the initial level. A ramp down from maximum gain can mask speech.
+        if i == 1 && prev <= floor { gains[0] = gains[1] }
+        prev = peak
+    }
+    // Leave a single quiet gap between loud words alone.
+    for i in 0..gains.len() {
+        if (i == 0 || gains[i - 1] == 1.0) && (i + 1 == gains.len() || gains[i + 1] == 1.0) {
+            gains[i] = 1.0
+        }
+    }
+    let out: Vec<f32> = []
+    for i in 0..count {
+        if gains[i] == 1.0 && gains[i + 1] == 1.0 { continue }
+        if out.is_empty() { out = pcm.to_vec() }
+        let slope = (gains[i + 1] - gains[i]) / step.to_f32()
+        let offset = i * step
+        for j in 0..std.num.min(step, pcm.len() - offset) {
+            out[offset + j] *= gains[i] + slope * j.to_f32()
+        }
+    }
+    out
+}
+
+priv fn quiet_cut(pcm: [f32], center: u64, radius: u64) -> u64 {
+    // Minimize energy in a 240 ms interval within the search radius.
+    // Each 20 ms block contributes to twelve consecutive candidates.
+    let first = center - radius - 6 * HOP
+    let ring: [f64; 12] = [0.0; 12]
+    let sum: f64 = 0.0
+    let best = std.f64.MAX
+    let cut = center
+    for block in 0..(2 * radius / HOP + 12) {
+        let start = first + block * HOP
+        let energy: f64 = 0.0
+        for sample in pcm[start..start + HOP] {
+            let x = sample.to_f64()
+            energy += x * x
+        }
+        let slot = block % 12
+        sum += energy - ring[slot]
+        ring[slot] = energy
+        if block < 11 { continue }
+        let point = start - 5 * HOP
+        let closer = (point.to_i64() - center.to_i64()).abs() < (cut.to_i64() - center.to_i64()).abs()
+        if sum < best || (sum == best && closer) { best = sum; cut = point }
+    }
+    cut
+}
+
+/// Divide the recording near pauses. The caller chooses a count whose
+/// even cuts fit the limit. The limit and search radius are in samples.
+pub fn split(pcm: [f32], count: u64, stop: std.sync.Atomic<u32>, limit: u64 = std.u64.MAX, search: u64 = SEARCH)
+    -> Vec<(u64, u64)> fails { transcribe.Error } {
+    let out: Vec<(u64, u64)> = []
+    if count == 0 { return out }
+    let span = pcm.len() / count
+    let radius = if span < 5 * RATE { 0u64 } else {
+        // Share the slack between adjacent cuts. Allow a hop for rounding
+        // the centers and keep their 240 ms listening windows disjoint.
+        let slack = limit - std.num.min(limit, span + HOP)
+        let room = std.num.min(slack, span - 12 * HOP)
+        std.num.min(search / HOP, room / (2 * HOP)) * HOP
+    }
+    let start: u64 = 0
+    for i in 0..count {
+        transcribe.check_cancelled(stop)?
+        let center = (i + 1) * pcm.len() / count
+        let end = if i + 1 == count || radius == 0 { center } else {
+            quiet_cut(pcm, center / HOP * HOP, radius)
+        }
+        if audible(pcm[start..end]) { out.push((start, end)) }
+        start = end
+    }
+    out
+}
