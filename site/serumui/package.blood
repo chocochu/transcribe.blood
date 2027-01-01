@@ -1,0 +1,10 @@
+/// SerumUI's data grid, copied from https://github.com/rishabhx29/serumui at f3f95c4 (MIT) and
+/// changed here. The comment at the top of data_grid.blood lists the changes.
+Package {
+    name: "serumui"
+    caps: []
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.tokens", source: .Blood }
+    ]
+}

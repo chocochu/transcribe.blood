@@ -1,5 +1,5 @@
-/// The downloadable TSV is also the input to the static HTML. One row per engine,
-/// grouped by test and model. The client only changes which results are visible.
+/// The page with every benchmark result, made from the TSV that visitors can download. The table on
+/// /benchmarks/ reads the same file: see `grid/rows.blood`.
 namespace pages
 
 priv const BENCHMARKS_TABLE: str = "../bench/results/benchmarks.tsv"
@@ -45,37 +45,6 @@ priv fn benchmark_data(input: str) -> Vec<Benchmark> {
     rows
 }
 
-priv fn figure(mut v: web.View<()>, key: str, value: str, unit: str) {
-    if value.is_empty() { return }
-    v.span { v =>
-        v.attr("data-stat", key)
-        v.text("$value$unit")
-    }
-}
-
-priv fn result_cell(mut v: web.View<()>, r: Benchmark, archive: bool) {
-    v.el("td") { v =>
-        v.attr("data-engine", r.engine)
-        v.attr("data-version", r.version)
-        if archive && r.engine == "transcribe.blood" {
-            v.el("small", web.Attrs { class: "revision" }) { v => v.text(r.version) }
-        }
-        let unit = r.unit
-        figure(mut v, "speed", r.speed, "×")
-        figure(mut v, "wait", r.wait, " ms")
-        figure(mut v, "error", r.error_rate, "% $unit")
-        figure(mut v, "memory", r.peak, " MiB")
-        figure(mut v, "time", r.elapsed, " s total")
-        figure(mut v, "errors", r.errors, " errors")
-        figure(mut v, "empty", r.empty, " empty")
-        figure(mut v, "median", r.median, " ms median")
-        figure(mut v, "p95", r.p95, " ms p95")
-        figure(mut v, "preview", r.preview, " ms to preview")
-        figure(mut v, "edits", r.edits, " edits / 100")
-        figure(mut v, "mode", r.mode, "")
-    }
-}
-
 priv fn timing_label(r: Benchmark) -> str {
     if !r.wait.is_empty() { return "Live dictation" }
     if !r.peak.is_empty() { return "Fresh process" }
@@ -86,45 +55,7 @@ priv fn timing_label(r: Benchmark) -> str {
     }
 }
 
-/// A missing engine gets a cell of its own. Never shift the following columns left.
-priv fn result_row(mut v: web.View<()>, rows: [Benchmark], archive: bool) {
-    let model = rows[0].model
-    let backend = if model.starts_with("TinyASR") { "CPU" }
-        else if model == "Cohere 2 Nano" { "Metal · blood-stt on CPU" }
-        else if model.contains("ACFT") { "FUTO · Metal" }
-        else { "Metal" }
-    v.el("tr") { v =>
-        v.attr("data-model", model)
-        v.attr("data-clock", timing_label(rows[0]))
-        v.el("th") { v =>
-            v.attr("scope", "row")
-            v.text(model)
-            v.el("small") { v => v.text(backend) }
-            let references = rows[0].references
-            if !references.is_empty() {
-                let units = match rows[0].unit {
-                    "CER" => "characters"
-                    "MER" => "mixed units"
-                    _ => "words"
-                }
-                v.el("small", web.Attrs { class: "reference" }) { v => v.text("$references reference $units") }
-            }
-        }
-        let col: u64 = 0
-        for engine in ["transcribe.blood", "blood-stt", "whisper.blood", "whisper.cpp", "transcribe.cpp"] {
-            if archive && engine != "transcribe.blood" && engine != "transcribe.cpp" { continue }
-            if col < rows.len() && rows[col].engine == engine {
-                result_cell(mut v, rows[col], archive)
-                col += 1
-            } else {
-                v.el("td", web.Attrs { class: "missing", label: "No comparable run" }) { v => v.text("—") }
-            }
-        }
-        assert col == rows.len()
-    }
-}
-
-/// Link to the corpus itself from the table, and to the exact input files in the method.
+/// The corpora themselves. `test_source` leads to the exact input files.
 priv const LIBRISPEECH: str = "https://www.openslr.org/12/"
 priv const FLEURS: str = "https://huggingface.co/datasets/google/fleurs"
 priv const WHISPERED_AUDIO: str = "https://huggingface.co/datasets/Malfaro43/whisperedAudio-benchmark"
@@ -167,7 +98,6 @@ priv fn test_source(key: str) -> (str, str) {
     ("Dataset files at the tested revision", url)
 }
 
-
 /// Each group describes a single clock, sample and scoring method.
 priv fn test_info(key: str) -> (str, str, str, str) {
     let paired = "143 [Expresso](https://speechbot.github.io/expresso/) and 21 [EARS](https://github.com/facebookresearch/ears_dataset) sentences, each recorded twice. We timed a single pass from sending a WAV path to receiving the transcript, after two warm-ups. Each delivery has 1,944 reference words. Empty transcripts count toward word error."
@@ -208,134 +138,132 @@ priv fn test_info(key: str) -> (str, str, str, str) {
     }
 }
 
-priv fn test_rows(mut v: web.View<()>, rows: [Benchmark], archive: bool) {
+priv fn backend(model: str) -> str {
+    if model.starts_with("TinyASR") { "CPU" }
+        else if model == "Cohere 2 Nano" { "Metal · blood-stt on CPU" }
+        else if model.contains("ACFT") { "FUTO · Metal" }
+        else { "Metal" }
+}
+
+/// What a result is ranked by: speed, or else the wait, or else the error rate.
+priv fn score(r: Benchmark) -> f64 {
+    let speed = std.num.parse_f64(r.speed) catch { _ => 0.0 }
+    if speed > 0.0 { return speed }
+    0.0 - (std.num.parse_f64(if r.wait.is_empty() { r.error_rate } else { r.wait }) catch { _ => 0.0 })
+}
+
+/// One engine's measurements in a table cell: the one it is ranked by, and the others under it.
+priv fn result_cell(r: Benchmark, best: bool) -> str {
+    let unit = r.unit
+    let parts: Vec<str> = []
+    for (value, after) in [
+        (r.speed.clone(), "×"), (r.wait.clone(), " ms"), (r.error_rate.clone(), "% $unit"), (r.peak.clone(), " MiB"), (r.elapsed.clone(), " s total"),
+        (r.errors.clone(), " errors"), (r.empty.clone(), " empty"), (r.median.clone(), " ms median"), (r.p95.clone(), " ms p95"),
+        (r.preview.clone(), " ms to preview"), (r.edits.clone(), " edits / 100"), (r.mode.clone(), ""),
+    ] {
+        if !value.is_empty() { parts.push("$value$after") }
+    }
+    let first = parts[0].clone()
+    let out = if best { "**$first**" } else { first }
+    for i in 1..parts.len() { out.push("<small>${parts[i]}</small>") }
+    out
+}
+
+/// A heading, how the test was done, and a table with a column for each engine that took part.
+priv fn push_test(mut out: str, rows: [Benchmark], archive: bool) {
     let key = rows[0].sample_id
     let (dataset, name, sample, method) = test_info(key)
-    let url = corpus_url(dataset)
-    assert !url.is_empty()
-    let clock = if key == "en100" { "Single pass · TinyASR only" } else { timing_label(rows[0]) }
+    let corpus = corpus_url(dataset)
+    assert !corpus.is_empty()
     let id = match key {
         "files5" => "english-files"
         "live" => "tinyasr-live"
         _ => "test-$key"
     }
-    v.el("tbody", web.Attrs { id }) { v =>
-        v.attr("data-test", key)
-        v.attr("data-dataset", dataset)
-        v.el("tr", web.Attrs { class: "test-heading" }) { v =>
-            v.el("th") { v =>
-                v.attr("scope", "rowgroup")
-                v.attr("colspan", if archive { "3" } else { "6" })
-                v.el("details") { v =>
-                    v.el("summary") { v =>
-                        v.el("strong") { v =>
-                            v.link(url, web.Attrs { class: "corpus" }) { v => v.text(dataset) }
-                            v.text(" · $name")
-                        }
-                        v.span { v => v.text(sample) }
-                        v.el("small") { v => v.text(clock) }
-                    }
-                    v.p { v =>
-                        View.rich(mut v, method)
-                        let (label, link) = test_source(key)
-                        if !link.is_empty() {
-                            v.text(" ")
-                            v.link(link) { v => v.text(label) }
-                        }
-                    }
-                }
+    let clock = if key == "en100" { "Single pass · TinyASR only" } else { timing_label(rows[0]) }
+    out.push("${if archive { "###" } else { "##" }} $dataset · $name [#$id]\n\n$sample · $clock\n\n$method [$dataset]($corpus)")
+    let (label, source) = test_source(key)
+    if !source.is_empty() { out.push(" · [$label]($source)") }
+    out.push("\n\n| Model |")
+
+    let engines: Vec<str> = []
+    for engine in ["transcribe.blood", "blood-stt", "whisper.blood", "whisper.cpp", "transcribe.cpp"] {
+        for r in rows {
+            if r.engine != engine { continue }
+            engines.push(engine.clone())
+            // The archive has several builds of transcribe.blood in one column.
+            out.push(if archive && engine == "transcribe.blood" { " $engine |" } else { " $engine <small>${r.version}</small> |" })
+            break
+        }
+    }
+    out.push("\n| --- |")
+    for _ in engines { out.push(" --- |") }
+    out.push("\n")
+
+    let i: u64 = 0
+    while i < rows.len() {
+        let model = rows[i].model
+        let end = i + 1
+        while end < rows.len() && rows[end].model == model { end += 1 }
+        let top = score(rows[i])
+        for r in rows[i..end] { top = std.num.max(top, score(r)) }
+        out.push("| $model <small>${backend(model)}</small>")
+        if !rows[i].references.is_empty() {
+            let units = match rows[i].unit {
+                "CER" => "characters"
+                "MER" => "mixed units"
+                _ => "words"
+            }
+            out.push("<small>${rows[i].references} reference $units</small>")
+        }
+        out.push(" |")
+        let col = i
+        for engine in engines {
+            if col < end && rows[col].engine == engine {
+                // Two waits closer than the clock can tell apart are equally good.
+                let close = if rows[col].wait.is_empty() { 0.0 } else { 1.0 }
+                out.push(" ${result_cell(rows[col], end - i > 1 && top - score(rows[col]) <= close)}")
+                if archive && engine == "transcribe.blood" { out.push("<small>${rows[col].version}</small>") }
+                out.push(" |")
+                col += 1
+            } else {
+                out.push(" — |")
             }
         }
-        let i: u64 = 0
-        while i < rows.len() {
-            let end = i + 1
-            while end < rows.len() && rows[end].model == rows[i].model { end += 1 }
-            result_row(mut v, rows[i..end], archive)
-            i = end
-        }
+        // Rows come in the order of the engines above, so each one has found its column.
+        assert col == end
+        out.push("\n")
+        i = end
+    }
+    out.push("\n")
+}
+
+priv fn push_tests(mut out: str, rows: [Benchmark], archive: bool) {
+    let i: u64 = 0
+    while i < rows.len() {
+        let end = i + 1
+        while end < rows.len() && rows[end].sample_id == rows[i].sample_id { end += 1 }
+        if (rows[i].version != rows[0].version) == archive { push_test(mut out, rows[i..end], archive) }
+        i = end
     }
 }
 
-priv fn results_table(mut v: web.View<()>, rows: [Benchmark], archive: bool) {
-    let release = rows[0].version
-    let label = if archive { "Earlier Qwen3-ASR and Parakeet Unified results" } else { "Speech recognition engines compared with transcribe.blood $release" }
-    v.el("table", web.Attrs { class: "results", label }) { v =>
-        v.el("thead") { v =>
-            v.el("tr") { v =>
-                column_heading(mut v, "Model", "Backend")
-                column_heading(mut v, "transcribe.blood", if archive { "Earlier builds" } else { release })
-                if !archive {
-                    column_heading(mut v, "blood-stt", STT_VERSION)
-                    column_heading(mut v, "whisper.blood", WB_VERSION)
-                    column_heading(mut v, "whisper.cpp", "v1.9.6")
-                }
-                column_heading(mut v, "transcribe.cpp", "v0.6.0")
-            }
-        }
-        let i: u64 = 0
-        while i < rows.len() {
-            let end = i + 1
-            while end < rows.len() && rows[end].sample_id == rows[i].sample_id { end += 1 }
-            if (rows[i].version != rows[0].version) == archive {
-                test_rows(mut v, rows[i..end], archive)
-            }
-            i = end
-        }
-    }
-}
+pub fn results_page(rows: [Benchmark]) -> str {
+    let out = """
+---
+title: All results
+description: Every benchmark result of transcribe.blood next to blood-stt, whisper.blood, whisper.cpp and transcribe.cpp, with the recordings and method of each test.
+searchTitle: All benchmark results | transcribe.blood
+full: true
+icon: list
+---
 
-priv fn benchmark_browser(mut v: web.View<()>, links: Links, rows: [Benchmark]) {
-    v.div(web.Attrs { class: "bench-heading" }) { v =>
-        v.div { v =>
-            v.h1 { v => v.text("Benchmarks") }
-            para(mut v, "Apple M4 Pro · 48 GB · macOS 27.3")
-        }
-        v.nav(web.Attrs { label: "Benchmark resources" }) { v =>
-            View.rich(mut v, "[Test setup](#file-method) [Trial data](#trials) [Changes in v$VERSION](${links.upgrade})")
-        }
-    }
-    v.section(web.Attrs { id: "compare", label: "Compare speech recognition engines" }) { v =>
-        v.div(web.Attrs { class: "bench-toolbar" }) { v =>
-            v.attr("hidden", "")
-            v.div(web.Attrs { class: "measure-switch", role: "group", label: "Measurement" }) { v =>
-                for (value, title) in [("all", "Overview"), ("speed", "Speed"), ("error", "Error rate"), ("memory", "Peak memory"), ("wait", "Live wait")] {
-                    v.el("button") { v =>
-                        v.attr("data-measure", value)
-                        v.text(title)
-                    }
-                }
-            }
-            v.el("button", web.Attrs { id: "build-switch" }) { v =>
-                v.text("Earlier builds")
-            }
-            v.div(web.Attrs { class: "bench-filters" }) { v =>
-                for (key, title) in [("model", "Model"), ("dataset", "Dataset"), ("engine", "Compare with")] {
-                    let id = "filter-$key"
-                    v.el("select", web.Attrs { id, label: title }) { v => }
-                }
-                v.el("button", web.Attrs { class: "reset" }) { v => v.text("Reset") }
-                v.span(web.Attrs { class: "result-count", role: "status" }) { v => }
-            }
-        }
-        v.div(web.Attrs { class: "bench-key", id: "memory" }) { v =>
-            v.p { v => v.text("Speed × real time · WER = word error rate · — no comparable run") }
-            v.link(links.summary) { v =>
-                v.attr("download", "benchmarks.tsv")
-                v.text("Download TSV ↓")
-            }
-        }
-        v.div(web.Attrs { id: "current-results" }) { v =>
-            results_table(mut v, rows, false)
-        }
-        v.div(web.Attrs { id: "archive" }) { v =>
-            v.h2 { v => v.text("Earlier builds") }
-            para(mut v, "Qwen3-ASR and Parakeet Unified ran on the same M4 Pro with Q8_0 weights. Each row identifies the transcribe.blood build. [Trial notes and data](#earlier)")
-            results_table(mut v, rows, true)
-        }
-        v.p(web.Attrs { class: "no-results" }) { v =>
-            v.attr("hidden", "")
-            v.text("No comparable measurements for these filters.")
-            v.el("button", web.Attrs { class: "reset" }) { v => v.text("Show all results") }
-        }
-    }
+Every result behind the [benchmark table](/benchmarks/), by test, on an Apple M4 Pro with 48 GB and macOS 27.3. Speed is × real time, and the best result of each model is in bold. WER is word error rate. A dash means we have no comparable run. [Test setup](/benchmarks/#file-method) · [Download the results (TSV)](/data/benchmarks.tsv)
+
+
+"""
+    push_tests(mut out, rows, false)
+    out.push("## Earlier builds [#archive]\n\nQwen3-ASR and Parakeet Unified ran on the same M4 Pro with Q8_0 weights. Each result names the transcribe.blood build. [Trial notes and data](/benchmarks/earlier/)\n\n")
+    push_tests(mut out, rows, true)
+    out
 }

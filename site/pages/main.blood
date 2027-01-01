@@ -1,96 +1,61 @@
-/// Builds the site: `pages OUT_DIR [ORIGIN] [BASE_PATH]`. The origin, such as https://example.com,
-/// turns on canonical links, the share image and the sitemap.
+/// The website of transcribe.blood, a Bloody site. Run through build.sh and dev.sh. The pages are in
+/// content/, except the home page (home.blood) and the one with all results (results.blood).
 namespace pages
 
-priv fn add_missing(mut site: web.build.Site, links: Links) {
-    add_page(mut site, "/404.html", links, "", "Not found | transcribe.blood", "This page doesn’t exist.", [], true, { v =>
-        v.section(web.Attrs { class: "lede" }) { v =>
-            v.div(web.Attrs { class: "wrap" }) { v =>
-                v.h1 { v => v.text("Nothing to hear here") }
-                v.p(web.Attrs { class: "lead" }) { v => v.text("This page doesn’t exist.") }
-                v.p(web.Attrs { class: "actions" }) { v =>
-                    button(mut v, links.home, "Back to the start", false)
-                }
-            }
-        }
+priv const VERSION: str = "0.4.0"
+priv const REPOSITORY: str = "https://github.com/chocochu/transcribe.blood"
+priv const ABOUT: str = "Run Qwen3-ASR, Parakeet, Cohere Transcribe 2, Whisper and TinyASR locally on Apple Silicon. An MIT-licensed speech recognition engine for live dictation and file transcription."
+
+priv const LOGO: str = r##"<svg width="22" height="22" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#e81728"/><g fill="#0a080a"><rect x="9" y="26" width="8" height="12" rx="4"/><rect x="41" y="12" width="8" height="12" rx="4"/><rect x="41" y="26" width="8" height="12" rx="4"/><rect x="41" y="40" width="8" height="12" rx="4"/><rect x="51" y="26" width="8" height="12" rx="4"/></g><g fill="#fff"><rect x="20" y="19" width="8" height="12" rx="4"/><rect x="20" y="33" width="8" height="12" rx="4"/><rect x="30" y="12" width="8" height="12" rx="4"/><rect x="30" y="26" width="8" height="12" rx="4"/><rect x="30" y="40" width="8" height="12" rx="4"/></g></svg>"##
+
+priv fn site(rows: [Benchmark]) -> bloody.Site {
+    let theme = bloody.ui.with(bloody.ui.Options {
+        sans: bloody.ui.Face { name: "Special Gothic", file: "/fonts/special-gothic.woff2" }
+        radius: .Small
     })
+    theme.script.push(bloody.ui.in_place(TABLE_SCRIPT))
+    bloody.Site {
+        title: "transcribe.blood"
+        title_template: "%s | transcribe.blood"
+        description: ABOUT.clone()
+        theme
+        content: "content"
+        base_url: ""
+        trailing_slash: true
+        image: "/share.png"
+        image_alt: "transcribe.blood. Speech to text, right on your Mac. An English transcript follows the shape of the audio waveform."
+        cards: bloody.Cards { on: false }
+        logo: LOGO.clone()
+        favicon: ["/favicon.svg"]
+        github: REPOSITORY.clone()
+        links: [
+            bloody.Link { text: "CLI", url: "/cli", on: .Home }
+            bloody.Link { text: "Benchmarks", url: "/benchmarks", on: .Home }
+            bloody.Link { text: "Install", url: "/install", button: true, on: .Home }
+        ]
+        footer_html: "<a href=\"/licenses/transcribe.blood-LICENSE.txt\">MIT licensed</a>. Built with <a href=\"https://blood-lang.org/\">Blood</a>, <a href=\"https://bloodydocs.com/\">Bloody</a> and <a href=\"https://serumui.pages.dev/\">SerumUI</a>. <a href=\"/credits/\">Credits and licenses</a>"
+        style: STYLE.clone()
+        vars: [bloody.Attr { name: "speed", value: speed_rows(rows) }]
+        components: [bloody.Component { name: "benchmarks", render: benchmark_table, markdown: .Some(benchmark_link) }]
+        files: [bloody.File { path: "benchmarks/results.md", text: results_page(rows) }]
+        routes: [bloody.Route {
+            url: "/"
+            search_title: "transcribe.blood | Fast local speech to text for Mac"
+            description: ABOUT.clone()
+            render: home
+            markdown: .Some(home_text)
+        }]
+    }
 }
 
-priv fn build() needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError, std.Malformed } {
-    let args = std.os.args()
-    let out = args.get_cloned(0) ?? "dist"
-    let base = web.build.trim_trailing_slash(args.get_cloned(2) ?? "")
-    let site = if base.is_empty() { web.build.Site.new(out) } else { web.build.Site.for_subpath(out, base) }
-    site.origin = web.build.trim_trailing_slash(args.get_cloned(1) ?? "")
-    site.public_dir = "public"
-    site.clean = true
-    site.tap_file = "vendor/blood-tap.min.js"
-    site.runtime_file = "vendor/blood-boot.min.js"
-    site.emit_manifest = true
-    site.manifest_path = "target/build-manifest.json"
-
-    let links = Links {
-        home: site.url("/")
-        install: site.url("/install/")
-        cli: site.url("/cli/")
-        benchmarks: site.url("/benchmarks/")
-        upgrade: site.url("/benchmarks/$VERSION/")
-        old_files: site.add_asset("files-0.3.0.tsv", "../bench/results/files-0.3.0.tsv")?
-        paired_live: site.add_asset("paired-live.tsv", "../bench/results/paired-live.tsv")?
-        english_files: site.add_asset("files-$VERSION.tsv", "../bench/results/files-$VERSION.tsv")?
-        acft_files: site.add_asset("files-acft-$VERSION.tsv", "../bench/results/files-acft-$VERSION.tsv")?
-        french_live: site.add_asset("live-$VERSION.tsv", "../bench/results/live-$VERSION.tsv")?
-        paired_speech: site.add_asset("whisperedAudio-$VERSION.tsv", "../bench/results/whisperedAudio-$VERSION.tsv")?
-        fleurs: site.add_asset("fleurs-$VERSION.tsv", "../bench/results/fleurs-$VERSION.tsv")?
-        summary: site.add_asset("benchmarks.tsv", BENCHMARKS_TABLE)?
-        filters: site.add_asset("benchmarks.js", "pages/benchmarks.js")?
-        base_trials: site.add_asset("qwen-live.tsv", "../bench/tools/latency/dictation/qwen-live.tsv")?
-        live_trials: site.add_asset("dictation-$BUILD_ID.tsv", "../bench/results/rc-live.tsv")?
-        file_trials: site.add_asset("transcription-$BUILD_ID.tsv", "../bench/results/rc-api.tsv")?
-        file_totals: site.add_asset("file-totals-$BUILD_ID.tsv", "../bench/results/rc-full.tsv")?
-        checkpoint_trials: site.add_asset("checkpoints-$BUILD_ID.tsv", "../bench/results/rc-checkpoints.tsv")?
-        parakeet_trials: site.add_asset("parakeet-$PARAKEET_BUILD.tsv", "../bench/results/parakeet-57fe6d9.tsv")?
-        cohere_whisper_trials: site.add_asset("cohere-whisper-$COHERE_WHISPER_BUILD.tsv", "../bench/results/cohere-whisper-8fb9f66.tsv")?
-        whisper_trials: site.add_asset("whisper-$WHISPER_BUILD.tsv", "../bench/results/whisper-0eb0d1e.tsv")?
-        css: site.add_asset("styles.css", "styles.css")?
-        wasm: site.add_asset("replay.wasm", "target/replay.wasm")?
-        audio: site.add_asset("blood-audio.js", "vendor/blood-audio.min.js")?
-        web_license: site.add_asset("blood-web-LICENSE.txt", "vendor/LICENSE")?
-        design_license: site.add_asset("llama.blood-LICENSE.txt", "vendor/llama.blood-LICENSE")?
-        font_license: site.url("/fonts/OFL.txt")
-        license: site.add_asset("transcribe.blood-LICENSE.txt", "../LICENSE")?
-        english: site.url("/voices/english.mp3")
-        icon: site.url("/favicon.svg")
-        font_display: site.url("/fonts/special-gothic-expanded-one.woff2")
-        font_text: site.url("/fonts/special-gothic.woff2")
-        share: site.url("/share.png")
-        origin: site.origin.clone()
+pub fn main() -> u8 needs { bloody.System } {
+    let input = std.sys.Fs.read_text(BENCHMARKS_TABLE) catch { _ => "" }
+    if input.is_empty() {
+        std.sys.Stdio.eprintln("site: cannot read $BENCHMARKS_TABLE. Run this from site/.")
+        return 1
     }
-    let rows = benchmark_data(std.sys.Fs.read_text(BENCHMARKS_TABLE)?)
-    add_home(mut site, links, rows)
-    add_install(mut site, links)
-    add_cli(mut site, links)
-    add_benchmarks(mut site, links, rows)
-    add_upgrade(mut site, links)
-    add_missing(mut site, links)
-    let report = site.build()?
-    std.sys.Stdio.write_out(report.format_table())?
-}
-
-pub fn main() -> u8 {
-    provide { std.sys.Host } {
-        try {
-            build()?
-            0
-        } catch {
-            std.Malformed { .. } => {
-                std.sys.Stdio.eprintln("site: $BENCHMARKS_TABLE must be UTF-8")
-                1
-            }
-            std.sys.IoError { path, kind } => {
-                std.sys.Stdio.eprintln("site: $path: ${kind.message()}")
-                1
-            }
-        }
-    }
+    let whole = site(benchmark_data(input))
+    // Set for a published build. Without it there are no canonical addresses and no sitemap.
+    whole.origin = std.sys.Env.var("SITE_ORIGIN") ?? ""
+    bloody.run(whole)
 }

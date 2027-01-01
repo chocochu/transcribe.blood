@@ -3,22 +3,26 @@
   "git": { "deploymentEnabled": { "**": false, "main": true } },
   "installCommand": "",
   "buildCommand": "bash site/vercel.sh",
-  "outputDirectory": "site/dist",
-  "trailingSlash": true,
+  "outputDirectory": "site/out",
   "headers": [
     {
       "source": "/(.*)",
       "headers": [
         { "key": "X-Content-Type-Options", "value": "nosniff" },
         { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" },
-        { "key": "X-Frame-Options", "value": "DENY" }
+        { "key": "X-Frame-Options", "value": "SAMEORIGIN" }
       ]
     },
     {
       "source": "/assets/(.*)",
+      "has": [{ "type": "query", "key": "v" }],
       "headers": [
         { "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }
       ]
+    },
+    {
+      "source": "/(.*)\\.md",
+      "headers": [{ "key": "Content-Type", "value": "text/markdown; charset=utf-8" }]
     },
     {
       "source": "/install.sh",

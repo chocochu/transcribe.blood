@@ -1,0 +1,128 @@
+/// Two things the browser host of Blood 0.0.26 leaves out of a frame. It draws every run of text
+/// on one line, squeezed into its box, though layout made room for the lines it wraps to. And it
+/// receives symbols, such as the tick of a checkbox, but draws none of them. Both are put right
+/// here, in the runs the host reads: wrapped text becomes one run for each line, and a symbol
+/// becomes a run that holds its name, which `frame.html` draws as a shape.
+namespace preview
+
+/// The line height and the letter width that `ui.OutlineText` gives 13 point text. `ui.web` lays
+/// text out with these, so lines are broken where layout counted on.
+const LINE: f32 = 16.0
+const ADVANCE: f32 = 7.0
+/// Text sizes count in these parts of a point.
+const PARTS: f32 = 64.0
+
+/// Corrects the runs of the frame that `h` announces.
+fn finish_runs(mut s: ui.web.Surface<Msg>, h: ui.web.FrameHeader) -> ui.web.FrameHeader {
+    let out = Vec.with_capacity<ui.engine.TextRun>(s.runs.len() + s.shell.core.fb.icons.len())
+    let spliced = s.shell.core.fb.text.len() > 0
+    let text = if spliced { s.shell.core.fb.text.view_of() } else { s.win.slab.v.decl.bytes.view_of() }
+    // Sizes are made even, because an odd one marks a symbol.
+    for run in s.runs { push_lines(ui.engine.TextRun { size_milli: run.size_milli & 0xFFFEu16, ..run }, text, mut out) }
+    for i in 0..s.shell.core.fb.icons.len() {
+        let icon = s.shell.core.fb.icons[i]
+        if (icon.kind & ui.engine.ICON_KIND_MASK) != ui.engine.ICON_SYMBOL { continue }
+        out.push(symbol_run(icon, mut s.shell.core.fb.clips))
+    }
+    s.runs = move out
+    ui.web.FrameHeader { runs: s.runs.len().to_u32(), clips: s.shell.core.fb.clips.len().to_u32(), ..h }
+}
+
+/// Adds `run` to `out`, as one run for each line it takes up.
+fn push_lines(run: ui.engine.TextRun, text: [u8], mut out: Vec<ui.engine.TextRun>) {
+    let at = std.simd.f32x4.to_array(run.rect)
+    let scale = run.size_milli.to_f32() / PARTS / 13.0 * zoom_of(run)
+    let line = LINE * scale
+    let from = run.byte_off.to_u64()
+    let to = from + run.byte_len.to_u64()
+    // A box as wide as its text may come out a hair narrower.
+    let fit = (at[2] / (ADVANCE * scale) + 0.05).to_u64()
+    if at[3] < line * 1.5 || fit == 0 || to > text.len() {
+        out.push(run)
+        return
+    }
+    let first = out.len()
+    let start = from
+    // Letters since `start`, and since the last space, at which the line can be broken.
+    let letters: u64 = 0
+    let space: Option<u64> = .None
+    let after: u64 = 0
+    for i in from..to {
+        let c = text[i]
+        if c == '\n' {
+            out.push(ui.engine.TextRun { byte_off: start.to_u32(), byte_len: (i - start).to_u32(), ..run })
+            start = i + 1
+            letters = 0
+            space = .None
+            after = 0
+            continue
+        }
+        if (c & 0xC0u8) == 0x80u8 { continue }
+        if letters >= fit {
+            let end = if c == ' ' { i } else { space.unwrap_or(i) }
+            out.push(ui.engine.TextRun { byte_off: start.to_u32(), byte_len: (end - start).to_u32(), ..run })
+            letters = if c == ' ' || space is .None { 0 } else { after }
+            start = if c == ' ' || space is .Some(_) { end + 1 } else { end }
+            space = .None
+            after = 0
+            if c == ' ' { continue }
+        }
+        letters += 1
+        after += 1
+        if c == ' ' {
+            space = .Some(i)
+            after = 0
+        }
+    }
+    out.push(ui.engine.TextRun { byte_off: start.to_u32(), byte_len: (to - start).to_u32(), ..run })
+    let lines = out.len() - first
+    let top = at[1] + (at[3] - line * lines.to_f32()) / 2.0
+    for n in 0..lines {
+        out[first + n].rect = std.simd.f32x4.from_array([at[0], top + line * n.to_f32(), at[2], line])
+    }
+}
+
+/// How much larger than its size `run` is drawn: a layer that opens may grow into place.
+fn zoom_of(run: ui.engine.TextRun) -> f32 {
+    let both = ui.engine.RUN_CLIP_INDEX | ui.engine.RUN_BANDED
+    let zoom = std.simd.f32x4.to_array(run.clip)[2]
+    if (run.align & both) == both && zoom > 0.0 { zoom } else { 1.0 }
+}
+
+/// The run that stands for the symbol `icon`: its name, centered in its box. The odd
+/// size tells `frame.html` that this is no text.
+fn symbol_run(icon: ui.engine.IconRun, mut clips: Vec<ui.engine.ClipRect>) -> ui.engine.TextRun {
+    let band = ((icon.kind & ui.engine.ICON_BAND_LO_MASK) >> 2) | (icon.weight & ui.engine.ICON_BAND_HI_MASK)
+    let size = if icon.size_milli > 0 { icon.size_milli } else { (std.simd.f32x4.to_array(icon.rect)[3] * PARTS).to_u16() }
+    let align = 1u8 | (icon.kind & (ui.engine.ICON_CLIP_INDEX | ui.engine.ICON_OVERLAY))
+    let clip = icon.clip
+    if band > 0 {
+        // A run with a band names its clip by number, where a symbol may hold the clip itself.
+        let slot = if (icon.kind & ui.engine.ICON_CLIP_INDEX) != 0 {
+            std.simd.f32x4.to_array(icon.clip)[0]
+        } else {
+            std.f32.from_bits(clip_slot(icon.clip, mut clips))
+        }
+        align = align | ui.engine.RUN_CLIP_INDEX | ui.engine.RUN_BANDED
+        clip = std.simd.f32x4.from_array([slot, std.f32.from_bits(band.to_u32()), 0.0, 0.0])
+    }
+    ui.engine.TextRun {
+        rect: icon.rect, clip, byte_off: icon.byte_off, byte_len: icon.byte_len
+        size_milli: size | 1u16, face: ui.FACE_REGULAR, align, rgba: icon.rgba
+        shift: std.simd.f32x2.from_array([0.0, 0.0]), loose: 0.0, fade_y: 0.0
+    }
+}
+
+/// The number of the square clip `rect` in `clips`, where it is added if it is new.
+fn clip_slot(rect: simd<f32, 4>, mut clips: Vec<ui.engine.ClipRect>) -> u32 {
+    let want = std.simd.f32x4.to_array(rect)
+    if want == [0.0, 0.0, 0.0, 0.0] { return ui.engine.NO_CLIP }
+    let square = std.simd.f32x4.from_array([0.0, 0.0, 0.0, 0.0])
+    for i in 0..clips.len() {
+        let radii = std.simd.f32x4.to_array(clips[i].radii)
+        if std.simd.f32x4.to_array(clips[i].rect) == want && radii == [0.0, 0.0, 0.0, 0.0] { return i.to_u32() }
+    }
+    if clips.len() >= ui.engine.MAX_CLIPS { return ui.engine.NO_CLIP }
+    clips.push(ui.engine.ClipRect { rect, radii: square })
+    (clips.len() - 1).to_u32()
+}

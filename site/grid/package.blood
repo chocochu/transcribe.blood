@@ -1,0 +1,12 @@
+/// The benchmark table: SerumUI's data grid, compiled to WebAssembly and drawn in a frame on the
+/// benchmarks page.
+Package {
+    name: "preview"
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.tokens", source: .Blood }
+        Dep { name: "ui.web", source: .Blood }
+        Dep { name: "serumui", allow_ffi: true }
+    ]
+    ffi: Ffi { symbols: ["open_surface", "close_surface", "theme_surface", "step_surface", "edit_surface", "read_surface_*"] }
+}
