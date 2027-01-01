@@ -10,15 +10,16 @@ pub fn add_upgrade(mut site: web.build.Site, links: Links) {
         links,
         links.upgrade,
         "From 0.3.0 to $PREVIEW | transcribe.blood",
-        "How transcribe.blood $PREVIEW changed transcription speed, word errors and memory use on an M4 Pro. Compare 13 models on the same audio.",
+        "How transcribe.blood $PREVIEW changed file speed, live dictation, word errors and memory use on an M4 Pro. Compare 13 models on the same audio.",
         [],
         false,
         { v =>
             guide(mut v, "From 0.3.0 to $PREVIEW",
                 "We compared the release and the $PREVIEW preview on one 48 GB Apple M4 Pro. Both used their default decoders. [Compare all five engines](${links.benchmarks})",
-                "[English files](#english-files) [Loaded models](#loaded-models) [Accuracy](#accuracy) [Memory](#memory) [Startup](#startup) [Trial data](#trials)",
+                "[English files](#english-files) [Live dictation](#live) [Loaded models](#loaded-models) [Accuracy](#accuracy) [Memory & startup](#memory) [Trial data](#trials)",
                 { v =>
                     upgrade_files(mut v)
+                    upgrade_live(mut v)
                     loaded_models(mut v)
                     upgrade_accuracy(mut v)
                     upgrade_resources(mut v)
@@ -112,6 +113,28 @@ priv fn upgrade_files(mut v: web.View<()>) {
     }
 }
 
+priv fn upgrade_live(mut v: web.View<()>) {
+    v.section(web.Attrs { id: "live" }) { v =>
+        v.h2 { v => v.text("Live dictation") }
+        para(mut v, "We replayed 12 French clips at speaking speed with TinyASR `fr-de`. Version $PREVIEW returned the final text sooner and made 94% fewer edits per 100 characters. Its first preview appeared later.")
+        pair_chart(mut v, "Median result", "French dictation", "TinyASR fr-de · 0.3.0 and $PREVIEW defaults", true, { v =>
+            pair_row(mut v, "Wait at the last sound", "4 clips", "101.7 ms", "44.2 ms")
+            pair_row(mut v, "Wait after 300 ms of silence", "Same 4 clips", "71.0 ms", "0.7 ms")
+            pair_row(mut v, "Wait at the natural ending", "12 full clips", "81.11 ms", "0.96 ms")
+            pair_row(mut v, "Preview edits", "Per 100 characters", "35.08", "2.09")
+            pair_row(mut v, "Word error rate", "374 reference words", "9.36%", "8.82%")
+            pair_row(mut v, "First preview", "From recording start", "1,640 ms", "1,671 ms")
+            pair_row(mut v, "Word appears", "From word end", "261 ms", "381 ms")
+            pair_row(mut v, "Text stops changing", "From word end", "341 ms", "411 ms")
+        })
+        note(mut v, "Two final transcripts changed. We counted 35 word errors in 0.3.0 and 33 in $PREVIEW. Each build repeated its own text across all three rounds.")
+        fold(mut v, "preview-timing", "Why the first preview can come later", { v =>
+            para(mut v, "TinyASR keeps completed sentences and waits for more context before showing some words. Of 344 words we could align across both versions, 30 stayed hidden until release in 0.3.0 and 2 in $PREVIEW. The median word appeared later, but the mean delay fell from 963 ms to 596 ms.")
+            note(mut v, "We alternated builds in a separate test from the five-engine comparison. Waits near 1 ms are close to the replay clock interval. [Timing method and all three rounds]($UPGRADE_REPORT#live-dictation)")
+        })
+    }
+}
+
 priv fn loaded_models(mut v: web.View<()>) {
     v.section(web.Attrs { id: "loaded-models" }) { v =>
         v.h2 { v => v.text("Loaded models") }
@@ -200,9 +223,9 @@ priv fn upgrade_resources(mut v: web.View<()>) {
 priv fn upgrade_method(mut v: web.View<()>, links: Links) {
     v.section(web.Attrs { id: "trials" }) { v =>
         v.h2 { v => v.text("Trial data") }
-        para(mut v, "We tested [0.3.0 · 8c5d7c9]($REPOSITORY/tree/8c5d7c91ee8b8f6937eede041bed8a878a152caa) and [$PREVIEW · fe13e85]($CURRENT_BUILD) on the same audio and weights. Select the transcribe.blood rows in each file.")
+        para(mut v, "We tested [0.3.0 · 8c5d7c9]($REPOSITORY/tree/8c5d7c91ee8b8f6937eede041bed8a878a152caa) and [$PREVIEW · fe13e85]($CURRENT_BUILD) on the same audio and weights. The live download includes 60 releases per version.")
         v.nav(web.Attrs { class: "data-links", label: "Version comparison data in TSV format" }) { v =>
-            View.rich(mut v, "[0.3.0 files](${links.old_files}) [$PREVIEW files](${links.english_files})")
+            View.rich(mut v, "[0.3.0 files](${links.old_files}) [$PREVIEW files](${links.english_files}) [Live replays](${links.paired_live})")
         }
         para(mut v, "The faster defaults can change words and punctuation. [Build the $PREVIEW preview](${links.install}#build) to try them. Use [--parity](${links.cli}#flags) for the earlier file decoder or `--live --parity` for earlier TinyASR dictation. The C API keeps its existing behavior.")
         note(mut v, "[Full version comparison]($UPGRADE_REPORT) · [Five-engine benchmarks](${links.benchmarks})")
