@@ -1,5 +1,7 @@
 # Benchmarks
 
+**[transcribe.blood 0.4.0 vs four other engines](results/offline-sprint.md)** · [0.3.0 to 0.4.0 improvements and trade-offs](results/0.4.0.md)
+
 Each file answers one question about a speech engine. They all take the same options and save the same kind of results.
 
 | File | Question |

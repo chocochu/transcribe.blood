@@ -512,6 +512,8 @@ We ran on a 14-core Apple M4 Pro with 48 GB of unified memory and macOS 27.3. We
 
 blood-stt’s [package](https://github.com/forktheseguys/blood-stt/blob/932a5d53b619edc09993bd147e1174ee33981d34/package.blood#L3) says 0.1.0. Only README text and artwork changed between the tag and the tested commit. whisper.blood uses [v2 in its README](https://github.com/Heman10x-NGU/whisper.blood/blob/9d2bb14a1a004902de43393d4eced2e2a5d3d0c3/README.md#L78-L94) and has no matching release tag. The version labels apply to these exact revisions.
 
+On Apple Silicon we enabled SDOT for blood-stt as in its [build script](https://github.com/forktheseguys/blood-stt/blob/932a5d53b619edc09993bd147e1174ee33981d34/build.sh#L16-L18) and linked Metal and Foundation for `bench.mac`. Local clients recorded preview times and served repeated requests against a loaded model. The file tables use the upstream benchmark entry points.
+
 ### Trial data
 
 - [318 full-file trials](files-0.4.0.tsv). Group by model, engine and round. Sum wall times for readers 1284, 1995 and 260, then take the median of those totals. For five files use the first three rounds and include 1320 and 2094. Divide total audio samples by 16,000 to get seconds. Sum errors and reference words per round before calculating WER. Footprint is in bytes.
