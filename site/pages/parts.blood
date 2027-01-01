@@ -1,11 +1,11 @@
 /// Page frame and the small helpers every page shares.
 namespace pages
 
-priv const VERSION: str = "0.3.0 alpha"
-priv const PREVIEW: str = "0.4.0"
+priv const VERSION: str = "0.4.0"
 /// The earlier release used for the original two-engine comparison.
 priv const MEASURED: str = "0.1.0 alpha"
 priv const REPOSITORY: str = "https://github.com/chocochu/transcribe.blood"
+priv const RELEASE_URL: str = "$REPOSITORY/releases/tag/v$VERSION"
 
 /// Addresses that depend on where the site is served from.
 pub struct Links {
@@ -243,7 +243,7 @@ pub fn add_page(
     let canonical = if !links.origin.is_empty() && !here.is_empty() { "${links.origin}$here" } else { "" }
     let upgrade = here == links.upgrade
     let is_bench = here == links.benchmarks || upgrade
-    let chart = if upgrade { "upgrade-$PREVIEW.png" } else { "whisper-base-en.png" }
+    let chart = if upgrade { "upgrade-$VERSION.png" } else { "whisper-base-en.png" }
     let social = if !links.origin.is_empty() && !here.is_empty() {
         web.Social {
             card: .LargeImage
@@ -252,9 +252,9 @@ pub fn add_page(
             image_width: 1200u32
             image_height: 630u32
             image_alt: if upgrade {
-                "On three English files, transcribe.blood $PREVIEW ran 4.35× as fast as 0.3.0 with Whisper base.en, 3.83× with small.en and 3.70× with TinyASR."
+                "On three English files, transcribe.blood $VERSION ran 4.35× as fast as 0.3.0 with Whisper base.en, 3.83× with small.en and 3.70× with TinyASR."
             } else if is_bench {
-                "Whisper base.en on an Apple M4 Pro. For 23 min 52 s of English, transcribe.blood $PREVIEW took 1.58 s, blood-stt $STT_VERSION took 1.99 s and whisper.blood $WB_VERSION took 2.32 s."
+                "Whisper base.en on an Apple M4 Pro. For 23 min 52 s of English, transcribe.blood $VERSION took 1.58 s, blood-stt $STT_VERSION took 1.99 s and whisper.blood $WB_VERSION took 2.32 s."
             } else {
                 "transcribe.blood. Speech to text, right on your Mac. An English transcript follows the shape of the audio waveform."
             }
@@ -282,8 +282,7 @@ pub fn add_page(
         v.link("#main", web.Attrs { class: "skip" }) { v => v.text("Skip to content") }
         v.header(web.Attrs { class: "top" }) { v =>
             v.div(web.Attrs { class: "wrap" }) { v =>
-                let version = if here == links.home || is_bench { "$PREVIEW preview" } else { VERSION }
-                let brand = "transcribe.blood $version"
+                let brand = "transcribe.blood $VERSION"
                 v.link(links.home, web.Attrs { class: "name", label: brand }) { v =>
                     v.el("img") { v =>
                         v.attr("src", links.icon)
@@ -292,7 +291,7 @@ pub fn add_page(
                         v.attr("height", "34")
                     }
                     v.text("transcribe.blood")
-                    v.span { v => v.text(version) }
+                    v.span { v => v.text(VERSION) }
                 }
                 v.nav(web.Attrs { label: "Main" }) { v =>
                     v.link(links.cli) { v =>

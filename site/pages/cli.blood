@@ -63,7 +63,7 @@ priv fn cli_flags(mut v: web.View<()>) {
                 kv_row(mut v, "`-m, --model <MODEL>`", "Required", "[Catalog name](#models) such as `parakeet`, or a local `.gguf` or TinyASR pack (with `silero-vad.gguf` in the same folder). Any value containing `/`, `\\` or `.`, or matching an existing file, opens directly as a local path.")
                 kv_row(mut v, "`-l, --language <CODE>`", "Default: auto", "ISO language hint such as `en`, `yue`, `es`, `fr` or `auto` for automatic detection. Required for TinyASR packs with several languages.")
                 kv_row(mut v, "`--live`", "Optional", "Replay the WAV at speaking speed in 20 ms frames, printing replaceable partial transcripts to `stderr` and the final transcript to `stdout`.")
-                kv_row(mut v, "`--parity`", "$PREVIEW preview", "Use the earlier file decoder. Combine with `--live` for the earlier TinyASR previews and final text. The faster defaults can change words and punctuation.")
+                kv_row(mut v, "`--parity`", "Optional", "Use the earlier file decoder. Combine with `--live` for the earlier TinyASR previews and final text. The faster defaults can change words and punctuation.")
                 kv_row(mut v, "`--vad <PATH>`", "Requires --live", "Silero VAD v6.2 GGUF (up to 64 MiB). Runs on CPU; skips GPU recognition and prints an empty final if no speech is detected.")
                 kv_row(mut v, "`<FILE>`", "Required", "Path to a non-empty 16 kHz mono PCM WAV file. One file per invocation.")
                 kv_row(mut v, "`-h, --help`", "Optional", "Print usage and option summary for `transcribe` or `transcribe models`.")
@@ -141,7 +141,7 @@ priv fn cli_live(mut v: web.View<()>, links: Links) {
             v.el("tbody") { v =>
                 kv_row(mut v, "Partial updates", "stderr", "Each line is the full draft so far and replaces the previous draft.")
                 kv_row(mut v, "Final transcript", "stdout", "Printed once after the last sample finishes decoding.")
-                kv_row(mut v, "Preview cadence", "By model", "Qwen requests a preview every 400 ms; Parakeet Unified uses 160 ms chunks with 160 ms lookahead.")
+                kv_row(mut v, "Preview cadence", "By model", "Qwen requests a preview every 400 ms. Parakeet Unified uses 160 ms chunks with 160 ms of lookahead. TinyASR keeps completed sentences and prepares final text during pauses.")
                 kv_row(mut v, "Silero VAD (`--vad`)", "CPU filter", "Runs Silero v6.2 on CPU alongside capture. Once speech is confirmed, the full recording is transcribed; otherwise it skips GPU work and outputs an empty line.")
             }
         }
@@ -174,7 +174,7 @@ priv fn cli_scripting(mut v: web.View<()>) {
 }
 
 priv const CLI_SYNOPSIS: str = """
-transcribe -m <MODEL> [-l <CODE>] [--live] [--vad <VAD_GGUF>] <FILE.wav>
+transcribe -m <MODEL> [-l <CODE>] [--live] [--parity] [--vad <VAD_GGUF>] <FILE.wav>
 transcribe models <list | pull <NAME> | remove <NAME>>
 """
 

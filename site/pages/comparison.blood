@@ -1,7 +1,7 @@
-/// Measurements for the 0.4.0 preview, shared with the homepage and upgrade page.
+/// File and live measurements shared with the homepage and upgrade page.
 namespace pages
 
-priv const RESULTS: str = "$REPOSITORY/blob/main/bench/results/offline-sprint.md"
+priv const RESULTS: str = "$REPOSITORY/blob/v$VERSION/bench/results/offline-sprint.md"
 priv const CURRENT_BUILD: str = "$REPOSITORY/tree/fe13e85f10c85d63fd940b57ce1c0414ab4c0e21"
 priv const STT_VERSION: str = "v0.1.0"
 priv const WB_VERSION: str = "v2"
@@ -68,11 +68,11 @@ priv fn file_method(mut v: web.View<()>, links: Links) {
         v.h2 { v => v.text("Peak memory") }
         para(mut v, "We measured the largest physical footprint of a single process across the five-file runs. This includes Metal allocations.")
         memory_chart(mut v, false)
-        note(mut v, "The $PREVIEW CLI itself is 2.33 MB on this Mac, excluding model weights. [All five engines and memory measurements]($RESULTS#file-speed)")
+        note(mut v, "The $VERSION CLI itself is 2.33 MB on this Mac, excluding model weights. [All five engines and memory measurements]($RESULTS#file-speed)")
     }
     v.section(web.Attrs { id: "file-method" }) { v =>
         v.h2 { v => v.text("Test setup") }
-        para(mut v, "We built [transcribe.blood $PREVIEW · fe13e85]($CURRENT_BUILD) with Blood 0.0.28. Whisper used stock F16 weights on Metal. TinyASR ran on the CPU. Only transcribe.blood and blood-stt supported the TinyASR packs.")
+        para(mut v, "We built [transcribe.blood $VERSION · fe13e85]($CURRENT_BUILD) with Blood 0.0.28. Whisper used stock F16 weights on Metal. TinyASR ran on the CPU. Only transcribe.blood and blood-stt supported the TinyASR packs.")
         para(mut v, "We used [blood-stt $STT_VERSION · 932a5d5](https://github.com/forktheseguys/blood-stt/tree/932a5d53b619edc09993bd147e1174ee33981d34) and [whisper.blood $WB_VERSION · 9d2bb14](https://github.com/Heman10x-NGU/whisper.blood/tree/9d2bb14a1a004902de43393d4eced2e2a5d3d0c3). The blood-stt code matches the $STT_VERSION tag. The whisper.blood README calls this version $WB_VERSION. There’s no corresponding release tag.")
         para(mut v, "We also tested [whisper.cpp v1.9.6 · 96ec4d9](https://github.com/ggml-org/whisper.cpp/tree/96ec4d9823e9d0211944172da35f9f29134af990) and [transcribe.cpp v0.6.0 · fcdf11c](https://github.com/handy-computer/transcribe.cpp/tree/fcdf11ce393741db1bf7a84c9d3b6d74c6684866).")
         para(mut v, "We ran one CLI at a time and rotated the order. Each round sums the times for all files. We report the median round total. The five-file set adds two LibriSpeech readers to the original three.")
@@ -129,7 +129,7 @@ priv fn file_chart(mut v: web.View<()>, model: str, five: bool) {
         }
         v.el("tbody") { v =>
             let (three, all) = current_files(model)
-            file_result(mut v, five, "transcribe.blood", PREVIEW, three, all)
+            file_result(mut v, five, "transcribe.blood", VERSION, three, all)
             match model {
                 "base.en" => {
                     file_result(mut v, five, "blood-stt", STT_VERSION, (1.994076, 109), (3.382379876, 214))
@@ -165,9 +165,9 @@ priv fn pair_chart(mut v: web.View<()>, title: str, hint: str, label: str, upgra
                 column_heading(mut v, title, hint)
                 if upgrade {
                     column_heading(mut v, "0.3.0", "")
-                    column_heading(mut v, PREVIEW, "")
+                    column_heading(mut v, VERSION, "")
                 } else {
-                    column_heading(mut v, "transcribe.blood", PREVIEW)
+                    column_heading(mut v, "transcribe.blood", VERSION)
                     column_heading(mut v, "blood-stt", STT_VERSION)
                 }
             }

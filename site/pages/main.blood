@@ -34,11 +34,11 @@ priv fn build() needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys
         install: site.url("/install/")
         cli: site.url("/cli/")
         benchmarks: site.url("/benchmarks/")
-        upgrade: site.url("/benchmarks/$PREVIEW/")
+        upgrade: site.url("/benchmarks/$VERSION/")
         old_files: site.add_asset("files-0.3.0.tsv", "../bench/results/files-0.3.0.tsv")?
         paired_live: site.add_asset("paired-live.tsv", "../bench/results/paired-live.tsv")?
-        english_files: site.add_asset("files-$PREVIEW.tsv", "../bench/results/files-$PREVIEW.tsv")?
-        french_live: site.add_asset("live-$PREVIEW.tsv", "../bench/results/live-$PREVIEW.tsv")?
+        english_files: site.add_asset("files-$VERSION.tsv", "../bench/results/files-$VERSION.tsv")?
+        french_live: site.add_asset("live-$VERSION.tsv", "../bench/results/live-$VERSION.tsv")?
         base_trials: site.add_asset("qwen-live.tsv", "../bench/tools/latency/dictation/qwen-live.tsv")?
         live_trials: site.add_asset("dictation-$BUILD_ID.tsv", "../bench/results/rc-live.tsv")?
         file_trials: site.add_asset("transcription-$BUILD_ID.tsv", "../bench/results/rc-api.tsv")?

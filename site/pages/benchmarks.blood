@@ -215,8 +215,6 @@ priv fn speed_row(mut v: web.View<()>, model: str, sample: str, blood: f32, cpp:
     }
 }
 
-priv const CLI_RELEASE: str = "https://github.com/chocochu/transcribe.blood/releases/tag/v0.3.0"
-priv const CLI_DOWNLOAD_BYTES: u64 = 1_150_024
 priv const MEASURED_RELEASE: str = "https://github.com/chocochu/homebrew-tap/releases/tag/transcribe-blood-0.1.0"
 
 priv fn size_text(bytes: u64) -> str {
@@ -284,13 +282,13 @@ pub fn add_benchmarks(mut site: web.build.Site, links: Links) {
         "/benchmarks/",
         links,
         links.benchmarks,
-        "Benchmarks | transcribe.blood $PREVIEW",
-        "Compare transcribe.blood $PREVIEW, blood-stt $STT_VERSION, whisper.blood $WB_VERSION, whisper.cpp v1.9.6 and transcribe.cpp v0.6.0 on Apple M4 Pro. File speed, word errors and live dictation.",
+        "Benchmarks | transcribe.blood $VERSION",
+        "Compare transcribe.blood $VERSION, blood-stt $STT_VERSION, whisper.blood $WB_VERSION, whisper.cpp v1.9.6 and transcribe.cpp v0.6.0 on Apple M4 Pro. File speed, word errors and live dictation.",
         [],
         false,
         { v =>
             guide(mut v, "Benchmarks",
-                "Five engines on one 48 GB Apple M4 Pro. We tested the [transcribe.blood $PREVIEW preview](${links.install}#build). [What changed from 0.3.0 to $PREVIEW?](${links.upgrade})",
+                "We compared [transcribe.blood $VERSION](${links.install}#setup) with four other engines on one 48 GB Apple M4 Pro. [What changed from 0.3.0 to $VERSION?](${links.upgrade})",
                 "[English files](#english-files) [TinyASR live](#tinyasr-live) [Peak memory](#memory) [Test setup](#file-method) [Trial data](#trials) [Earlier tests](#earlier)",
                 { v =>
                     english_files(mut v)
