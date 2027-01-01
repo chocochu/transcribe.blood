@@ -79,11 +79,12 @@ class ReleaseTests(unittest.TestCase):
             package.write_archive(archive, "transcribe-blood", files)
             original = archive.read_bytes()
             with (patch.object(sign_macos, "sign", lambda cli: cli.write_bytes(b"signed")),
-                  patch.dict(os.environ, APPLE_API_KEY_P8="eA==", APPLE_API_KEY_ID="id", APPLE_API_ISSUER_ID="issuer"),
                   patch("subprocess.run"), patch("subprocess.check_output") as submit):
                 submit.return_value = b'{"id":"test","status":"Invalid"}'
                 with self.assertRaises(SystemExit):
                     sign_macos.sign_archive(archive)
+                args = submit.call_args.args[0]
+                self.assertEqual(args[args.index("--keychain-profile") + 1], "transcribe-blood")
                 self.assertEqual(archive.read_bytes(), original)
                 submit.return_value = b'{"id":"test","status":"Accepted"}'
                 sign_macos.sign_archive(archive)

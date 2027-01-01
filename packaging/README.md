@@ -3,38 +3,34 @@
 ## Ship a version
 
 1. Open a PR from a version branch such as `0.4.0` in this repository to `main`. Use `MAJOR.MINOR.PATCH` without a `v`. The [release workflow](../.github/workflows/release.yml) checks [release notes](../RELEASE_NOTES.md), [install instructions](INSTALL.md), the [README](../README.md), the [site version](../site/pages/main.blood) and [site downloads](../site/content/install.md). Leave [Scoop](../bucket/transcribe-blood.json) at the last published version.
-2. Wait for **Verify release candidate** and CI. The PR tests the site and all three platforms. Download `release-candidate` from Actions to inspect the archives, checksums, changelog and package manifests. PR builds have no signing or publishing credentials.
-3. **Merge to release.** Actions rebuilds the merged commit, signs the standalone macOS CLI and waits for Apple to accept it. It recalculates the checksums, tags that commit (`v0.4.0`) and publishes the GitHub release as latest. The SDK and full archives retain their reproducible binaries.
+2. Wait for **Verify release candidate** and CI. GitHub-hosted runners test the site and all three platforms. Download `release-candidate` from Actions to inspect the archives, checksums, changelog and package manifests. PR builds have no signing or publishing credentials.
+3. **Merge to release.** GitHub rebuilds Linux and Windows from the merged commit. The private Mac runner builds the same commit, signs the standalone macOS CLI and waits for Apple to accept it. GitHub verifies the Mac package, recalculates the checksums, tags that commit (`v0.4.0`) and publishes the GitHub release as latest. The SDK and full archives retain their reproducible binaries.
 4. Actions downloads the published `SHA256SUMS`, verifies its digest and updates the [Homebrew formula](https://github.com/chocochu/homebrew-tap) and Scoop in that order. The Scoop commit on `main` lets [Vercel deploy the site](../site/README.md#deployment) with working download links.
 
 ## One-time setup
 
-Create a GitHub Actions [environment](https://github.com/chocochu/transcribe.blood/settings/environments) named `release`. Restrict deployment branches to `main`. Store these six secrets in the environment. Use an App Store Connect **team key** with access to notarization.
+Follow the [private Mac runner setup](https://github.com/chocochu/transcribe-blood-mac#readme) for `chocochu/transcribe-blood-mac`. Register the signing Mac only in that private repository. Its workflow accepts a merged version PR number and commit SHA, checks both against this public repository and uses the Mac’s login Keychain. Keep the Mac awake and signed in for releases. PR previews, manual dry runs and direct tag pushes use GitHub-hosted runners.
 
-| Secret | Value |
-| --- | --- |
-| `MACOS_CERTIFICATE_P12` | Base64 of the Developer ID Application certificate exported with its private key as a password-protected `.p12` |
-| `MACOS_CERTIFICATE_PASSWORD` | Export password for that file |
-| `APPLE_API_KEY_P8` | Base64 of the App Store Connect `.p8` private key |
-| `APPLE_API_KEY_ID` | Key ID for that key |
-| `APPLE_API_ISSUER_ID` | Team issuer ID |
-| `HOMEBREW_TAP_TOKEN` | Fine-grained GitHub token for `chocochu/homebrew-tap` only, with Contents read and write |
+Create a GitHub Actions [environment](https://github.com/chocochu/transcribe.blood/settings/environments) named `release` here. Restrict deployment branches to `main`. Add two fine-grained GitHub tokens, each restricted to one repository.
 
-On macOS, `base64 -i file.p12 | pbcopy` copies an encoded file for the secret field. Repeat with the `.p8` file. Keep the files outside the checkout. The runner imports the certificate into a temporary keychain and removes it after signing.
+| Secret | Repository | Permission |
+| --- | --- | --- |
+| `MAC_RUNNER_TOKEN` | `chocochu/transcribe-blood-mac` | Actions read and write to dispatch the private job and download its signed artifact |
+| `HOMEBREW_TAP_TOKEN` | `chocochu/homebrew-tap` | Contents read and write to update the formula |
 
 The built-in `GITHUB_TOKEN` creates the tag and release and writes `bucket/transcribe-blood.json` to `main`. Repository rules must allow those operations and a direct formula update on the tap’s `main`. The website uses its existing Vercel Git integration.
 
 ## Dry runs and recovery
 
 - **Actions → Release → Run workflow** exercises packaging with a synthetic tag. It creates no tag, release or package updates. A direct push of a new `vX.Y.Z` tag keeps the old draft-only behavior. Creating that tag in advance blocks the automatic release.
-- If signing fails, fix the credentials or notarization issue and use **Re-run failed jobs**. A conflicting tag, draft or published release stops publication. Investigate the tag and commit before taking further action.
+- If the Mac job fails, open the private run linked in **Request the signed build**. Check runner availability, Keychain access and notarization, then use **Re-run failed jobs** in the public workflow. A conflicting tag, draft or published release stops publication. Investigate the tag and commit before taking further action.
 - If a package update fails after publication, **Re-run failed jobs** resumes distribution using the published checksums. Matching manifests are skipped. Newer versions and conflicting checksums at the same version are protected. Final manifests are available in the `release-manifests` artifact.
 
 ## Release files
 
 | Target | Runner / base | CLI archive | C SDK archive | Full package |
 | --- | --- | --- | --- | --- |
-| Apple Silicon macOS 15+ | `macos-26` | `transcribe-blood-X.Y.Z-arm64-macos.tar.gz` | `transcribe-blood-X.Y.Z-sdk-arm64-macos.tar.gz` | `transcribe.blood-macos-arm64.tar.gz` |
+| Apple Silicon macOS 15+ | `macos-26` previews, private Mac for publication | `transcribe-blood-X.Y.Z-arm64-macos.tar.gz` | `transcribe-blood-X.Y.Z-sdk-arm64-macos.tar.gz` | `transcribe.blood-macos-arm64.tar.gz` |
 | Linux `x86_64` (CUDA 7.5+ & CPU) | `ubuntu-24.04` in `ubuntu:22.04` (glibc 2.35) + `nvcc 12.9` | `transcribe-blood-X.Y.Z-x86_64-linux.tar.gz` | `transcribe-blood-X.Y.Z-sdk-x86_64-linux.tar.gz` | `transcribe.blood-linux-x86_64.tar.gz` |
 | Windows `x86_64` (CPU) | `windows-2025` | `transcribe-blood-X.Y.Z-x86_64-windows.zip` | `transcribe-blood-X.Y.Z-sdk-x86_64-windows.zip` | `transcribe.blood-windows-x86_64.zip` |
 
