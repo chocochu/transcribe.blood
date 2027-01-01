@@ -5,11 +5,8 @@ searchTitle: TinyASR benchmarks | transcribe.blood
 icon: box
 ---
 
-- **Speed:** transcribe.blood ran 1.6× to 2.3× as fast as blood-stt in every speed test. Both engines ran it on the CPU.
-- **Accuracy:** it made as many word errors or fewer on every set of recordings.
-- **Dictation:** when speech ended at the last sound, final text arrived in 43 ms, against 103 ms. With a natural pause, both engines finished in about 1 ms.
-- **Memory:** it used more on long files, 657 MiB against 564 MiB.
+::stats[tinyasr]
 
-Only these two engines run TinyASR. Each test uses the same recordings and weights. [Test setup](/benchmarks/compare/#file-method) · [v0.4.0 and v0.3.0 compared](/benchmarks/0.4.0/#live)
+CPU-only models running 1.6× to 2.3× faster than `blood-stt` with equal or lower WER in every test. Uses more RAM on long files (657 vs 564 MiB). [Test setup](/benchmarks/compare/#file-method) · [Compare engines](/benchmarks/compare/?model=TinyASR)
 
 ::include(target/results/tinyasr.md){cwd}

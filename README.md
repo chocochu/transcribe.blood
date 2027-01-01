@@ -75,15 +75,18 @@ The first run downloads the selected model from Hugging Face and verifies its SH
 
 | Choose a model | Command | Download |
 | --- | --- | ---: |
-| English · [Parakeet Unified EN][unified] | `transcribe -m parakeet recording.wav` | 731 MB |
+| English (files + live) · [Parakeet Unified EN][unified] | `transcribe -m parakeet recording.wav` | 731 MB |
+| English · Parakeet TDT v2 | `transcribe -m parakeet-tdt-v2 recording.wav` | 730 MB |
 | 25 European languages · [Parakeet Ultra][ultra] | `transcribe -m parakeet-ultra recording.wav` | 740 MB |
-| Multilingual · [Qwen3-ASR 1.7B][qwen] | `transcribe -m qwen recording.wav` | 2.19 GB |
+| 25 European languages · [Parakeet TDT v3][tdt] | `transcribe -m parakeet-tdt recording.wav` | 740 MB |
+| Multilingual · [Qwen3-ASR 1.7B][qwen] (or `qwen-06b`, 850 MB) | `transcribe -m qwen recording.wav` | 2.19 GB |
 | Cantonese and English · [Koelony HK v2.1][qwen-hk] | `transcribe -m qwen-hk -l yue recording.wav` | 2.19 GB |
+| Whisper · [base][whisper] (`tiny`–`large-v3-turbo` + `-en`) | `transcribe -m whisper-base-en recording.wav` | 46 MB–1.67 GB |
 | 14 languages, fast · [Cohere Transcribe 2 Nano][cohere-nano] | `transcribe -m cohere-nano recording.wav` | 528 MB |
 | 14 languages · [Cohere Transcribe 2][cohere] | `transcribe -m cohere recording.wav` | 2.35 GB |
-| Smallest, on the CPU · [TinyASR][tiny] Cantonese | `transcribe -m tinyasr-yue recording.wav` | 41 MB |
-| Smallest, on the CPU · [TinyASR][tiny] English, Russian, Ukrainian | `transcribe -m tinyasr-en-ru-uk -l en recording.wav` | 35 MB |
-| Smallest, on the CPU · [TinyASR][tiny] English, Spanish, Italian, Portuguese | `transcribe -m tinyasr-en-es-it-pt -l en recording.wav` | 33 MB |
+| Smallest, on the CPU · [TinyASR][tiny] (38 language packs) | `transcribe -m tinyasr-en-es-it-pt -l en recording.wav` | 31–41 MB |
+
+Run `transcribe models list` to see all 60 catalog models (4 Parakeet, 3 Qwen3-ASR, 12 Whisper, 2 Cohere, 38 TinyASR CPU packs and Silero VAD).
 
 ### Decoding in v0.4.0
 

@@ -13,6 +13,6 @@ description: The projects and recordings behind transcribe.blood.
 
 ## Sample recording
 
-The [English sample](/voices/english.mp3) in the [installation guide](/install/#transcribe) is a trimmed, resampled MP3 of [LibriSpeech test-clean](https://www.openslr.org/12/) `8463-294828-0034`. Read by Michele Fry. © 2014 Vassil Panayotov, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+The [English sample](/voices/english.mp3) in the [quick start](/quick-start/) is a trimmed, resampled MP3 of [LibriSpeech test-clean](https://www.openslr.org/12/) `8463-294828-0034`. Read by Michele Fry. © 2014 Vassil Panayotov, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) is a separate project and doesn’t endorse this one.

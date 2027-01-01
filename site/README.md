@@ -13,6 +13,7 @@ blood run pages.main -- dev
 [Bloody’s dev server](https://bloodydocs.com/docs/reference/cli#dev) updates Markdown and public assets on save. Restart `blood run pages.main -- dev` after editing the page program. For a previously compiled site, `target/pages dev` starts the same server. Rebuild from the root when changing the [grid](grid), its data or the included downloads. Pass an origin, such as `bash site/build.sh https://example.com`, for canonical links and the sitemap.
 
 - [content](content) holds the docs and sidebar. Use [Bloody components](https://bloodydocs.com/docs/ui/components) in Markdown.
+- [parts](parts) holds the install commands that the quick start and install pages share. The homepage has its own copy in [home.blood](pages/home.blood).
 - [pages](pages) sets up the site, the product homepage, the [bars on the benchmark overview](pages/highlights.blood) and the [results tables](pages/results.blood). It writes the tables to `target/results`, and pages take them in with `::include`.
 - [grid](grid) runs as a Bloody live view. The [SerumUI components](serumui) come from [f3f95c4](https://github.com/rishabhx29/serumui/tree/f3f95c4) with local adjustments for the grid, tabs, badge and empty state.
 
@@ -34,4 +35,4 @@ When changing the [Blood version](workspace.blood), update the Linux x86-64 arch
 
 ## Credits
 
-The [installation guide](content/install.md) uses the [English sample](public/voices/english.mp3). See [credits and licenses](content/credits.md).
+The [quick start](content/quick-start.md) uses the [English sample](public/voices/english.mp3). See [credits and licenses](content/credits.md).

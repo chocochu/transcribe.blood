@@ -1,3 +1,3 @@
 {
-  "pages": ["install", "cli", "---Benchmarks---", "...benchmarks", "!credits"]
+  "pages": ["quick-start", "install", "models", "cli", "---Benchmarks---", "...benchmarks", "!credits"]
 }

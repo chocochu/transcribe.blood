@@ -10,13 +10,13 @@ priv fn grid_text(_: bloody.Props) -> str { "" }
 
 priv fn site(rows: [Benchmark]) -> bloody.Site {
     let theme = bloody.ui.with(bloody.ui.Options {
-        layout: .Notebook
         radius: .Small
     })
     for component in mut theme.components {
         if component.name == "ui" { component.markdown = .Some(grid_text) }
     }
     theme.components.push(bloody.Component { name: "best", render: best_result, markdown: .Some(best_text), data: highlight_data(rows) })
+    theme.components.push(bloody.Component { name: "stats", render: stat_strip, markdown: .Some(stat_strip_text), data: stats_data(rows) })
     theme.script.push(bloody.ui.in_place(BOOKMARKS))
     bloody.Site {
         title: "transcribe.blood"
@@ -33,7 +33,7 @@ priv fn site(rows: [Benchmark]) -> bloody.Site {
         links: [
             bloody.Link { text: "CLI", url: "/cli", on: .Home }
             bloody.Link { text: "Benchmarks", url: "/benchmarks", on: .Home }
-            bloody.Link { text: "Get started", url: "/install", button: true, on: .Home }
+            bloody.Link { text: "Get started", url: "/quick-start", button: true, on: .Home }
         ]
         footer_html: "<a href=\"/credits/\">Credits and licenses</a> · <a href=\"$REPOSITORY/releases/tag/v$VERSION\">v$VERSION</a>"
         style: STYLE.clone()
@@ -64,10 +64,16 @@ pub fn main() -> u8 needs { bloody.System } {
     bloody.run(whole)
 }
 
-/// Links into pages that the benchmarks had before lead to where their sections are now. Hosts keep
+/// Links into sections that used to be elsewhere lead to where they are now. Hosts keep
 /// the part after the # when they redirect.
 priv const BOOKMARKS: str = r#"(function () {
   var at = location.pathname.replace(/\/?$/, '/');
+  if (at === '/install/') {
+    var moved = location.hash.slice(1);
+    if (moved === 'transcribe') location.replace('/quick-start/');
+    if (/^(model|checkpoints|downloads|local|qwen|cantonese|vad)$/.test(moved)) location.replace('/models/#' + moved);
+    return;
+  }
   if (at !== '/benchmarks/' && at !== '/benchmarks/compare/') return;
   var url = new URL(location.href);
   if (url.hash === '#archive' || url.searchParams.get('build') === 'earlier') {
@@ -89,11 +95,18 @@ priv const BOOKMARKS: str = r#"(function () {
   if (id === 'english-files') id = 'test-files5';
   if (id === 'tinyasr-live') id = 'test-live';
   var pages = {
-    compare: 'file-method trials footprint repeat method',
-    whisper: 'test-files5 test-files3 test-whispered test-read test-en100 whisper-update paced-offline cohere-whisper cohere-whisper-score multilingual samples',
+    compare: 'file-method trials',
+    whisper: 'test-files5 test-files3 test-whispered test-read test-en100',
     tinyasr: 'test-live test-release test-pause',
-    parakeet: 'parakeet parakeet-update modes full files rounds longer joined transcription accuracy public tuning test-clean test-short test-voxpopuli test-ami test-calls test-ls-other',
-    qwen: 'dictation qwen-english qwen-repeat qwen-files english-score wsyue mixed silence test-cantonese test-other test-earnings test-mixed test-hk test-mce test-short-live test-other-live test-earnings-live test-mixed-live'
+    parakeet: 'unified test-clean test-short test-voxpopuli test-ami test-calls test-ls-other test-short-live',
+    qwen: 'live files test-cantonese test-other test-earnings test-mixed test-hk test-mce test-short-live test-other-live test-earnings-live test-mixed-live'
   };
   for (var page in pages) if (pages[page].split(' ').indexOf(id) >= 0) return location.replace('/benchmarks/' + page + '/#' + id);
+  var retired = {
+    compare: 'footprint method repeat',
+    whisper: 'whisper-update paced-offline cohere-whisper cohere-whisper-score multilingual samples',
+    parakeet: 'parakeet parakeet-update modes full files rounds longer joined transcription accuracy public tuning',
+    qwen: 'dictation qwen-english qwen-repeat qwen-files english-score wsyue mixed silence'
+  };
+  for (var dest in retired) if (retired[dest].split(' ').indexOf(id) >= 0) return location.replace('/benchmarks/' + dest + '/');
 })();"#

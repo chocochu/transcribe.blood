@@ -26,11 +26,11 @@ priv fn measurement(site: bloody.Site, name: str) -> str {
 }
 
 priv const INSTALL: str = """
-```sh tab="Homebrew" tab-group="install"
-brew install chocochu/tap/transcribe-blood
-```
-```sh tab="curl"
+```sh tab="curl" tab-group="install"
 curl -fsSL https://transcribe-blood.chocology.dev/install.sh | sh
+```
+```sh tab="Homebrew"
+brew install chocochu/tap/transcribe-blood
 ```
 ```sh tab="Scoop"
 scoop bucket add transcribe-blood https://github.com/chocochu/transcribe.blood
@@ -40,8 +40,8 @@ scoop install transcribe-blood
 
 priv const GUIDES: str = """
 :::cards{cols=3}
-::card[Get started](/install/){icon=download}
-Install the CLI, choose a model and transcribe your first file.
+::card[Quick start](/quick-start/){icon=rocket}
+Install the CLI and transcribe your first recording.
 ::card[CLI reference](/cli/){icon=terminal}
 Stream live text, choose a language or skip silence.
 ::card[Benchmarks](/benchmarks/){icon=zap}
@@ -81,7 +81,7 @@ pub fn home(site: bloody.Site, _: bloody.Source) -> str {
       <h1 id="intro">Speech to text.<br>On your device.</h1>
       <p>Transcribe recordings and stream live dictation. Run the open-source CLI or embed the library in your app.</p>
       <div class="bd-prose">${prose(site, INSTALL)}</div>
-      <p class="platforms">macOS · Linux · Windows</p>
+      <p class="platforms">macOS (Apple Silicon) · Linux · Windows</p>
     </div>
     <a class="proof" href="/benchmarks/whisper/#test-files3" aria-label="Read the Whisper base.en benchmark on an Apple M4 Pro">
       <span class="proof-title">Whisper base.en <span>Apple M4 Pro</span></span>

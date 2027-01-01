@@ -90,7 +90,7 @@ def homebrew_formula(version, macos_url, macos_sha, linux_url, linux_sha):
   test do
     assert_match "16 kHz mono WAV", shell_output("#{{bin}}/transcribe --help")
     models = shell_output("#{{bin}}/transcribe models list")
-    %w[parakeet parakeet-ultra qwen qwen-hk cohere-nano cohere tinyasr-yue tinyasr-en-ru-uk tinyasr-en-es-it-pt silero-vad].each do |name|
+    %w[parakeet parakeet-ultra parakeet-tdt parakeet-tdt-v2 qwen qwen-06b qwen-hk whisper-tiny whisper-base whisper-base-en whisper-small whisper-medium whisper-large-v3-turbo cohere-nano cohere tinyasr-yue tinyasr-en-ru-uk tinyasr-en-es-it-pt tinyasr-fr-de silero-vad].each do |name|
       assert_match(/^#{{name}}\\s/, models)
     end
     system "/usr/bin/codesign", "--verify", "--strict", bin/"transcribe" if OS.mac?
@@ -129,16 +129,20 @@ Homebrew installs the CLI only. On first use, `transcribe` downloads the selecte
 
 | Name | Model | Download |
 | --- | --- | ---: |
-| `parakeet` | [Parakeet Unified English 0.6B](https://huggingface.co/handy-computer/parakeet-unified-en-0.6b-gguf) *(GPU)* | 731 MB |
-| `qwen` | [Qwen3-ASR 1.7B multilingual](https://huggingface.co/handy-computer/Qwen3-ASR-1.7B-gguf) *(GPU)* | 2.19 GB |
-| `qwen-hk` | [Koelony Qwen3-ASR Cantonese HK v2.1](https://huggingface.co/koelony/Qwen3-ASR-1.7B-Cantonese-HK-GGUF) *(GPU)* | 2.19 GB |
+| `parakeet` | [Parakeet Unified English 0.6B](https://huggingface.co/handy-computer/parakeet-unified-en-0.6b-gguf) *(GPU, live)* | 731 MB |
 | `parakeet-ultra` | [Parakeet Ultra 0.6B](https://huggingface.co/handy-computer/parakeet-ultra-gguf), 25 European languages *(GPU)* | 740 MB |
+| `parakeet-tdt` | [Parakeet TDT 0.6B v3](https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v3-gguf), 25 European languages *(GPU)* | 740 MB |
+| `parakeet-tdt-v2` | [Parakeet TDT 0.6B v2](https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v2-gguf), English *(GPU)* | 730 MB |
+| `qwen` | [Qwen3-ASR 1.7B multilingual](https://huggingface.co/handy-computer/Qwen3-ASR-1.7B-gguf) *(GPU, live)* | 2.19 GB |
+| `qwen-06b` | [Qwen3-ASR 0.6B multilingual](https://huggingface.co/handy-computer/Qwen3-ASR-0.6B-gguf) *(GPU, live)* | 850 MB |
+| `qwen-hk` | [Koelony Qwen3-ASR Cantonese HK v2.1](https://huggingface.co/koelony/Qwen3-ASR-1.7B-Cantonese-HK-GGUF) *(GPU, live)* | 2.19 GB |
+| `whisper-base` | [Whisper](https://huggingface.co/handy-computer/whisper-base-gguf) (`tiny` through `large-v3-turbo` + `-en`) *(GPU)* | 46 MB–1.67 GB |
 | `cohere-nano` | [Cohere Transcribe 2 Nano](https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf), 14 languages *(GPU)* | 528 MB |
 | `cohere` | [Cohere Transcribe 2](https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf), 14 languages *(GPU)* | 2.35 GB |
-| `tinyasr-yue` | [TinyASR](https://huggingface.co/TelegramMessenger/TinyASR) Cantonese *(CPU)* | 41 MB |
-| `tinyasr-en-ru-uk` | [TinyASR](https://huggingface.co/TelegramMessenger/TinyASR) English, Russian, Ukrainian *(CPU)* | 35 MB |
-| `tinyasr-en-es-it-pt` | [TinyASR](https://huggingface.co/TelegramMessenger/TinyASR) English, Spanish, Italian, Portuguese *(CPU)* | 33 MB |
+| `tinyasr-*` | [TinyASR](https://huggingface.co/TelegramMessenger/TinyASR), 38 language packs *(CPU, live)* | 31–41 MB |
 | `silero-vad` | [Silero VAD v6.2](https://huggingface.co/handy-computer/silero-vad-v6.2-gguf) voice detector *(CPU)* | 1 MB |
+
+Run `transcribe models list` to see all 60 catalog names and exact sizes.
 
 ## Manage downloads
 

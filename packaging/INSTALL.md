@@ -109,15 +109,19 @@ Choose one command for your recording. On first use, the CLI downloads the selec
 
 | Speech | Command | Backend | Download |
 | --- | --- | --- | ---: |
-| English | `transcribe -m parakeet recording.wav` | Metal / CUDA | 731 MB |
-| Multilingual, automatic language detection | `transcribe -m qwen recording.wav` | Metal / CUDA | 2.19 GB |
-| Cantonese and English, Koelony HK v2.1 | `transcribe -m qwen-hk -l yue recording.wav` | Metal / CUDA | 2.19 GB |
+| English (files + live) | `transcribe -m parakeet recording.wav` | Metal / CUDA | 731 MB |
+| English (TDT v2) | `transcribe -m parakeet-tdt-v2 recording.wav` | Metal / CUDA | 730 MB |
 | 25 European languages | `transcribe -m parakeet-ultra recording.wav` | Metal / CUDA | 740 MB |
+| 25 European languages (TDT v3) | `transcribe -m parakeet-tdt recording.wav` | Metal / CUDA | 740 MB |
+| Multilingual, automatic language detection | `transcribe -m qwen recording.wav` | Metal / CUDA | 2.19 GB |
+| Multilingual, smaller Qwen (0.6B) | `transcribe -m qwen-06b recording.wav` | Metal / CUDA | 850 MB |
+| Cantonese and English, Koelony HK v2.1 | `transcribe -m qwen-hk -l yue recording.wav` | Metal / CUDA | 2.19 GB |
+| Whisper (`tiny`–`large-v3-turbo` + `-en`) | `transcribe -m whisper-base-en recording.wav` | Metal / CUDA | 46 MB–1.67 GB |
 | 14 languages, fast | `transcribe -m cohere-nano recording.wav` | Metal / CUDA | 528 MB |
 | 14 languages | `transcribe -m cohere recording.wav` | Metal / CUDA | 2.35 GB |
-| Cantonese, smallest download | `transcribe -m tinyasr-yue recording.wav` | CPU | 41 MB |
-| English, Russian, Ukrainian | `transcribe -m tinyasr-en-ru-uk -l en recording.wav` | CPU | 35 MB |
-| English, Spanish, Italian, Portuguese | `transcribe -m tinyasr-en-es-it-pt -l en recording.wav` | CPU | 33 MB |
+| CPU-only (38 TinyASR language packs) | `transcribe -m tinyasr-en-es-it-pt -l en recording.wav` | CPU | 31–41 MB |
+
+Run `transcribe models list` to see all 60 catalog names (including all 12 Whisper variants and all 38 TinyASR CPU packs).
 
 Add `--live` to replay the file at speaking speed with Parakeet Unified, Qwen or TinyASR. Replaceable previews go to stderr and the final transcript goes to stdout. Silence can produce text.
 
