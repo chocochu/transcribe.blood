@@ -1,12 +1,12 @@
 {
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Local speech recognition CLI (TinyASR and Silero VAD on Windows CPU)",
   "homepage": "https://github.com/chocochu/transcribe.blood",
   "license": "MIT",
   "architecture": {
     "64bit": {
-      "url": "https://github.com/chocochu/transcribe.blood/releases/download/v0.3.0/transcribe-blood-0.3.0-x86_64-windows.zip",
-      "hash": "672fae4af359cd56201b2db4003acd0b221ba9ac8d075a69c76d56f094fa53b0"
+      "url": "https://github.com/chocochu/transcribe.blood/releases/download/v0.4.0/transcribe-blood-0.4.0-x86_64-windows.zip",
+      "hash": "15f4cad2158e144c604f69d7d9a3bfc56ddc3ed30912854d18e25e09b8d66809"
     }
   },
   "extract_dir": "transcribe-blood",
