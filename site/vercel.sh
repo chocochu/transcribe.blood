@@ -2,6 +2,14 @@
 # Vercel builds from the repository root on x86-64 Amazon Linux 2023.
 set -euo pipefail
 
+# Vercel skips on exit 0. The Scoop commit follows publication of all downloads.
+if [[ ${1:-} == --ignore ]]; then
+    published=$(node -p "require('./bucket/transcribe-blood.json').version") || exit 0
+    if [[ $(head -n 1 RELEASE_NOTES.md) == "# transcribe.blood $published" ]]; then exit 1; fi
+    echo "Waiting for the new release. The published CLI is v$published."
+    exit 0
+fi
+
 dnf install -y -q clang19 lld19
 version=$(sed -n 's/.*toolchain: "\([^"]*\)".*/\1/p' site/workspace.blood)
 archive="blood-$version-linux-x86_64.tar.gz"

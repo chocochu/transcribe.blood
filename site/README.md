@@ -18,7 +18,7 @@ blood run pages.main -- dev
 
 ## Deployment
 
-[Vercel](../vercel.json) builds [transcribe-blood.chocology.dev](https://transcribe-blood.chocology.dev/) on every push to `main`. It runs [the Linux build script](vercel.sh) from the repository root and publishes only `site/out` after the site tests pass. Other branches skip deployment.
+[Vercel](../vercel.json) builds [transcribe-blood.chocology.dev](https://transcribe-blood.chocology.dev/) from `main`. While a [release](../packaging/README.md) is being packaged, the new version in the release notes is ahead of the published Scoop version. Vercel skips those builds until the release workflow updates Scoop on `main`. Once the versions match, ordinary pushes deploy as usual. [The Linux build script](vercel.sh) publishes only `site/out` after the site tests pass.
 
 When changing the [Blood version](workspace.blood), update the Linux x86-64 archive checksum in [vercel.sh](vercel.sh) from the release’s `SHA256SUMS.txt`.
 
