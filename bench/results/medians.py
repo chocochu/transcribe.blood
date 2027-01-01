@@ -1,4 +1,4 @@
-"""Recompute file, live and paired speech results from the published TSVs. No models required."""
+"""Recompute the benchmark tables from the published trials. No models required."""
 
 import argparse
 import csv
@@ -27,6 +27,39 @@ def total(rows, field):
     return sum(int(row[field]) for row in rows)
 
 
+def speech_timing(clips, seconds):
+    elapsed = sum(seconds)
+    speed = total(clips, "samples_16khz") / 16000 / elapsed
+    times = sorted(t * 1000 for t in seconds)
+    return elapsed, speed, median(times), times[ceil(0.95 * len(times)) - 1]
+
+
+def fleurs_results(rows):
+    """Only include tests where every engine timed in-memory audio."""
+    # Both TinyASR English samples used the same prefix of our 100-clip pass.
+    # blood-stt ran its own 55-clip pass. Keep those timings separate.
+    prefix = [
+        dict(r, test="en55") for r in rows
+        if r["test"] == "en100" and r["engine"].startswith("transcribe.blood ")
+        and r["model"].startswith("TinyASR ") and int(r["recording"][2:]) < 55
+    ]
+    lengths = {}
+    for (model, test), trials in groups(rows + prefix, "model", "test").items():
+        expected = [f"{test[:2]}{i:03d}" for i in range(int(test[2:]))]
+        batches = groups(trials, "engine")
+        for (engine,), batch in batches.items():
+            if [r["recording"] for r in batch] != expected:
+                raise ValueError(f"Missing, duplicate or reordered FLEURS clips for {model}, {test}, {engine}")
+            for r in batch:
+                samples = int(r["samples_16khz"])
+                if lengths.setdefault(r["recording"], samples) != samples or float(r["elapsed_ms"]) <= 0:
+                    raise ValueError(f"Mismatched FLEURS input or invalid timing for {model}, {test}, {engine}")
+        if {r["timer"] for r in trials} != {"in-memory"}:
+            continue
+        for (engine,), batch in batches.items():
+            yield model, test, engine, *speech_timing(batch, [float(r["elapsed_ms"]) / 1000 for r in batch])
+
+
 def paired_speech(rows):
     """Time the two deliveries separately, including recordings with empty output."""
     expected = Counter((style, i) for style in ("read", "whispered") for i in range(164))
@@ -40,13 +73,10 @@ def paired_speech(rows):
             if inputs.setdefault(key, audio) != audio or int(r["wall_ns"]) <= 0:
                 raise ValueError(f"Mismatched input or invalid timing for {model}, {engine}, {key}")
         for (style,), clips in groups(trials, "style").items():
-            elapsed = total(clips, "wall_ns") / 1e9
-            speed = total(clips, "samples_16khz") / 16000 / elapsed
-            times = sorted(int(r["wall_ns"]) / 1e6 for r in clips)
-            p95 = times[ceil(0.95 * len(times)) - 1]
+            timing = speech_timing(clips, [int(r["wall_ns"]) / 1e9 for r in clips])
             errors = total(clips, "errors")
             wer = 100 * errors / total(clips, "reference_words")
-            yield model, style, engine, elapsed, speed, median(times), p95, errors, wer, total(clips, "empty")
+            yield model, style, engine, *timing, errors, wer, total(clips, "empty")
 
 
 def file_results(rows):
@@ -99,7 +129,13 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--upgrade", action="store_true", help="Compare the two transcribe.blood revisions")
     mode.add_argument("--whispers", action="store_true", help="Show read and whispered clips with the model loaded")
+    mode.add_argument("--fleurs", action="store_true", help="Show FLEURS samples timed in memory across all engines")
     args = parser.parse_args()
+    if args.fleurs:
+        print("Model\tSample\tEngine\tSeconds\tReal time\tMedian ms\tp95 ms")
+        for m, sample, engine, elapsed, speed, p50, p95 in sorted(fleurs_results(read("fleurs-0.4.0.tsv"))):
+            print(f"{m}\t{sample}\t{engine}\t{elapsed:.2f}\t{speed:.1f}×\t{p50:.1f}\t{p95:.1f}")
+        return
     if args.whispers:
         print("Model\tStyle\tEngine\tSeconds\tReal time\tMedian ms\tp95 ms\tErrors\tWER\tEmpty")
         for model, style, engine, elapsed, speed, p50, p95, errors, wer, empty in sorted(

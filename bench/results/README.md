@@ -6,7 +6,7 @@ From the project root, run [`python3 -B bench/results/medians.py`](medians.py) t
 
 The [website table](benchmarks.tsv) has one row per test, model and engine. Each row keeps the speed, memory and error rate of the same decoder mode. Blank cells mean no comparable measurement. The five-file set includes the three-file subset. `en100`, `en55`, `fr43` and `es40` identify [FLEURS samples](offline-sprint.md#accuracy) by language and clip count. Their error rates use the aggregate edit counts. The [FUTO file trials](files-acft-0.4.0.tsv) use separate weights. Qwen and Parakeet Unified results retain their earlier build IDs.
 
-After updating the table, run `python3 -B -m unittest discover -s bench/results` to check the scores and the links between the displayed metrics and their underlying trials.
+Use `python3 -B bench/results/medians.py --fleurs` to recompute the [single-pass speeds](offline-sprint.md#fleurs-timing) from [6,291 timings](fleurs-0.4.0.tsv). After updating the table, run `python3 -B -m unittest discover -s bench/results` to check the scores and the links between the displayed metrics and their underlying trials.
 
 ## Earlier benchmarks
 

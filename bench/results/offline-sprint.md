@@ -523,6 +523,16 @@ Each cell gives **English / French / Spanish WER in percent** on the first 55 US
 
 **Controls.** Version 0.4.0 produced empty output on all 75 silence, steady hum and noise trials across 15 model configurations. All 28 normal and very quiet JFK trials returned text. We used the [release noise recipe](readme-comparison-0.3.0.md#5-method-and-sources). A nonempty response only verifies that speech survived the input filter.
 
+### FLEURS timing
+
+The [single-pass speed table](https://transcribe-blood.chocology.dev/benchmarks/?metric=speed&dataset=FLEURS) includes 28 model and sample combinations. Each engine processed the same recordings with its model loaded. We recovered these times from separate accuracy runs. They include the first request and do not measure run-to-run variation.
+
+We divided total audio duration by total recognition time, excluding WAV reads. The [transcribe.blood replay client](../tools/latency/replay/main.blood) timed the session from the start of a request through the last 20 ms frame and final response. Blood-stt timed its recognition call and reported milliseconds to one decimal place. Both C++ clients timed the recognition call before reading the text back. Blood-stt used CPU for Cohere 2 Nano. The other two engines ran it on Metal.
+
+The 100-clip English test includes four Whisper comparisons where whisper.blood timed a WAV path through text delivery. We kept the raw times and show only word errors for those four comparisons. For the two English TinyASR packs, the 55-clip sample uses the first 55 requests from transcribe.blood’s 100-clip run. Blood-stt ran the subset separately.
+
+Run `python3 -B bench/results/medians.py --fleurs` to recompute the 90 displayed speeds from [6,291 FLEURS timings](fleurs-0.4.0.tsv). The download includes the four mixed-timer comparisons and records each timed request once.
+
 ## Method
 
 We ran on a 14-core Apple M4 Pro with 48 GB of unified memory and macOS 27.3. We built transcribe.blood 0.4.0 on 1 January 2027 (Hong Kong time) with Blood 0.0.28. All compared times are local. We reran the English file tables against the same executables. The C++ dictation and corpus scores come from the [original runs](readme-comparison-0.3.0.md#5-method-and-sources).

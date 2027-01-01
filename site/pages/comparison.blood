@@ -32,7 +32,7 @@ priv fn file_method(mut v: web.View<()>, links: Links) {
         v.h2 { v => v.text("Trial data") }
         para(mut v, "The summary includes all builds. The trial files contain individual measurements. For live dictation, the table uses the `later` run with the usual CPU pool.")
         v.nav(web.Attrs { class: "data-links", label: "Benchmark trials in TSV format" }) { v =>
-            View.rich(mut v, "[Full comparison](${links.summary}) [318 file trials](${links.english_files}) [150 ACFT trials](${links.acft_files}) [4,592 paired requests](${links.paired_speech}) [900 live releases](${links.french_live})")
+            View.rich(mut v, "[Full comparison](${links.summary}) [318 file trials](${links.english_files}) [150 ACFT trials](${links.acft_files}) [4,592 paired requests](${links.paired_speech}) [6,291 FLEURS timings](${links.fleurs}) [900 live releases](${links.french_live})")
         }
         note(mut v, "[Recompute the results]($RESULTS#trial-data)")
     }

@@ -41,6 +41,7 @@ priv fn build() needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys
         acft_files: site.add_asset("files-acft-$VERSION.tsv", "../bench/results/files-acft-$VERSION.tsv")?
         french_live: site.add_asset("live-$VERSION.tsv", "../bench/results/live-$VERSION.tsv")?
         paired_speech: site.add_asset("whisperedAudio-$VERSION.tsv", "../bench/results/whisperedAudio-$VERSION.tsv")?
+        fleurs: site.add_asset("fleurs-$VERSION.tsv", "../bench/results/fleurs-$VERSION.tsv")?
         summary: site.add_asset("benchmarks.tsv", BENCHMARKS_TABLE)?
         filters: site.add_asset("benchmarks.js", "pages/benchmarks.js")?
         base_trials: site.add_asset("qwen-live.tsv", "../bench/tools/latency/dictation/qwen-live.tsv")?

@@ -10,7 +10,7 @@ from io import StringIO
 from pathlib import Path
 
 from collect import full_files, paired
-from medians import file_results, groups, live_results, paired_speech, read
+from medians import file_results, fleurs_results, groups, live_results, paired_speech, read
 from summary import (
     base_qwen_trials,
     comparison,
@@ -54,11 +54,28 @@ class SavedTrials(unittest.TestCase):
         for m, style, e, seconds, speed, p50, p95, errors, wer, empty in paired_speech(read("whisperedAudio-0.4.0.tsv")):
             check(style, m, e, time_s=f"{seconds:.2f}", speed_x=f"{speed:.1f}", errors=errors,
                   error_pct=f"{wer:.2f}", median_ms=f"{p50:.1f}", p95_ms=f"{p95:.1f}", empty=empty)
+        timed = set()
+        for m, sample, e, seconds, speed, p50, p95 in fleurs_results(read("fleurs-0.4.0.tsv")):
+            check(sample, m, e, time_s=f"{seconds:.2f}", speed_x=f"{speed:.1f}",
+                  median_ms=f"{p50:.1f}", p95_ms=f"{p95:.1f}")
+            timed.add((sample, m))
+        self.assertEqual(len(timed), 28)
+        for (test, model, engine), r in cells.items():
+            if test in ("en100", "en55", "es40", "fr43"):
+                self.assertEqual(bool(r["speed_x"]), (test, model) in timed, (test, model, engine))
         for run, e, full, now, later, edits, wer in live_results(read("live-0.4.0.tsv")):
             if run == "later" and "parity" not in e:
                 check("live", "TinyASR fr-de", e, wait_ms=f"{full:.2f}", edits_per_100=f"{edits:.2f}", error_pct=f"{wer:.2f}")
                 check("release", "TinyASR fr-de", e, wait_ms=f"{now:.1f}")
                 check("pause", "TinyASR fr-de", e, wait_ms=f"{later:.1f}")
+
+    def test_fleurs_rejects_mixed_clocks_and_missing_recordings(self):
+        rows = read("fleurs-0.4.0.tsv")
+        results = list(fleurs_results(rows))
+        self.assertEqual(len(results), 90)
+        self.assertFalse(any(test == "en100" and model.startswith("Whisper") for model, test, *_ in results))
+        with self.assertRaisesRegex(ValueError, "Missing"):
+            list(fleurs_results(rows[:-1]))
 
     def test_paired_speech_includes_blank_responses_and_matches_inputs(self):
         rows = read("whisperedAudio-0.4.0.tsv")

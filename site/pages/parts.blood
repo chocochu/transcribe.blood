@@ -20,6 +20,7 @@ pub struct Links {
     pub acft_files: str
     pub french_live: str
     pub paired_speech: str
+    pub fleurs: str
     pub summary: str
     pub filters: str
     pub base_trials: str

@@ -168,7 +168,7 @@ function labelRow(row, group, focused) {
   if (!focused) source?.remove();
   const title = focused ? group.title : row.dataset.model;
   button.firstChild.textContent = focused ? "" : title;
-  button.lastChild.textContent = focused ? group.sample + " · " + group.clock : row.dataset.backend;
+  button.lastChild.textContent = focused ? group.sample + " · " + row.dataset.clock : row.dataset.backend;
   button.setAttribute("aria-label", title + " details");
 }
 
@@ -222,6 +222,8 @@ function render() {
     body.hidden = !matched[i].length;
     if (body.hidden) return;
     heading.cells[0].colSpan = columns;
+    const clocks = new Set(matched[i].map(row => row.dataset.clock));
+    heading.querySelector("small").textContent = clocks.size === 1 ? matched[i][0].dataset.clock : group.clock;
     for (const row of matched[i]) {
       head.forEach((th, i) => { row.cells[i].hidden = th.hidden; });
       labelRow(row, group, focused);
