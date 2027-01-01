@@ -38,7 +38,7 @@ Live dictation and file transcription · transcribe.cpp v0.6.0 C API · Offline 
 | **C ABI** | Drop-in `transcribe.cpp` v0.6.0 (`171` exported symbols) for C, Python, Swift, TypeScript, and Rust apps |
 | **Parity** | The reference path produced identical transcripts across [41,260 recordings in eight datasets](bench/results/README.md#public-accuracy) and all paired live trials |
 | **Offline seal** | Engine declares only `.Scheduler` and `libtranscribe.dylib` declares only `.Env`, `.Fs`, `.Scheduler`, `.Random` (zero `.Net`, zero `.Process`); **0 network symbols** verified by [check_seal.sh](packaging/check_seal.sh) |
-| **vs. [`whisper.blood`](https://github.com/Heman10x-NGU/whisper.blood)** | `whisper.blood` is an English-only offline Whisper CLI (`base.en`/`small.en`); `transcribe.blood` is a multi-architecture engine + `transcribe.cpp` v0.6 C library built for sub-100 ms live dictation |
+| **[Speed on M4 Pro](#benchmarks-on-an-m4-pro)** | The source build transcribed **23 min 52 s of English in 1.58 s** with Whisper `base.en`, **4.35×** as fast as 0.3.0. |
 
 ## Transcribe a WAV
 
@@ -136,9 +136,42 @@ ffmpeg -i site/public/voices/english.mp3 -ar 16000 -ac 1 -c:a pcm_s16le english.
 
 ## Benchmarks on an M4 Pro
 
-With stock Whisper `base.en`, the [new decoder](bench/results/offline-sprint.md) transcribed 23 min 52 s of English in **1.58 s**, compared with **6.88 s** for [0.3.0](bench/results/readme-comparison-0.3.0.md) and **1.99 s** for blood-stt in the same run series. The reports compare five engines and include word errors, memory use and [live dictation](bench/results/offline-sprint.md#live-dictation).
+With Whisper `base.en`, the [source build](#build-from-source) (`fe13e85`) ran at **905× real time**. It took **20.7% less time than blood-stt** and made one more word error (110 vs 109 in 4,010 words). The 0.3.0 download uses the earlier decoder.
 
-The graphic and tables below cover the earlier 0.1.0 comparison.
+[![Whisper base.en on Apple M4 Pro. The source build ran at 905× real time, blood-stt at 718×, whisper.blood at 617×, whisper.cpp at 236×, transcribe.blood 0.3.0 at 208× and transcribe.cpp at 148×.](site/public/benchmarks/whisper-base-en.png)](bench/results/offline-sprint.md#file-speed)
+
+### English files
+
+Each cell shows **median time · word error rate** for the same three LibriSpeech files (23 min 52 s). Lower is better for both. We timed each CLI from launch to exit on one 48 GB M4 Pro, including model loading.
+
+| Fastest tested mode | Whisper `base.en` | Whisper `small.en` | TinyASR (CPU) |
+| --- | ---: | ---: | ---: |
+| **transcribe.blood** · source | **1.58 s** · 2.74% | **4.77 s** · 1.60% | **3.62 s** · 3.72% |
+| [blood-stt](https://github.com/forktheseguys/blood-stt) | 1.99 s · 2.72% | 5.68 s · 2.00% | 6.69 s · 3.77% |
+| [whisper.blood](https://github.com/Heman10x-NGU/whisper.blood) `--chunks` | 2.32 s · 2.72% | 7.90 s · 1.80% | — |
+| [whisper.cpp](https://github.com/ggml-org/whisper.cpp) `-p 4` | 6.07 s · 4.19% | 16.63 s · 2.59% | — |
+| transcribe.blood 0.3.0 | 6.88 s · 3.19% | 18.24 s · 1.90% | 13.40 s · 3.94% |
+| [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) v0.6.0 | 9.68 s · 3.19% | 20.84 s · 1.90% | — |
+
+Each column uses the same weights across engines. Whisper used stock F16 on Metal and TinyASR used `en-es-it-pt`. A dash means the engine lacks that model. We ran five rounds for `base.en` and three for each other model.
+
+### TinyASR live dictation
+
+We replayed 12 French FLEURS clips at speaking speed with the `fr-de` pack. To measure the wait when you release the button immediately, we also cut four clips at the last audible frame. Each test ran three times.
+
+| Median result | Source build | blood-stt | `--live --parity` |
+| --- | ---: | ---: | ---: |
+| Wait at the last sound · 4 clips | **43.0 ms** | 102.8 ms | 105.6 ms |
+| Wait with natural trailing silence · 12 clips | 1.23 ms | 1.07 ms | 82.85 ms |
+| Preview edits per 100 characters | **2.09** | 3.18 | 35.08 |
+| Final word error rate | **8.82%** | 9.63% | 9.36% |
+
+The 0.16 ms gap after silence was smaller than the 1 ms clock interval. The faster defaults can change words and use more memory. Both English Whisper models made [more errors on whispered speech](bench/results/offline-sprint.md#accuracy) than 0.3.0. Use `--parity` for the earlier behavior.
+
+[Full results, repeats and memory use](bench/results/offline-sprint.md) · [All five engines and reproduction commands](bench/results/readme-comparison-0.3.0.md#5-method-and-sources) · [Interactive benchmarks](https://transcribe-blood.chocology.dev/benchmarks/)
+
+<details>
+<summary>Earlier 0.1.0 benchmarks, transcript agreement and binary sizes</summary>
 
 <p align="center">
   <img src="assets/readme/benchmarks.webp" width="100%" alt="Apple M4 Pro vs. transcribe.cpp v0.6.0: 93 ms live wait (3.8× faster than 350 ms), 121× real-time file speed on Parakeet, and 1.16 MB C library (89% smaller than 10.51 MB).">
@@ -186,6 +219,8 @@ Homebrew ships the CLI. The transcribe.cpp Metal archive contains five libraries
 | C library from source | **1.16 MB** (`1,164,376` B · 1 file) | 10.51 MB (`10,509,448` B · 5 dylibs) | **−88.9%** (9.35 MB) |
 
 transcribe.cpp bundles ggml for additional model families and hardware backends. transcribe.blood links only to Apple system frameworks.
+
+</details>
 
 ## Supported models
 
