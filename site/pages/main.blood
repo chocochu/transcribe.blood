@@ -34,6 +34,8 @@ priv fn build() needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys
         install: site.url("/install/")
         cli: site.url("/cli/")
         benchmarks: site.url("/benchmarks/")
+        upgrade: site.url("/benchmarks/$PREVIEW/")
+        old_files: site.add_asset("files-0.3.0.tsv", "../bench/results/files-0.3.0.tsv")?
         english_files: site.add_asset("files-$PREVIEW.tsv", "../bench/results/files-$PREVIEW.tsv")?
         french_live: site.add_asset("live-$PREVIEW.tsv", "../bench/results/live-$PREVIEW.tsv")?
         base_trials: site.add_asset("qwen-live.tsv", "../bench/tools/latency/dictation/qwen-live.tsv")?
@@ -62,6 +64,7 @@ priv fn build() needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys
     add_install(mut site, links)
     add_cli(mut site, links)
     add_benchmarks(mut site, links)
+    add_upgrade(mut site, links)
     add_missing(mut site, links)
     let report = site.build()?
     std.sys.Stdio.write_out(report.format_table())?

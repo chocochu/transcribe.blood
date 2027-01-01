@@ -85,7 +85,7 @@ priv fn usage(mut v: web.View<()>, links: Links) {
     v.section(web.Attrs { class: "shell" }) { v =>
         v.h2 { v => v.text("Try it locally") }
         code(mut v, "Homebrew · $VERSION", BREW_CMD, "")
-        note(mut v, "[Build the $PREVIEW preview](${links.install}#build) to try the faster file and live decoders.")
+        note(mut v, "[Build the $PREVIEW preview](${links.install}#build) to try the faster decoders. [What changed in $PREVIEW?](${links.upgrade})")
         v.div(web.Attrs { class: "pick", role: "tablist", label: "Examples" }) { v =>
             tab(mut v, "use", "file", "File", true)
             tab(mut v, "use", "live", "Live", false)

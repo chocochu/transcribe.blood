@@ -1,0 +1,210 @@
+/// Compare the release and the 0.4.0 preview using each build's defaults.
+namespace pages
+
+priv const UPGRADE_REPORT: str = "$REPOSITORY/blob/main/bench/results/$PREVIEW.md"
+
+pub fn add_upgrade(mut site: web.build.Site, links: Links) {
+    add_page(
+        mut site,
+        "/benchmarks/$PREVIEW/",
+        links,
+        links.upgrade,
+        "From 0.3.0 to $PREVIEW | transcribe.blood",
+        "How transcribe.blood $PREVIEW changed transcription speed, word errors and memory use on an M4 Pro. Compare 13 models on the same audio.",
+        [],
+        false,
+        { v =>
+            guide(mut v, "From 0.3.0 to $PREVIEW",
+                "We compared the release and the $PREVIEW preview on one 48 GB Apple M4 Pro. Both used their default decoders. [Compare all five engines](${links.benchmarks})",
+                "[English files](#english-files) [Loaded models](#loaded-models) [Accuracy](#accuracy) [Memory](#memory) [Startup](#startup) [Trial data](#trials)",
+                { v =>
+                    upgrade_files(mut v)
+                    loaded_models(mut v)
+                    upgrade_accuracy(mut v)
+                    upgrade_resources(mut v)
+                    upgrade_method(mut v, links)
+                },
+            )
+        },
+    )
+}
+
+priv fn time_table(mut v: web.View<()>, label: str, hint: str, rows: (mut web.View<()>) -> ()) {
+    v.el("table", web.Attrs { class: "matrix metrics elapsed", label }) { v =>
+        v.el("thead") { v =>
+            v.el("tr") { v =>
+                column_heading(mut v, "Model", hint)
+                column_heading(mut v, "0.3.0", "Median")
+                column_heading(mut v, PREVIEW, "Median")
+                column_heading(mut v, "Change", "Time taken")
+            }
+        }
+        v.el("tbody", web.Attrs {}, rows)
+    }
+}
+
+priv fn time_change(mut v: web.View<()>, before: f64, after: f64) {
+    let percent = std.text.fmt_f64_fixed((after - before).abs() * 100.0 / before, 1)
+    if after > before {
+        difference(mut v, "+$percent%", "more time", true)
+    } else {
+        difference(mut v, "${std.text.fmt_f64_fixed(before / after, 2)}×", "$percent% less", false)
+    }
+}
+
+priv fn previous_files(model: str) -> ((f64, u32), (f64, u32)) {
+    match model {
+        "base.en" => ((6.877651834, 128), (11.531464584, 234))
+        "small.en" => ((18.238963374, 76), (30.445959207, 167))
+        _ => ((13.399998709, 158), (22.362461751, 282))
+    }
+}
+
+priv fn file_pair(model: str, five: bool) -> ((f64, u32), (f64, u32)) {
+    let (old_three, old_five) = previous_files(model)
+    let (new_three, new_five) = current_files(model)
+    if five { (old_five, new_five) } else { (old_three, new_three) }
+}
+
+priv fn upgrade_files(mut v: web.View<()>) {
+    v.section(web.Attrs { id: "english-files" }) { v =>
+        for five in [false, true] {
+            let ((before, old_errors), (after, new_errors)) = file_pair("base.en", five)
+            let duration = if five { "39 min 42 s" } else { "23 min 52 s" }
+            v.div { v =>
+                v.attr("data-files", if five { "five" } else { "three" })
+                v.h2 { v => v.text("${std.text.fmt_f64_fixed(before / after, 2)}× as fast with Whisper base.en") }
+                para(mut v, "The same $duration of English took ${std.text.fmt_f64_fixed(after, 2)} s, down from ${std.text.fmt_f64_fixed(before, 2)} s. The new decoder made ${old_errors - new_errors} fewer word errors. Both timings include startup and model loading.")
+            }
+        }
+        v.div(web.Attrs { class: "selectors file-options" }) { v => file_options(mut v) }
+        v.div(web.Attrs { class: "file-sets" }) { v =>
+            v.aria(.Live(.Polite))
+            for five in [false, true] {
+                v.div { v =>
+                    v.attr("data-files", if five { "five" } else { "three" })
+                    v.p { v => v.text("LibriSpeech · ${sample_size(five)}") }
+                    time_table(mut v, "Time and word errors · ${sample_size(five)}", "English files", { v =>
+                        for model in ["base.en", "small.en", "TinyASR"] {
+                            let ((before, old_errors), (after, new_errors)) = file_pair(model, five)
+                            v.el("tr") { v =>
+                                if model == "TinyASR" { subject(mut v, model, "en-es-it-pt · CPU") }
+                                else { subject(mut v, "Whisper $model", "F16 · Metal") }
+                                for (seconds, errors) in [(before, old_errors), (after, new_errors)] {
+                                    v.el("td") { v =>
+                                        v.text("${std.text.fmt_f64_fixed(seconds, 2)} s")
+                                        meter(mut v, seconds.to_f32() / if five { 32.0 } else { 20.0 })
+                                        v.el("small") { v => v.text("$errors errors") }
+                                    }
+                                }
+                                time_change(mut v, before, after)
+                            }
+                        }
+                    })
+                }
+            }
+        }
+        note(mut v, "We used five rounds for base.en on three files and three rounds for the other tests. Each bar shows elapsed time. Shorter is faster.")
+        fold(mut v, "parallel", "Where the time went", { v =>
+            para(mut v, "With the model loaded, 0.3.0 spent 4.83 of 6.64 seconds generating tokens for 54 windows in sequence. The new Whisper decoder cuts near pauses and processes up to 24 windows together. TinyASR divides long recordings among CPU workers.")
+            note(mut v, "[How the decoders work]($RESULTS#where-the-time-went) · [Short clips, ACFT and Turbo]($UPGRADE_REPORT#english-files)")
+        })
+    }
+}
+
+priv fn loaded_models(mut v: web.View<()>) {
+    v.section(web.Attrs { id: "loaded-models" }) { v =>
+        v.h2 { v => v.text("Loaded models") }
+        para(mut v, "Processing time fell in 24 of 26 tests. Cohere 2 Nano took slightly longer on both inputs. We sent each recording to a loaded model as fast as possible.")
+        v.div(web.Attrs { class: "selectors duration-options" }) { v =>
+            v.el("fieldset", web.Attrs { class: "pick stats" }) { v =>
+                v.el("legend", web.Attrs { class: "sr" }) { v => v.text("Recording length") }
+                choice(mut v, "duration", "short", "11.76 s", false)
+                choice(mut v, "duration", "long", "58.80 s", true)
+            }
+        }
+        v.div(web.Attrs { class: "durations" }) { v =>
+            v.aria(.Live(.Polite))
+            for long in [false, true] {
+                let length = if long { "58.80 s" } else { "11.76 s" }
+                v.div { v =>
+                    v.attr("data-duration", if long { "long" } else { "short" })
+                    time_table(mut v, "Request time · $length of audio", "$length of audio", { v =>
+                        let requests: [(str, str, (f64, f64), (f64, f64))] = [
+                            ("Whisper", "base.en", (68.3, 46.4), (250.2, 109.2)),
+                            ("Whisper", "small.en", (205.1, 115.1), (713.7, 299.3)),
+                            ("TinyASR", "en-es-it-pt", (67.8, 45.8), (393.3, 117.8)),
+                            ("TinyASR", "fr-de", (87.5, 65.3), (622.5, 165.0)),
+                            ("TinyASR", "en-ru-uk", (85.4, 65.2), (464.7, 150.6)),
+                            ("Parakeet", "v3", (79.7, 59.8), (307.1, 216.9)),
+                            ("Parakeet", "Ultra", (79.0, 59.0), (361.7, 218.1)),
+                            ("Parakeet", "v2", (72.9, 56.6), (292.2, 214.0)),
+                            ("Cohere", "2 Nano", (51.4, 51.6), (234.6, 239.5)),
+                            ("Whisper", "base", (61.3, 40.3), (217.9, 102.9)),
+                            ("Whisper", "small", (176.9, 101.4), (605.7, 273.1)),
+                            ("Whisper", "medium", (487.1, 243.4), (1271.3, 770.2)),
+                            ("Whisper", "large-v3-turbo", (607.1, 219.5), (1881.6, 898.9)),
+                        ]
+                        for (name, weights, short_pair, long_pair) in requests {
+                            let (before, after) = if long { long_pair } else { short_pair }
+                            v.el("tr") { v =>
+                                subject(mut v, name, weights)
+                                for ms in [before, after] {
+                                    v.el("td") { v => v.text("${std.text.fmt_f64_fixed(ms, 1)} ms") }
+                                }
+                                time_change(mut v, before, after)
+                            }
+                        }
+                    })
+                }
+            }
+        }
+        note(mut v, "We used French audio for TinyASR fr-de and English for the other models. [Word error rates and results with a new process per request]($UPGRADE_REPORT#loaded-models)")
+    }
+}
+
+priv fn upgrade_accuracy(mut v: web.View<()>) {
+    v.section(web.Attrs { id: "accuracy" }) { v =>
+        v.h2 { v => v.text("Accuracy") }
+        para(mut v, "On whispered speech, TinyASR en-es-it-pt returned five empty transcripts, down from 38. Both English Whisper models made more errors on whispers, even as their scores improved on English FLEURS.")
+        pair_chart(mut v, "Word error rate", "164 whispered sentences", "Whispered English · 1,944 reference words", true, { v =>
+            pair_row(mut v, "Whisper", "base.en", "7.46%", "8.28%")
+            pair_row(mut v, "Whisper", "small.en", "4.99%", "5.71%")
+            pair_row(mut v, "TinyASR", "en-es-it-pt", "36.01%", "7.77%")
+            pair_row(mut v, "TinyASR", "en-ru-uk", "34.41%", "6.58%")
+        })
+        note(mut v, "Lower is better. Whisper large-v3-turbo also made more errors on all three language samples. [Read speech, FLEURS and multilingual results]($UPGRADE_REPORT#accuracy)")
+    }
+}
+
+priv fn upgrade_resources(mut v: web.View<()>) {
+    v.section(web.Attrs { id: "memory" }) { v =>
+        v.h2 { v => v.text("Memory") }
+        para(mut v, "Processing more audio in parallel used more memory. We measured the peak physical footprint of a single process, including Metal allocations.")
+        memory_chart(mut v, true)
+        note(mut v, "The CLI stayed at 2.33 MB on this Mac, excluding model weights.")
+    }
+    v.section(web.Attrs { id: "startup" }) { v =>
+        v.h2 { v => v.text("Startup and serving") }
+        para(mut v, "We transcribed an 11 s clip from a new executable path, then separately measured repeated requests with the model loaded.")
+        pair_chart(mut v, "Median time", "JFK recording", "Whisper on Metal · launch and repeated requests", true, { v =>
+            pair_row(mut v, "Whisper base.en", "New path", "204.2 ms", "149.3 ms")
+            pair_row(mut v, "Whisper small.en", "New path", "360.1 ms", "212.4 ms")
+            pair_row(mut v, "Whisper base.en", "Loaded", "55.9 ms", "33.6 ms")
+            pair_row(mut v, "Whisper small.en", "Loaded", "172.3 ms", "86.3 ms")
+        })
+        note(mut v, "Medians cover 11 launches or 40 requests. The OS could still cache shaders and model files. [Ranges, p95 and memory]($UPGRADE_REPORT#startup-and-serving)")
+    }
+}
+
+priv fn upgrade_method(mut v: web.View<()>, links: Links) {
+    v.section(web.Attrs { id: "trials" }) { v =>
+        v.h2 { v => v.text("Trial data") }
+        para(mut v, "We tested [0.3.0 · 8c5d7c9]($REPOSITORY/tree/8c5d7c91ee8b8f6937eede041bed8a878a152caa) and [$PREVIEW · fe13e85]($CURRENT_BUILD) on the same audio and weights. Select the transcribe.blood rows in each file.")
+        v.nav(web.Attrs { class: "data-links", label: "Version comparison data in TSV format" }) { v =>
+            View.rich(mut v, "[0.3.0 files](${links.old_files}) [$PREVIEW files](${links.english_files})")
+        }
+        para(mut v, "The faster defaults can change words and punctuation. [Build the $PREVIEW preview](${links.install}#build) to try them. Use [--parity](${links.cli}#flags) for the earlier file decoder or `--live --parity` for earlier TinyASR dictation. The C API keeps its existing behavior.")
+        note(mut v, "[Full version comparison]($UPGRADE_REPORT) · [Five-engine benchmarks](${links.benchmarks})")
+    }
+}

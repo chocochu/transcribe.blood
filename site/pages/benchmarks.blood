@@ -290,7 +290,7 @@ pub fn add_benchmarks(mut site: web.build.Site, links: Links) {
         false,
         { v =>
             guide(mut v, "Benchmarks",
-                "Five speech engines on one 48 GB Apple M4 Pro. We tested the [transcribe.blood $PREVIEW preview](${links.install}#build) on the same recordings as the other engines.",
+                "Five engines on one 48 GB Apple M4 Pro. We tested the [transcribe.blood $PREVIEW preview](${links.install}#build). [What changed from 0.3.0 to $PREVIEW?](${links.upgrade})",
                 "[English files](#english-files) [TinyASR live](#tinyasr-live) [Peak memory](#memory) [Test setup](#file-method) [Trial data](#trials) [Earlier tests](#earlier)",
                 { v =>
                     english_files(mut v)

@@ -13,6 +13,8 @@ pub struct Links {
     pub install: str
     pub cli: str
     pub benchmarks: str
+    pub upgrade: str
+    pub old_files: str
     pub english_files: str
     pub french_live: str
     pub base_trials: str
@@ -238,16 +240,20 @@ pub fn add_page(
     let theme_bg = rgb(ui.Theme.dark().bg)
     let inline_css = "${fonts(links)}${controls()}"
     let canonical = if !links.origin.is_empty() && !here.is_empty() { "${links.origin}$here" } else { "" }
-    let is_bench = here == links.benchmarks
+    let upgrade = here == links.upgrade
+    let is_bench = here == links.benchmarks || upgrade
+    let chart = if upgrade { "upgrade-$PREVIEW.png" } else { "whisper-base-en.png" }
     let social = if !links.origin.is_empty() && !here.is_empty() {
         web.Social {
             card: .LargeImage
             site_name: "transcribe.blood"
-            image: if is_bench { "${links.origin}${links.benchmarks}whisper-base-en.png" } else { "${links.origin}${links.share}" }
+            image: if is_bench { "${links.origin}${links.benchmarks}$chart" } else { "${links.origin}${links.share}" }
             image_width: 1200u32
             image_height: 630u32
-            image_alt: if is_bench {
-                "Whisper base.en on an Apple M4 Pro. For 23 min 52 s of English, transcribe.blood $PREVIEW took 1.58 s, blood-stt v0.1.0 took 1.99 s and whisper.blood v2 took 2.32 s."
+            image_alt: if upgrade {
+                "On three English files, transcribe.blood $PREVIEW ran 4.35× as fast as 0.3.0 with Whisper base.en, 3.83× with small.en and 3.70× with TinyASR."
+            } else if is_bench {
+                "Whisper base.en on an Apple M4 Pro. For 23 min 52 s of English, transcribe.blood $PREVIEW took 1.58 s, blood-stt $STT_VERSION took 1.99 s and whisper.blood $WB_VERSION took 2.32 s."
             } else {
                 "transcribe.blood. Speech to text, right on your Mac. An English transcript follows the shape of the audio waveform."
             }
@@ -293,7 +299,7 @@ pub fn add_page(
                         v.text("CLI")
                     }
                     v.link(links.benchmarks) { v =>
-                        if here == links.benchmarks { v.aria(.Current("page")) }
+                        if is_bench { v.aria(.Current(if upgrade { "location" } else { "page" })) }
                         v.text("Benchmarks")
                     }
                     v.link(REPOSITORY) { v => v.text("GitHub") }
