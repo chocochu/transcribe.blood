@@ -12,7 +12,7 @@ With `base.en`, 0.4.0 made 110 errors in 4,010 reference words. Both blood-stt a
 
 In [live dictation](#live-dictation), TinyASR returned the final text **43 ms** after the last sound on four French clips, compared with **103 ms** for blood-stt. With a pause before release, both took about 1 ms.
 
-The 0.4.0 numbers come from the upcoming release at [`fe13e85`](https://github.com/chocochu/transcribe.blood/tree/fe13e85f10c85d63fd940b57ce1c0414ab4c0e21) on one 48 GB M4 Pro. [Compare 0.3.0 with 0.4.0](0.4.0.md) for changes in speed, accuracy and memory.
+We measured the 0.4.0 engine at [`fe13e85`](https://github.com/chocochu/transcribe.blood/tree/fe13e85f10c85d63fd940b57ce1c0414ab4c0e21) on one 48 GB M4 Pro. [Compare 0.3.0 with 0.4.0](0.4.0.md) for changes in speed, accuracy and memory.
 
 **The 0.4.0 CLI and Blood sessions use the faster paths by default** for eligible files and TinyASR live dictation. Split points, words and punctuation can change. Use `--parity` for the earlier file decoder, `--live --parity` for the earlier TinyASR previews and final, or `model.session(.None, true)` in Blood. The C API keeps its original decoder.
 
@@ -504,7 +504,7 @@ We ran on a 14-core Apple M4 Pro with 48 GB of unified memory and macOS 27.3. We
 
 | Engine | Exact code | Build and modes |
 | --- | --- | --- |
-| transcribe.blood 0.4.0 | [`fe13e85`](https://github.com/chocochu/transcribe.blood/tree/fe13e85f10c85d63fd940b57ce1c0414ab4c0e21) | Preview, release build, default unless marked `--parity` |
+| transcribe.blood 0.4.0 | [`fe13e85`](https://github.com/chocochu/transcribe.blood/tree/fe13e85f10c85d63fd940b57ce1c0414ab4c0e21) | Release build, default unless marked `--parity` |
 | blood-stt v0.1.0 | [`932a5d5`](https://github.com/forktheseguys/blood-stt/tree/932a5d53b619edc09993bd147e1174ee33981d34) | Blood 0.0.23, `bench.mac` on Metal, CPU for TinyASR and Cohere |
 | whisper.blood v2 | [`9d2bb14`](https://github.com/Heman10x-NGU/whisper.blood/tree/9d2bb14a1a004902de43393d4eced2e2a5d3d0c3) | Blood 0.0.22, default, `--chunks` on stock, `--trim` on ACFT, native `serve` |
 | whisper.cpp v1.9.6 | [`96ec4d9`](https://github.com/ggml-org/whisper.cpp/tree/96ec4d9823e9d0211944172da35f9f29134af990) | Release build, greedy, default or four processors (`-p 4`) |

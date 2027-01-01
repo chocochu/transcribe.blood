@@ -25,7 +25,7 @@ Live dictation and file transcription · transcribe.cpp v0.6.0 C API · Offline 
 </p>
 
 <p>
-  <b>transcribe.blood 0.4.0 preview</b> · Apple Silicon macOS 15+ (Metal), Linux x86-64 (NVIDIA CUDA &amp; CPU), Windows x86-64 (CPU) · PRs welcome for <b>M1–M5 testing</b>, <b>new model families</b>, <b>quantizations</b>, and <b>Vulkan</b>.
+  <a href="https://github.com/chocochu/transcribe.blood/releases/tag/v0.4.0"><b>transcribe.blood 0.4.0</b></a> · Apple Silicon macOS 15+ (Metal), Linux x86-64 (NVIDIA CUDA &amp; CPU), Windows x86-64 (CPU) · PRs welcome for <b>M1–M5 testing</b>, <b>new model families</b>, <b>quantizations</b>, and <b>Vulkan</b>.
 </p>
 
 </div>
@@ -36,15 +36,13 @@ Live dictation and file transcription · transcribe.cpp v0.6.0 C API · Offline 
 | --- | --- |
 | **Models** | Unmodified `transcribe.cpp` GGUFs — **Qwen3-ASR**, **Parakeet**, **Whisper**, **Cohere Transcribe 2**, and CPU **Silero VAD** — plus **TinyASR** packs on the CPU (no `ggml`, no `transcribe.cpp`, no Python) |
 | **C ABI** | Drop-in `transcribe.cpp` v0.6.0 (`171` exported symbols) for C, Python, Swift, TypeScript, and Rust apps |
-| **Parity** | The reference path produced identical transcripts across [41,260 recordings in eight datasets](bench/results/README.md#public-accuracy) and all paired live trials |
+| **Parity** | In 0.4.0, `--parity` reproduced the earlier text in [41 file tests and 138 TinyASR live sessions](bench/results/0.4.0.md#reproduce) |
 | **Offline seal** | Engine declares only `.Scheduler` and `libtranscribe.dylib` declares only `.Env`, `.Fs`, `.Scheduler`, `.Random` (zero `.Net`, zero `.Process`); **0 network symbols** verified by [check_seal.sh](packaging/check_seal.sh) |
 | **[Speed on M4 Pro](#benchmarks-on-an-m4-pro)** | With Whisper `base.en`, 0.4.0 transcribed **23 min 52 s of English in 1.58 s** (905× real time). |
 
 ## Transcribe a WAV
 
 Start with a **16 kHz mono WAV** on Apple Silicon (macOS 15+, Metal 3.2), Linux `x86_64` (NVIDIA CUDA compute capability 7.5+ or CPU), or Windows `x86_64` (CPU: TinyASR & Silero VAD).
-
-The installers provide the latest release, 0.3.0. [Build 0.4.0 from source](#build-from-source) to try the faster defaults and `--parity`.
 
 On macOS or Linux, install the CLI with curl.
 
@@ -60,7 +58,7 @@ Or install the same CLI with [Homebrew](https://brew.sh/).
 brew install chocochu/tap/transcribe-blood
 ```
 
-On Windows (`x86_64`), use [Scoop](https://scoop.sh/), [WinGet](https://learn.microsoft.com/windows/package-manager/winget/), or the [v0.3.0 GitHub Release](https://github.com/chocochu/transcribe.blood/releases/tag/v0.3.0) `.zip` (see [packaging/INSTALL.md](packaging/INSTALL.md)):
+On Windows (`x86_64`), download the [0.4.0 CLI ZIP](https://github.com/chocochu/transcribe.blood/releases/download/v0.4.0/transcribe-blood-0.4.0-x86_64-windows.zip) or install with [Scoop](https://scoop.sh/) or [WinGet](https://learn.microsoft.com/windows/package-manager/winget/).
 
 ```powershell
 scoop bucket add transcribe-blood https://github.com/chocochu/transcribe.blood
@@ -122,7 +120,7 @@ sh install.sh --version 0.0.28 && rm install.sh
 export PATH="$HOME/.blood/bin:$PATH"
 
 # 2. Clone & build (on Windows: blood --frozen build asr.main --release -o transcribe.exe)
-git clone https://github.com/chocochu/transcribe.blood && cd transcribe.blood
+git clone --branch v0.4.0 https://github.com/chocochu/transcribe.blood && cd transcribe.blood
 blood pkg fetch
 blood --frozen build asr.main --release -o ./transcribe
 
@@ -138,7 +136,7 @@ ffmpeg -i site/public/voices/english.mp3 -ar 16000 -ac 1 -c:a pcm_s16le english.
 
 ## Benchmarks on an M4 Pro
 
-With Whisper `base.en`, [transcribe.blood 0.4.0](https://github.com/chocochu/transcribe.blood/tree/fe13e85f10c85d63fd940b57ce1c0414ab4c0e21) took **20.7% less time than blood-stt v0.1.0** and made one more word error (110 vs 109 in 4,010 words). We tested the upcoming release at `fe13e85`.
+With Whisper `base.en`, [transcribe.blood 0.4.0](https://github.com/chocochu/transcribe.blood/tree/fe13e85f10c85d63fd940b57ce1c0414ab4c0e21) took **20.7% less time than blood-stt v0.1.0** and made one more word error (110 vs 109 in 4,010 words). We benchmarked the engine at `fe13e85`.
 
 [![Whisper base.en on Apple M4 Pro. transcribe.blood 0.4.0 ran at 905× real time, blood-stt v0.1.0 at 718×, whisper.blood v2 at 617×, whisper.cpp v1.9.6 at 236× and transcribe.cpp v0.6.0 at 148×.](site/public/benchmarks/whisper-base-en.png)](bench/results/offline-sprint.md#file-speed)
 
@@ -229,13 +227,13 @@ transcribe.cpp bundles ggml for additional model families and hardware backends.
 
 Unmodified `transcribe.cpp` GGUF files (`Q8_0`, `F16`, or `F32`; Silero VAD uses `F32`) and TinyASR packs (`.tzf`, `.tzf.gz`).
 
-| Family | Verified & benchmarked (`Q8_0`) | Additional supported variants *(unverified)* | Capabilities | Docs |
+| Family | Tested checkpoints | Additional supported variants | Capabilities | Docs |
 | --- | --- | --- | --- | --- |
 | **Qwen3-ASR** | [`qwen3-asr-1.7b`][qwen] (base & [Koelony HK][qwen-hk]), `qwen3-asr-0.6b` | Compatible fine-tunes (`Q8_0`/`F16`/`F32`) | live dictation (400 ms), auto lang ID, offline | [parity/qwen](bench/tools/parity/qwen/README.md) · [latency/dictation](bench/tools/latency/dictation/README.md) |
-| **Parakeet** | [`unified-en-0.6b`][unified], [`tdt-0.6b-v3`][tdt], [`tdt-0.6b-ultra`][ultra] | `tdt-0.6b-v2`, `tdt-1.1b`, `rnnt-0.6b`, `rnnt-1.1b` (`Q8_0`/`F16`/`F32`) | buffered streaming (`unified`), token timestamps (C API), long files split at pauses (`ultra`), offline | [parity/unified](bench/tools/parity/unified/README.md) · [parity/tdt](bench/tools/parity/tdt/README.md) |
-| **Whisper** | [`whisper-base`][whisper] | `whisper-tiny`, `small`, `medium`, `large`, `large-v2`, `large-v3`, `large-v3-turbo`, `.en` (`Q8_0`/`F16`/`F32`) | segment timestamps (C API), auto lang ID, multi-window offline | [parity/whisper](bench/tools/parity/whisper/README.md) |
+| **Parakeet** | [`unified-en-0.6b`][unified], `tdt-0.6b-v2`, [`tdt-0.6b-v3`][tdt], [`tdt-0.6b-ultra`][ultra] | `tdt-1.1b`, `rnnt-0.6b`, `rnnt-1.1b` (`Q8_0`/`F16`/`F32`) | buffered streaming (`unified`), token timestamps (C API), long files split at pauses (`ultra`), offline | [parity/unified](bench/tools/parity/unified/README.md) · [parity/tdt](bench/tools/parity/tdt/README.md) |
+| **Whisper** | [`whisper-base`][whisper], `base.en`, `small`, `small.en`, `medium`, `large-v3-turbo` | `tiny`, `tiny.en`, `medium.en`, `large`, `large-v2`, `large-v3` | segment timestamps (C API), auto lang ID, multi-window offline | [parity/whisper](bench/tools/parity/whisper/README.md) |
 | **Cohere Transcribe 2** | [`nano`][cohere-nano], [`cohere-transcribe-2.0`][cohere] | `F16`/`F32` | 14 languages, segment timestamps (C API), long files split at quiet moments, offline | [native/cohere](native/cohere/README.md) |
-| **TinyASR** | [`yue`][tiny], [`en-ru-uk`][tiny], [`en-es-it-pt`][tiny] *(CPU)* | The other packs of the same collection | word timestamps (C API), files split at pauses, language must be chosen when a pack has several | [native/tiny](native/tiny/README.md) |
+| **TinyASR** | [`yue`][tiny], [`en-ru-uk`][tiny], [`en-es-it-pt`][tiny], [`fr-de`][tiny] *(CPU)* | The other packs of the same collection | live dictation, word timestamps (C API), files split at pauses, explicit language for multilingual packs | [native/tiny](native/tiny/README.md) |
 | **Silero VAD** | [`silero-vad-v6.2`][silero] *(`F32`, CPU)* | — | streaming & batch VAD, `--live --vad`, C API | [native/silero](native/silero/README.md) |
 
 [qwen]: https://huggingface.co/handy-computer/Qwen3-ASR-1.7B-gguf/blob/0e0a596e3959c3f3f2ab7d443a5b6f0f4a4bba6f/Qwen3-ASR-1.7B-Q8_0.gguf
@@ -249,7 +247,7 @@ Unmodified `transcribe.cpp` GGUF files (`Q8_0`, `F16`, or `F32`; Silero VAD uses
 [tiny]: https://huggingface.co/TelegramMessenger/TinyASR/tree/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models
 [silero]: https://huggingface.co/handy-computer/silero-vad-v6.2-gguf/blob/a9b2d61c20ae4ddf3644edb34969e8185a485448/silero-vad-v6.2-F32.gguf
 
-Parity and benchmark claims apply to the **Verified & benchmarked** checkpoints of the GGUF families, TinyASR [differs slightly](native/tiny/README.md); additional variants share the same kernels and load-time invariant checks ([checkpoint.blood](native/engine/checkpoint.blood)). **Not yet supported:** Parakeet CTC heads, 4/5/6-bit quants, other `transcribe.cpp` families (Moonshine, Canary, the first Cohere Transcribe, SenseVoice, Voxtral, Granite, GigaAM), diarization, standalone lang-ID, and turn detection.
+The [benchmarks](bench/results/offline-sprint.md) and [parity tests](bench/README.md) cover specific models and weight formats. The faster defaults can change the text. See [TinyASR behavior](native/tiny/README.md) and [checkpoint validation](native/engine/checkpoint.blood). **Not yet supported:** Parakeet CTC heads, 4/5/6-bit quants, other `transcribe.cpp` families (Moonshine, Canary, the first Cohere Transcribe, SenseVoice, Voxtral, Granite, GigaAM), diarization, standalone lang-ID, and turn detection.
 
 ## Use an existing transcribe.cpp client
 
@@ -273,7 +271,7 @@ TRANSCRIBE_LIBRARY="$lib" python3 app.py
 | --- | --- |
 | **Compiled apps** | Create `ln -s libtranscribe.dylib lib/libtranscribe.0.6.dylib` and match `@rpath/libtranscribe.0.6.dylib` ([switch & rollback guide](packaging/INSTALL.md#switch-an-existing-v060-app-and-roll-back)); static clients need rebuilding |
 | **Bindings tested** | [C & Python](bench/tools/compatibility/swap/README.md), [Swift, TypeScript & Rust](bench/tools/compatibility/bindings/README.md) |
-| **Backend & threading** | Metal on Apple Silicon or CUDA on Linux (build from source) for GPU checkpoints. Silero VAD and TinyASR run on the CPU without a GPU (macOS, Linux, Windows). The C API uses a width of four for TinyASR. The [CLI and Blood sessions](native/tiny/README.md) use up to eight per layer. Parakeet's predictor uses available CPU threads. Batches run serially. Qwen rejects `TRANSCRIBE_KV_TYPE_F32`. |
+| **Backend & threading** | Metal on Apple Silicon or CUDA on Linux for GPU checkpoints. Silero VAD and TinyASR run on the CPU without a GPU (macOS, Linux, Windows). The C API uses a width of four for TinyASR. The [CLI and Blood sessions](native/tiny/README.md) use up to eight per layer. Parakeet's predictor uses available CPU threads. Batches run serially. Qwen rejects `TRANSCRIBE_KV_TYPE_F32`. |
 | **Streaming & timestamps** | Buffered C API streaming on Unified only; Parakeet token times, TinyASR word times, Whisper & Cohere segment times in C API |
 
 ## Embed in Blood

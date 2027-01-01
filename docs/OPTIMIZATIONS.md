@@ -6,6 +6,8 @@ Qwen uses the live preview as a draft. The final pass verifies each token agains
 
 ## 1. Measured results
 
+For 0.4.0, see [Whisper batching, TinyASR and Parakeet changes](../bench/results/offline-sprint.md#where-the-time-went) and the [comparison with 0.3.0](../bench/results/0.4.0.md).
+
 ### Qwen source comparison
 
 In the [longer recording tests](../bench/tools/latency/dictation/README.md#longer-recordings), we always sent new audio in the last frame. This ruled out [reusing a completed transcript](#o4-reuse-an-exact-audio-match-at-release). The timings capture the combined effects of draft retention, matching, prompt caching and matrix multiplication.
@@ -14,7 +16,7 @@ In the [longer recording tests](../bench/tools/latency/dictation/README.md#longe
 
 ### Earlier package comparison
 
-See the [transcribe.blood 0.1.0 alpha benchmarks](../README.md#benchmarks-on-an-m4-pro) for the comparison with transcribe.cpp v0.6.0. The [earlier package](../bench/results/README.md#earlier-package) used the same Mac but a different build. [Early Qwen tests](../bench/tools/parity/qwen/README.md) also used a one-second preview interval, which changed to 400 ms. Direct comparisons across those runs mix several changes.
+See the [transcribe.blood 0.1.0 alpha benchmarks](../bench/results/README.md#earlier-benchmarks) for the comparison with transcribe.cpp v0.6.0. The [earlier package](../bench/results/README.md#earlier-package) used the same Mac but a different build. [Early Qwen tests](../bench/tools/parity/qwen/README.md) also used a one-second preview interval, which changed to 400 ms. Direct comparisons across those runs mix several changes.
 
 **Duration matters.** C++ was faster on [joined Unified recordings](../bench/results/README.md#longer-recordings). Above 120 seconds the upstream default also changes attention context. On Qwen, joining clips into two files over two minutes long increased both engines’ mixed error rate from 4.85% to 17.49%. Agreement with a reference engine measures implementation fidelity. Human transcripts measure recognition quality.
 
