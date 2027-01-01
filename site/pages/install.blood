@@ -7,12 +7,12 @@ pub fn add_install(mut site: web.build.Site, links: Links) {
         links,
         links.install,
         "Install | transcribe.blood",
-        "Install transcribe.blood $VERSION on macOS (Apple Silicon), Linux (NVIDIA CUDA & CPU), or Windows (CPU), transcribe a WAV, manage offline models or switch a transcribe.cpp v0.6.0 app.",
+        "Install transcribe.blood v$VERSION on macOS (Apple Silicon), Linux (NVIDIA CUDA & CPU), or Windows (CPU), transcribe a WAV, manage offline models or switch a transcribe.cpp v0.6.0 app.",
         [],
         false,
         { v =>
             guide(mut v, "Install",
-                "Run [MIT-licensed](${links.license}) transcribe.blood $VERSION on Apple Silicon (macOS 15+, Metal 3.2), Linux `x86_64` (NVIDIA CUDA 7.5+ or CPU), or Windows `x86_64` (CPU: TinyASR & Silero VAD).",
+                "Run [MIT-licensed](${links.license}) transcribe.blood v$VERSION on Apple Silicon (macOS 15+, Metal 3.2), Linux `x86_64` (NVIDIA CUDA 7.5+ or CPU), or Windows `x86_64` (CPU: TinyASR & Silero VAD).",
                 "[CLI setup](#setup) [Models](#model) [First WAV](#transcribe) [Swap library](#swap) [Roll back](#rollback) [Blood API](#embed)",
                 { v =>
                     setup(mut v)
@@ -42,13 +42,13 @@ priv fn setup(mut v: web.View<()>) {
         code(mut v, "curl", CURL_CMD, "")
         note(mut v, "The [installer]($INSTALL_URL) verifies the release checksum and installs `transcribe` in `~/.local/bin`. Follow the printed `PATH` instructions if needed. Run it again to update.")
         code(mut v, "Homebrew", BREW_CMD, "")
-        note(mut v, "The [transcribe.blood $VERSION release]($RELEASE_URL) includes the Windows CLI, C SDKs and full packages for all three platforms.")
+        note(mut v, "The [transcribe.blood v$VERSION release]($RELEASE_URL) includes the Windows CLI, C SDKs and full packages for all three platforms.")
         v.div(web.Attrs { class: "methods" }) { v =>
             v.el("details") { v =>
                 v.attr("name", "setup")
                 v.el("summary") { v => v.text("Windows (Scoop / WinGet)") }
                 v.div(web.Attrs { id: "windows", class: "more" }) { v =>
-                    para(mut v, "Download the [Windows $VERSION ZIP]($REPOSITORY/releases/download/v$VERSION/transcribe-blood-${VERSION}-x86_64-windows.zip) or use [Scoop](https://scoop.sh/) or [WinGet](https://learn.microsoft.com/windows/package-manager/winget/). The Windows CLI runs TinyASR and Silero VAD on CPU.")
+                    para(mut v, "Download the [Windows v$VERSION ZIP]($REPOSITORY/releases/download/v$VERSION/transcribe-blood-${VERSION}-x86_64-windows.zip) or use [Scoop](https://scoop.sh/) or [WinGet](https://learn.microsoft.com/windows/package-manager/winget/). The Windows CLI runs TinyASR and Silero VAD on CPU.")
                     shell(mut v, WINDOWS_CMD)
                 }
             }
@@ -56,7 +56,7 @@ priv fn setup(mut v: web.View<()>) {
                 v.attr("name", "setup")
                 v.el("summary") { v => v.text("Build from source") }
                 v.div(web.Attrs { id: "build", class: "more" }) { v =>
-                    para(mut v, "From the root of the [transcribe.blood $VERSION source tree]($REPOSITORY/tree/v$VERSION), use [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28), Git and Apple Clang on macOS (Clang 18+ on Linux/Windows). For Linux with an NVIDIA GPU (compute capability 7.5+), build the CUDA kernels first ([CUDA guide]($REPOSITORY/blob/v$VERSION/bench/cuda/README.md)). CPU models (TinyASR and Silero VAD) also build on Linux and Windows (`-o .native/cli/transcribe.exe`) without a GPU SDK. This adds `transcribe` to your current terminal session.")
+                    para(mut v, "From the root of the [transcribe.blood v$VERSION source tree]($REPOSITORY/tree/v$VERSION), use [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28), Git and Apple Clang on macOS (Clang 18+ on Linux/Windows). For Linux with an NVIDIA GPU (compute capability 7.5+), build the CUDA kernels first ([CUDA guide]($REPOSITORY/blob/v$VERSION/bench/cuda/README.md)). CPU models (TinyASR and Silero VAD) also build on Linux and Windows (`-o .native/cli/transcribe.exe`) without a GPU SDK. This adds `transcribe` to your current terminal session.")
                     shell(mut v, BUILD)
                     fold(mut v, "dylib", "Build the optional dynamic library", { v =>
                         para(mut v, "For [app switching](#swap), set `TRANSCRIBE_INCLUDE` to the [transcribe.cpp v0.6.0 `include` directory](https://github.com/handy-computer/transcribe.cpp/tree/v0.6.0/include). Pass `.so` on Linux or `transcribe.dll` on Windows (also writes `transcribe_runtime.dll`) to `abi/build.py`.")
@@ -160,7 +160,7 @@ priv fn transcribe_file(mut v: web.View<()>, links: Links) {
         para(mut v, "Run once as a file, then at speaking speed with `--live` (on CPU-only Linux or Windows, use `transcribe -m tinyasr-en-es-it-pt -l en english.wav`).")
         shell(mut v, "$FILE_CMD\n$LIVE_CMD")
         v.p(web.Attrs { class: "sample" }) { v => v.text("“${replay.unified().text}”") }
-        note(mut v, "Final text goes to stdout. `--live` also sends partial results to stderr. The CLI never opens your mic. For the earlier file decoder or TinyASR dictation behavior, add [--parity](${links.cli}#flags). [What changed in $VERSION?](${links.upgrade})")
+        note(mut v, "Final text goes to stdout. `--live` also sends partial results to stderr. The CLI never opens your mic. For the earlier file decoder or TinyASR dictation behavior, add [--parity](${links.cli}#flags). [What changed in v$VERSION?](${links.upgrade})")
         fold(mut v, "qwen", "Transcribe with multilingual Qwen3-ASR", { v =>
             para(mut v, "The [base model](https://huggingface.co/Qwen/Qwen3-ASR-1.7B) detects the language automatically. To give it a hint, add `-l es` for Spanish or `-l fr` for French.")
             shell(mut v, "transcribe -m qwen english.wav\ntranscribe -m qwen --live english.wav")
@@ -210,7 +210,7 @@ priv fn swap(mut v: web.View<()>) {
                 fact_row(mut v, "Backend", "Metal on Apple Silicon and CUDA on Linux. TinyASR and Silero VAD run on CPU on macOS, Linux and Windows. TinyASR uses up to four threads per layer in the C API and eight in the CLI and Blood sessions. Parakeet’s predictor uses available CPU threads. The C API processes batches serially.")
                 fact_row(mut v, "KV cache & streaming", "Qwen requires default or F16 KV cache; only Unified streams through the C API")
                 fact_row(mut v, "Timestamps", "Parakeet token times, TinyASR word times, Whisper & Cohere segment times")
-                fact_row(mut v, "Client checks", "33 swap/rollback cases across C, Python, TypeScript, Rust & Swift; upstream Python suite 187 pass / 47 skip / 25 fail (CPU-only or unsupported models), run with 0.1.0")
+                fact_row(mut v, "Client checks", "33 swap/rollback cases across C, Python, TypeScript, Rust & Swift; upstream Python suite 187 pass / 47 skip / 25 fail (CPU-only or unsupported models), run with v0.1.0")
             }
         }
     })

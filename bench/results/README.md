@@ -1,6 +1,6 @@
 # Dictation and transcription on the M4 Pro
 
-**[Five engines compared with transcribe.blood 0.4.0](offline-sprint.md)** · [Changes from 0.3.0 to 0.4.0](0.4.0.md) · [File trials](files-0.4.0.tsv) · [Live trials](live-0.4.0.tsv)
+**[Five engines compared with transcribe.blood v0.4.0](offline-sprint.md)** · [Changes from v0.3.0 to v0.4.0](0.4.0.md) · [File trials](files-0.4.0.tsv) · [Live trials](live-0.4.0.tsv)
 
 From the project root, run [`python3 -B bench/results/medians.py`](medians.py) to recompute the full-file and live results. Add `--upgrade` to compare the two transcribe.blood versions or `--whispers` to recompute [paired speech speed and error rates](offline-sprint.md#speed-on-whisperedaudio) from [4,592 timed requests](whisperedAudio-0.4.0.tsv).
 
@@ -10,7 +10,7 @@ Use `python3 -B bench/results/medians.py --fleurs` to recompute the [single-pass
 
 ## Earlier benchmarks
 
-We compared [transcribe.blood 0.1.0 alpha](#tested-package) with [transcribe.cpp v0.6.0](https://github.com/handy-computer/transcribe.cpp/tree/fcdf11ce393741db1bf7a84c9d3b6d74c6684866) on a 48 GB M4 Pro running macOS 27.3 on AC power. Both engines used Metal, the same Q8_0 weights in memory and identical 16 kHz audio. We ran one request at a time with voice activity detection off.
+We compared [transcribe.blood v0.1.0 alpha](#tested-package) with [transcribe.cpp v0.6.0](https://github.com/handy-computer/transcribe.cpp/tree/fcdf11ce393741db1bf7a84c9d3b6d74c6684866) on a 48 GB M4 Pro running macOS 27.3 on AC power. Both engines used Metal, the same Q8_0 weights in memory and identical 16 kHz audio. We ran one request at a time with voice activity detection off.
 
 [Multilingual Qwen3-ASR](../tools/latency/dictation/README.md#multilingual-qwen3-asr) · [Parakeet update](#parakeet-after-010) · [Cohere and Whisper files](#cohere-and-whisper-files) · [Recompute results](#reproduce) · [Earlier package](#earlier-package)
 
@@ -154,7 +154,7 @@ This run compares `transcribe.blood` (`8fb9f66`) with `transcribe.cpp` v0.6.0 on
 | Whisper base · `en` | 6 | **53 / 74 ms** (83.8×) | 57 / 81 ms (77.6×) | **8.1% faster**, 203/210 pairs (−7.5% time) | 4.50% (20/444) |
 | Whisper base · `auto` | 6 | **52 / 73 ms** (84.7×) | 61 / 84 ms (72.5×) | **16.9% faster**, 209/210 pairs (−14.6% time) | 4.50% (20/444) |
 
-On Whisper `auto`, C++’s median decode time rose from 22.4 to 27.8 ms for language detection while Blood’s stayed near flat (16.5 to 17.0 ms). Peak RSS was 32–45 MiB in Blood versus 155–164 MiB in C++. See [Whisper after 0.2.0](#whisper-after-020) below for updated Whisper results after GPU greedy decoding, pipelining, and Metal kernel optimizations.
+On Whisper `auto`, C++’s median decode time rose from 22.4 to 27.8 ms for language detection while Blood’s stayed near flat (16.5 to 17.0 ms). Peak RSS was 32–45 MiB in Blood versus 155–164 MiB in C++. See [Whisper after v0.2.0](#whisper-after-020) below for updated Whisper results after GPU greedy decoding, pipelining, and Metal kernel optimizations.
 
 ## Whisper after 0.2.0
 

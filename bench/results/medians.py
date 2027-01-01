@@ -148,7 +148,7 @@ def main():
     upgrade = args.upgrade
     files = read("files-0.4.0.tsv")
     if upgrade:
-        files = read("files-0.3.0.tsv") + [r for r in files if r["engine"] == "transcribe.blood 0.4.0"]
+        files = read("files-0.3.0.tsv") + [r for r in files if r["engine"] == "transcribe.blood v0.4.0"]
     print("Model\tFiles\tEngine\tSeconds\tReal time\tErrors\tWER\tPeak MiB")
     for model, n, engine, seconds, speed, errors, wer, peak in sorted(file_results(files)):
         print(f"{model}\t{n}\t{engine}\t{seconds:.2f}\t{speed:.0f}×\t{errors}\t{wer:.2f}%\t{peak:.0f}")

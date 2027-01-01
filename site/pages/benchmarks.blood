@@ -292,8 +292,8 @@ priv fn add_benchmarks(mut site: web.build.Site, links: Links, rows: [Benchmark]
         "/benchmarks/",
         links,
         links.benchmarks,
-        "Benchmarks | transcribe.blood $VERSION",
-        "Compare transcribe.blood $VERSION, blood-stt $STT_VERSION, whisper.blood $WB_VERSION, whisper.cpp v1.9.6 and transcribe.cpp v0.6.0 on Apple M4 Pro. File speed, word errors and live dictation.",
+        "Benchmarks | transcribe.blood v$VERSION",
+        "Compare transcribe.blood v$VERSION, blood-stt $STT_VERSION, whisper.blood $WB_VERSION, whisper.cpp v1.9.6 and transcribe.cpp v0.6.0 on Apple M4 Pro. File speed, word errors and live dictation.",
         [web.Head.Tag.script(links.filters).attr("defer", "")],
         false,
         { v =>
@@ -417,7 +417,7 @@ priv fn transcription(mut v: web.View<()>) {
             })
             para(mut v, "transcribe.blood finished first in 269/276 Qwen HK trials and 315/315 Unified trials.")
         })
-        fold(mut v, "parakeet-update", "Parakeet after 0.1.0 (files, unpaced streaming & TDT)", { v =>
+        fold(mut v, "parakeet-update", "Parakeet after v0.1.0 (files, unpaced streaming & TDT)", { v =>
             para(mut v, "Nine rotated rounds on `$PARAKEET_BUILD` comparing the current build (cached encoder tables and concurrent projections) against `2fb861b` and transcribe.cpp v0.6.0. All transcripts matched.")
             timing_options(mut v, "parakeet-update")
             measurements(mut v, .Duration, PARAKEET_BUILD, "Parakeet file and unpaced streaming time per clip", { v =>
@@ -446,7 +446,7 @@ priv fn transcription(mut v: web.View<()>) {
             })
             note(mut v, "Blood finished first in 210/210 Cohere Nano (en and auto), 209/210 Cohere 2.0, 206/210 Whisper (en) and 210/210 Whisper (auto) pairs. Peak RSS was 32–50 MiB in Blood versus 155–168 MiB in C++.")
         })
-        fold(mut v, "whisper-update", "Whisper base after 0.2.0 (single files & multi-window)", { v =>
+        fold(mut v, "whisper-update", "Whisper base after v0.2.0 (single files & multi-window)", { v =>
             para(mut v, "Twenty pairs per recording on `$WHISPER_BUILD` (`timing.py`, ten repeats per engine order). All 60 paired runs matched on text, language, timestamps and fallback decisions.")
             timing_options(mut v, "whisper-update")
             measurements(mut v, .Duration, WHISPER_BUILD, "Whisper base time per individual file", { v =>

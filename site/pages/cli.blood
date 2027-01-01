@@ -7,7 +7,7 @@ pub fn add_cli(mut site: web.build.Site, links: Links) {
         links,
         links.cli,
         "CLI | transcribe.blood",
-        "Command-line reference for transcribe.blood $VERSION: flags, model management, 16 kHz mono WAV conversion, live replay, Silero VAD and exit codes.",
+        "Command-line reference for transcribe.blood v$VERSION: flags, model management, 16 kHz mono WAV conversion, live replay, Silero VAD and exit codes.",
         [],
         false,
         { v =>

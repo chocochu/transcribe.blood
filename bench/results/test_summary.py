@@ -40,7 +40,8 @@ class SavedTrials(unittest.TestCase):
         def check(test, model, engine, **fields):
             name, version, *mode = engine.split()
             r = cells[test, model, name]
-            self.assertEqual(r["version"], "v" + version.lstrip("v"))
+            self.assertTrue(version.startswith("v"), engine)
+            self.assertEqual(r["version"], version)
             self.assertEqual(r["mode"], " ".join(mode))
             for key, value in fields.items():
                 self.assertEqual(r[key], str(value), (test, model, engine, key))

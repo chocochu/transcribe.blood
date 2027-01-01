@@ -56,7 +56,7 @@ priv fn compare(mut v: web.View<()>, links: Links, rows: [Benchmark]) {
             tab(mut v, "bench", "footprint", "Memory", false)
         }
         tab_panel(mut v, "bench", "transcription", true, { v =>
-            para(mut v, "With Whisper `base.en`, [transcribe.blood $VERSION](${links.install}#setup) transcribed 23 min 52 s of [LibriSpeech]($LIBRISPEECH) audio in 1.58 s. That’s 905× real time.")
+            para(mut v, "With Whisper `base.en`, [transcribe.blood v$VERSION](${links.install}#setup) transcribed 23 min 52 s of [LibriSpeech]($LIBRISPEECH) audio in 1.58 s. That’s 905× real time.")
             file_chart(mut v, rows)
             note(mut v, "Median of five rounds including startup. Word error rate (WER) covers 4,010 words. [Compare models and recordings](${links.benchmarks}?dataset=files3#test-files3)")
         })
@@ -84,8 +84,8 @@ priv fn panel(mut v: web.View<()>, id: str, on: bool, about: str, text: str, out
 priv fn usage(mut v: web.View<()>, links: Links) {
     v.section(web.Attrs { class: "shell" }) { v =>
         v.h2 { v => v.text("Try it locally") }
-        code(mut v, "Homebrew · $VERSION", BREW_CMD, "")
-        note(mut v, "[What changed in $VERSION?](${links.upgrade}) · [Release notes and downloads]($RELEASE_URL)")
+        code(mut v, "Homebrew · v$VERSION", BREW_CMD, "")
+        note(mut v, "[What changed in v$VERSION?](${links.upgrade}) · [Release notes and downloads]($RELEASE_URL)")
         v.div(web.Attrs { class: "pick", role: "tablist", label: "Examples" }) { v =>
             tab(mut v, "use", "file", "File", true)
             tab(mut v, "use", "live", "Live", false)

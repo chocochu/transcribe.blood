@@ -95,10 +95,10 @@ priv fn pair_chart(mut v: web.View<()>, title: str, hint: str, label: str, upgra
             v.el("tr") { v =>
                 column_heading(mut v, title, hint)
                 if upgrade {
-                    column_heading(mut v, "0.3.0", "")
-                    column_heading(mut v, VERSION, "")
+                    column_heading(mut v, "v0.3.0", "")
+                    column_heading(mut v, "v$VERSION", "")
                 } else {
-                    column_heading(mut v, "transcribe.blood", VERSION)
+                    column_heading(mut v, "transcribe.blood", "v$VERSION")
                     column_heading(mut v, "blood-stt", STT_VERSION)
                 }
             }

@@ -25,7 +25,7 @@ Live dictation and file transcription · transcribe.cpp v0.6.0 C API · Offline 
 </p>
 
 <p>
-  <a href="https://github.com/chocochu/transcribe.blood/releases/tag/v0.4.0"><b>transcribe.blood 0.4.0</b></a> · Apple Silicon macOS 15+ (Metal), Linux x86-64 (NVIDIA CUDA &amp; CPU), Windows x86-64 (CPU) · PRs welcome for <b>M1–M5 testing</b>, <b>new model families</b>, <b>quantizations</b>, and <b>Vulkan</b>.
+  <a href="https://github.com/chocochu/transcribe.blood/releases/tag/v0.4.0"><b>transcribe.blood v0.4.0</b></a> · Apple Silicon macOS 15+ (Metal), Linux x86-64 (NVIDIA CUDA &amp; CPU), Windows x86-64 (CPU) · PRs welcome for <b>M1–M5 testing</b>, <b>new model families</b>, <b>quantizations</b>, and <b>Vulkan</b>.
 </p>
 
 </div>
@@ -36,9 +36,9 @@ Live dictation and file transcription · transcribe.cpp v0.6.0 C API · Offline 
 | --- | --- |
 | **Models** | Unmodified `transcribe.cpp` GGUFs — **Qwen3-ASR**, **Parakeet**, **Whisper**, **Cohere Transcribe 2**, and CPU **Silero VAD** — plus **TinyASR** packs on the CPU (no `ggml`, no `transcribe.cpp`, no Python) |
 | **C ABI** | Drop-in `transcribe.cpp` v0.6.0 (`171` exported symbols) for C, Python, Swift, TypeScript, and Rust apps |
-| **Parity** | In 0.4.0, `--parity` reproduced the earlier text in [41 file tests and 138 TinyASR live sessions](bench/results/0.4.0.md#reproduce) |
+| **Parity** | In v0.4.0, `--parity` reproduced the earlier text in [41 file tests and 138 TinyASR live sessions](bench/results/0.4.0.md#reproduce) |
 | **Offline seal** | Engine declares only `.Scheduler` and `libtranscribe.dylib` declares only `.Env`, `.Fs`, `.Scheduler`, `.Random` (zero `.Net`, zero `.Process`); **0 network symbols** verified by [check_seal.sh](packaging/check_seal.sh) |
-| **[Speed on M4 Pro](#benchmarks-on-an-m4-pro)** | With Whisper `base.en`, 0.4.0 transcribed **23 min 52 s of English in 1.58 s** (905× real time). |
+| **[Speed on M4 Pro](#benchmarks-on-an-m4-pro)** | With Whisper `base.en`, v0.4.0 transcribed **23 min 52 s of English in 1.58 s** (905× real time). |
 
 ## Transcribe a WAV
 
@@ -58,7 +58,7 @@ Or install the same CLI with [Homebrew](https://brew.sh/).
 brew install chocochu/tap/transcribe-blood
 ```
 
-On Windows (`x86_64`), download the [0.4.0 CLI ZIP](https://github.com/chocochu/transcribe.blood/releases/download/v0.4.0/transcribe-blood-0.4.0-x86_64-windows.zip) or install with [Scoop](https://scoop.sh/) or [WinGet](https://learn.microsoft.com/windows/package-manager/winget/).
+On Windows (`x86_64`), download the [v0.4.0 CLI ZIP](https://github.com/chocochu/transcribe.blood/releases/download/v0.4.0/transcribe-blood-0.4.0-x86_64-windows.zip) or install with [Scoop](https://scoop.sh/) or [WinGet](https://learn.microsoft.com/windows/package-manager/winget/).
 
 ```powershell
 scoop bucket add transcribe-blood https://github.com/chocochu/transcribe.blood
@@ -86,7 +86,7 @@ The first run downloads the selected model from Hugging Face and verifies its SH
 | Smallest, on the CPU · [TinyASR][tiny] English, Russian, Ukrainian | `transcribe -m tinyasr-en-ru-uk -l en recording.wav` | 35 MB |
 | Smallest, on the CPU · [TinyASR][tiny] English, Spanish, Italian, Portuguese | `transcribe -m tinyasr-en-es-it-pt -l en recording.wav` | 33 MB |
 
-### Decoding in 0.4.0
+### Decoding in v0.4.0
 
 **Offline files** use parallel decoding by default with TinyASR on CPU, Parakeet TDT and F16 or Q8_0 Whisper on Apple Silicon. Whisper uses less padding for short files and detects the language once per recording. The file decoders split near pauses, skip steady noise and raise quiet voices.
 
@@ -96,7 +96,7 @@ The first run downloads the selected model from Hugging Face and verifies its SH
 
 <p align="center">
   <img src="assets/readme/live.webp" width="100%" alt="Live dictation on Apple M4 Pro: speech waveform turning into live text with a 57 ms final wait.">
-  <br><sub>Timed with 0.1.0.</sub>
+  <br><sub>Timed with v0.1.0.</sub>
 </p>
 
 ### Manage models
@@ -136,11 +136,11 @@ ffmpeg -i site/public/voices/english.mp3 -ar 16000 -ac 1 -c:a pcm_s16le english.
 
 ## Benchmarks on an M4 Pro
 
-With Whisper `base.en`, [transcribe.blood 0.4.0](https://github.com/chocochu/transcribe.blood/tree/fe13e85f10c85d63fd940b57ce1c0414ab4c0e21) took **20.7% less time than blood-stt v0.1.0** and made one more word error (110 vs 109 in 4,010 words). We benchmarked the engine at `fe13e85`.
+With Whisper `base.en`, [transcribe.blood v0.4.0](https://github.com/chocochu/transcribe.blood/tree/fe13e85f10c85d63fd940b57ce1c0414ab4c0e21) took **20.7% less time than blood-stt v0.1.0** and made one more word error (110 vs 109 in 4,010 words). We benchmarked the engine at `fe13e85`.
 
-[![Whisper base.en on Apple M4 Pro. transcribe.blood 0.4.0 ran at 905× real time, blood-stt v0.1.0 at 718×, whisper.blood v2 at 617×, whisper.cpp v1.9.6 at 236× and transcribe.cpp v0.6.0 at 148×.](site/public/benchmarks/whisper-base-en.png)](bench/results/offline-sprint.md#file-speed)
+[![Whisper base.en on Apple M4 Pro. transcribe.blood v0.4.0 ran at 905× real time, blood-stt v0.1.0 at 718×, whisper.blood v2 at 617×, whisper.cpp v1.9.6 at 236× and transcribe.cpp v0.6.0 at 148×.](site/public/benchmarks/whisper-base-en.png)](bench/results/offline-sprint.md#file-speed)
 
-[What changed from 0.3.0 to 0.4.0](bench/results/0.4.0.md) · [Interactive benchmarks](https://transcribe-blood.chocology.dev/benchmarks/) · [All modes and test methods](bench/results/offline-sprint.md)
+[What changed from v0.3.0 to v0.4.0](bench/results/0.4.0.md) · [Interactive benchmarks](https://transcribe-blood.chocology.dev/benchmarks/) · [All modes and test methods](bench/results/offline-sprint.md)
 
 ### English files
 
@@ -148,7 +148,7 @@ Each cell shows **median time · word error rate** for the same three [LibriSpee
 
 | Fastest tested mode | Whisper `base.en` | Whisper `small.en` | TinyASR (CPU) |
 | --- | ---: | ---: | ---: |
-| **transcribe.blood 0.4.0** | **1.58 s** · 2.74% | **4.77 s** · 1.60% | **3.62 s** · 3.72% |
+| **transcribe.blood v0.4.0** | **1.58 s** · 2.74% | **4.77 s** · 1.60% | **3.62 s** · 3.72% |
 | [blood-stt v0.1.0](https://github.com/forktheseguys/blood-stt/tree/932a5d53b619edc09993bd147e1174ee33981d34) | 1.99 s · 2.72% | 5.68 s · 2.00% | 6.69 s · 3.77% |
 | [whisper.blood v2](https://github.com/Heman10x-NGU/whisper.blood/tree/9d2bb14a1a004902de43393d4eced2e2a5d3d0c3) `--chunks` | 2.32 s · 2.72% | 7.90 s · 1.80% | — |
 | [whisper.cpp v1.9.6](https://github.com/ggml-org/whisper.cpp/tree/96ec4d9823e9d0211944172da35f9f29134af990) `-p 4` | 6.07 s · 4.19% | 16.63 s · 2.59% | — |
@@ -162,7 +162,7 @@ The links pin the tested code. blood-stt `932a5d5` has the same engine as v0.1.0
 
 We replayed 12 French [FLEURS](https://huggingface.co/datasets/google/fleurs) clips at speaking speed with the `fr-de` pack. To measure the wait when you release the button immediately, we also cut four clips at the last audible frame. Each test ran three times.
 
-| Median result | transcribe.blood 0.4.0 | blood-stt v0.1.0 |
+| Median result | transcribe.blood v0.4.0 | blood-stt v0.1.0 |
 | --- | ---: | ---: |
 | Wait at the last sound · 4 clips | **43.0 ms** | 102.8 ms |
 | Wait with natural trailing silence · 12 clips | 1.23 ms | 1.07 ms |
@@ -172,13 +172,13 @@ We replayed 12 French [FLEURS](https://huggingface.co/datasets/google/fleurs) cl
 The 0.16 ms gap after silence was smaller than the 1 ms clock interval. The faster defaults can change words and use more memory. See the [accuracy and memory trade-offs](bench/results/0.4.0.md#accuracy) or [download all 900 release timings](bench/results/live-0.4.0.tsv).
 
 <details>
-<summary>Earlier 0.1.0 benchmarks, transcript agreement and binary sizes</summary>
+<summary>Earlier v0.1.0 benchmarks, transcript agreement and binary sizes</summary>
 
 <p align="center">
   <img src="assets/readme/benchmarks.webp" width="100%" alt="Apple M4 Pro vs. transcribe.cpp v0.6.0: 93 ms live wait (3.8× faster than 350 ms), 121× real-time file speed on Parakeet, and 1.16 MB C library (89% smaller than 10.51 MB).">
 </p>
 
-We ran transcribe.blood 0.1.0 alpha (with updated Parakeet timings from `57fe6d9`, Cohere file timings from `8fb9f66`, and Whisper timings from `0eb0d1e`) and transcribe.cpp v0.6.0 on the same 48 GB Mac with Metal, Q8_0 weights in memory and voice detection off.
+We ran transcribe.blood v0.1.0 alpha (with updated Parakeet timings from `57fe6d9`, Cohere file timings from `8fb9f66`, and Whisper timings from `0eb0d1e`) and transcribe.cpp v0.6.0 on the same 48 GB Mac with Metal, Q8_0 weights in memory and voice detection off.
 
 ### Live dictation
 
@@ -207,7 +207,7 @@ Both engines returned the same text and language in all 172 paired trials with b
 | Whisper base · English dictation (`en`) | 35 | **99.8×** | 78.6× | **+27%** | identical · 4.50% WER |
 | Whisper base · English dictation (`auto`) | 35 | **104.8×** | 76.6× | **+37%** | identical · 4.50% WER |
 
-C++ was faster on [LibriSpeech files of nine seconds or more](bench/results/README.md#librispeech-test-clean). [Cohere files](bench/results/README.md#cohere-and-whisper-files) · [Whisper after 0.2.0](bench/results/README.md#whisper-after-020)
+C++ was faster on [LibriSpeech files of nine seconds or more](bench/results/README.md#librispeech-test-clean). [Cohere files](bench/results/README.md#cohere-and-whisper-files) · [Whisper after v0.2.0](bench/results/README.md#whisper-after-020)
 
 ### Download and binary sizes
 
@@ -320,7 +320,7 @@ bash packaging/check_seal.sh ./transcribe lib/libtranscribe.dylib
 
 ## Verify and benchmark
 
-Run `python3 -B bench/results/summary.py` to recompute the 0.1.0 baseline and Qwen tables from saved measurements without a GPU (newer Parakeet, Cohere and Whisper TSVs live alongside it in [bench/results](bench/results/README.md)).
+Run `python3 -B bench/results/summary.py` to recompute the v0.1.0 baseline and Qwen tables from saved measurements without a GPU (newer Parakeet, Cohere and Whisper TSVs live alongside it in [bench/results](bench/results/README.md)).
 
 | Doc | Covers |
 | --- | --- |
