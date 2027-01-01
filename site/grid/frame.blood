@@ -12,9 +12,9 @@ struct State {
 }
 
 @export("open_surface")
-pub fn open_surface(width: f32, height: f32, reduced: bool, view: u32) -> u64 {
+pub fn open_surface(width: f32, height: f32, reduced: bool, view: [u8]) -> u64 {
     std.hot.box_new<State>(State {
-        model: open_model(view)
+        model: open_model(std.text.from_utf8_lossy(view))
         surface: ui.web.Surface.open<Msg>(width, height, reduced)
     })
 }

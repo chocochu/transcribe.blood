@@ -3,14 +3,19 @@ title: Qwen3-ASR
 description: Live dictation, file speed and error rates of Qwen3-ASR 1.7B and Koelony HK in transcribe.blood and transcribe.cpp, on an Apple M4 Pro.
 searchTitle: Qwen3-ASR benchmarks | transcribe.blood
 icon: box
-image: /benchmarks/share.png
 ---
 
-- **Dictation:** final text arrived in a median of 93 ms in English, against 350 ms in transcribe.cpp.
-- **Speed:** original recordings ran 15% to 24% faster, and joined files of one to two and a half minutes 5% to 8% faster.
-- **Accuracy:** both engines returned the same text.
+- On [35 English dictations](#test-short-live), final text arrived in a median of **70 ms** with transcribe.blood v0.4.0 and 350 ms with transcribe.cpp v0.6.0.
+- On [17,400 Cantonese recordings](#test-cantonese), Koelony HK ran at **27.6× real time** versus 22.9×. Both engines had a 3.84% character error rate on the 16,182 labeled files.
+- The two engines made the same number of errors on each Qwen3-ASR test.
 
-We measured Qwen on transcribe.blood v0.1.0 alpha and haven’t repeated the tests on v0.4.0. Qwen HK is the Koelony model for Cantonese mixed with English. See the [builds and method](/benchmarks/compare/#method).
+We ran one pass of v0.4.0 and kept the original transcribe.cpp measurements. The English tests use Qwen3-ASR 1.7B with automatic language detection. The Cantonese and mixed-language tests use Koelony HK with a Cantonese hint. [Test setup](/benchmarks/compare/#file-method) · [Compare engines](/benchmarks/compare/?model=Qwen3-ASR)
+
+::include(target/results/qwen.md){cwd}
+
+:::details[Qwen3-ASR tests before v0.4.0]{#historical}
+
+These tests used transcribe.blood v0.1.0 alpha and transcribe.cpp v0.6.0. [Builds and method](/benchmarks/compare/#method)
 
 ## Dictation [#dictation]
 
@@ -194,3 +199,4 @@ With a Cantonese hint, 15 of 80 keyboard and mouse clips also produced text. [En
 Trial data · [English](/data/qwen-live.tsv) · [Qwen HK dictation](/data/dictation-c81a4de.tsv) · [Short files](/data/transcription-c81a4de.tsv) · [Full files](/data/file-totals-c81a4de.tsv)
 
 Original runs (PNG) · [Short dictation](/benchmarks/share.png) · [Longer English clips](/benchmarks/earnings22.png)
+:::

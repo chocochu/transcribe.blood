@@ -1,6 +1,6 @@
 ---
 title: Compare engines
-description: transcribe.blood, blood-stt, whisper.blood, whisper.cpp and transcribe.cpp on the same recordings and model weights. Measured on an Apple M4 Pro with 48 GB and macOS 27.3.
+description: transcribe.blood, blood-stt, whisper.blood, whisper.cpp and transcribe.cpp on the same recordings and model weights. Measured on an Apple M4 Pro with 48 GB of memory.
 searchTitle: Compare speech engines | transcribe.blood
 full: true
 redirectFrom: [/benchmarks/results, /benchmarks/earlier]
@@ -11,19 +11,27 @@ imageAlt: Whisper base.en on an Apple M4 Pro. For 23 min 52 s of English, transc
 
 ::ui[benchmarks]{height=662 title="Compare engines" nosource}
 
-WER is word error rate. A dash means we have no comparable run. The model family pages have the same results as plain tables, with the method of each test, plus a smaller LibriSpeech test and the Qwen3-ASR results. [Download the results (TSV)](/data/benchmarks.tsv).
+Bold marks the best value at the precision shown. Live waits within 1 ms count as a tie. A dash means there’s no comparable result. We leave single-engine measurements unranked.
+
+[Results by model family](/benchmarks/) · [Download the table (TSV)](/data/benchmarks.tsv)
+
+[Qwen3-ASR](/benchmarks/compare/?model=Qwen3-ASR) and [Parakeet Unified](/benchmarks/compare/?model=Parakeet+Unified+EN+0.6B) use one pass of transcribe.blood v0.4.0 and the original transcribe.cpp v0.6.0 results. Six tests have C++ error rates only. See [Error rate](/benchmarks/compare/?metric=error) to compare them.
+
+Recordings · [LibriSpeech](:var[LibriSpeech]) · [FLEURS](:var[FLEURS]) · [whisperedAudio](:var[whisperedAudio]) · [Common Voice](:var[Common Voice]) · [MCE](:var[MCE]) · [VoxPopuli](:var[VoxPopuli]) · [AMI](:var[AMI]) · [Earnings22](:var[Earnings22])
 
 ## Test setup [#file-method]
 
-Each row of the table uses the same audio and model weights across engines. Speed is audio duration divided by elapsed time. Word error rate (WER) counts added, missing and substituted words per 100 reference words. A dash means we have no comparable run.
+Speed is audio duration divided by processing time. Live wait is the median time from the last sample to final text. Error rates count substitutions, deletions and insertions per 100 reference units. WER counts words, CER counts characters and MER combines Chinese characters, English words and digit sequences.
+
+We used an Apple M4 Pro with 48 GB of memory. The Qwen3-ASR and Parakeet Unified [v0.4.0 runs](https://github.com/chocochu/transcribe.blood/tree/61c7af93035ff644ec8e1b6326242440b68f5d3d) and the whisperedAudio trials used macOS 27.4. The other runs used macOS 27.3. We shared the Mac during the single-pass Qwen3-ASR and Parakeet Unified tests.
 
 We built [transcribe.blood v0.4.0 · fe13e85](https://github.com/chocochu/transcribe.blood/tree/fe13e85f10c85d63fd940b57ce1c0414ab4c0e21) with Blood 0.0.28. We used [blood-stt v0.1.0 · 932a5d5](https://github.com/forktheseguys/blood-stt/tree/932a5d53b619edc09993bd147e1174ee33981d34) and [whisper.blood v2 · 9d2bb14](https://github.com/Heman10x-NGU/whisper.blood/tree/9d2bb14a1a004902de43393d4eced2e2a5d3d0c3). The blood-stt code matches the v0.1.0 tag. The whisper.blood README calls this version v2. There’s no corresponding release tag.
 
 We also tested [whisper.cpp v1.9.6 · 96ec4d9](https://github.com/ggml-org/whisper.cpp/tree/96ec4d9823e9d0211944172da35f9f29134af990) and [transcribe.cpp v0.6.0 · fcdf11c](https://github.com/handy-computer/transcribe.cpp/tree/fcdf11ce393741db1bf7a84c9d3b6d74c6684866).
 
-For [LibriSpeech](https://www.openslr.org/12/) we used the fastest tested mode of each engine on stock weights. The same run supplies the time, word errors and memory. We rotated the engine order. Only transcribe.blood and blood-stt ran TinyASR. [All modes and timing ranges](https://github.com/chocochu/transcribe.blood/blob/v0.4.0/bench/results/offline-sprint.md#file-speed)
+For the three- and five-file [LibriSpeech](:var[LibriSpeech]) tests we used the fastest tested mode of each engine on stock weights. The same run supplies the time, word errors and memory. We rotated the engine order. Only transcribe.blood and blood-stt ran TinyASR. [All modes and timing ranges](https://github.com/chocochu/transcribe.blood/blob/v0.4.0/bench/results/offline-sprint.md#file-speed)
 
-English Whisper used stock F16 weights unless marked [ACFT](https://github.com/futo-org/whisper-acft). FUTO’s audio context fine-tuning lets Whisper process shorter audio windows. Only whisper.blood used `--trim` on these weights. FUTO used English [FLEURS](https://huggingface.co/datasets/google/fleurs) for training.
+English Whisper used stock F16 weights unless marked [ACFT](https://github.com/futo-org/whisper-acft). FUTO’s audio context fine-tuning lets Whisper process shorter audio windows. Only whisper.blood used `--trim` on these weights. FUTO used English [FLEURS](:var[FLEURS]) for training.
 
 Parallel decoding can change words and use more memory. Use [--parity](/cli/#flags) to restore the earlier decoder. [Accuracy tests](https://github.com/chocochu/transcribe.blood/blob/v0.4.0/bench/results/offline-sprint.md#accuracy) · [Reproduce the runs](https://github.com/chocochu/transcribe.blood/blob/v0.4.0/bench/results/offline-sprint.md#method)
 
@@ -41,20 +49,21 @@ The transcribe.cpp Metal archive contains five libraries and no CLI. Compare the
 
 ## Trial data [#trials]
 
-The summary includes all builds. The trial files contain individual measurements. For live dictation, the table uses the `later` run with the usual CPU pool.
+The summary includes all five engines. The [Qwen3-ASR and Parakeet Unified measurements](https://github.com/chocochu/transcribe.blood/blob/v0.4.0/bench/results/README.md#qwen3-asr-and-parakeet-unified) cover 41,450 file requests and 190 live releases. For TinyASR dictation the table uses the `later` run with the usual CPU pool.
 
 - [Full comparison](/data/benchmarks.tsv)
 - [318 file trials](/data/files-0.4.0.tsv)
 - [150 ACFT trials](/data/files-acft-0.4.0.tsv)
 - [4,592 paired requests](/data/whisperedAudio-0.4.0.tsv)
 - [6,291 FLEURS timings](/data/fleurs-0.4.0.tsv)
-- [900 live releases](/data/live-0.4.0.tsv)
+- [900 TinyASR live releases](/data/live-0.4.0.tsv)
+- [41,640 Qwen3-ASR and Parakeet Unified requests](/data/qwen-unified-0.4.0.tsv)
 
 [Recompute the results](https://github.com/chocochu/transcribe.blood/blob/v0.4.0/bench/results/offline-sprint.md#trial-data)
 
-## Earlier builds [#method]
+## Historical test setup [#method]
 
-Qwen3-ASR, Parakeet Unified and Cohere 2.0 results come from builds before v0.4.0, compared only with transcribe.cpp. Voice activity detection was off.
+The model pages also include historical tests with different inputs or decoder settings. The settings below describe the original comparison with transcribe.cpp. We disabled voice activity detection.
 
 | Part | Setup |
 | --- | --- |

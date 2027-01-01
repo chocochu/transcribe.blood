@@ -535,7 +535,7 @@ Run `python3 -B bench/results/medians.py --fleurs` to recompute the 90 displayed
 
 ## Method
 
-We ran on a 14-core Apple M4 Pro with 48 GB of unified memory and macOS 27.3. We built transcribe.blood v0.4.0 on 1 January 2027 (Hong Kong time) with Blood 0.0.28. All compared times are local. We reran the English file tables against the same executables. The C++ dictation and corpus scores come from the [original runs](readme-comparison-0.3.0.md#5-method-and-sources).
+We ran on a 14-core Apple M4 Pro with 48 GB of unified memory. The paired whisperedAudio trials ran on macOS 27.4. The other tests in this report ran on macOS 27.3. We built transcribe.blood v0.4.0 on 1 January 2027 (Hong Kong time) with Blood 0.0.28. All compared times are local. We reran the English file tables against the same executables. The C++ dictation and corpus scores come from the [original runs](readme-comparison-0.3.0.md#5-method-and-sources).
 
 | Engine | Exact code | Build and modes |
 | --- | --- | --- |

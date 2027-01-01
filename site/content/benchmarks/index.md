@@ -7,7 +7,7 @@ image: /benchmarks/whisper-base-en.png
 imageAlt: Whisper base.en on an Apple M4 Pro. For 23 min 52 s of English, transcribe.blood v0.4.0 took 1.58 s, blood-stt v0.1.0 took 1.99 s and whisper.blood v2 took 2.32 s.
 ---
 
-transcribe.blood v0.4.0 was the fastest engine in :var[speed_wins] speed comparisons. Every engine used the same recordings and model weights on a 48 GB Apple M4 Pro.
+transcribe.blood v0.4.0 was fastest in **:var[speed_wins] [file speed comparisons](/benchmarks/compare/)** with timings from at least two engines. We used the same recordings and model weights for each comparison on an Apple M4 Pro with 48 GB of memory.
 
 ## Best results [#best]
 
@@ -21,7 +21,9 @@ transcribe.blood v0.4.0 was the fastest engine in :var[speed_wins] speed compari
 
 ::best[qwen](/benchmarks/qwen/)
 
-Speed is audio duration divided by processing time. The first two tests include startup and model loading. Cohere and Parakeet ran with the model already loaded. We measured Qwen3-ASR on an earlier build, against transcribe.cpp only.
+Speed is audio duration divided by processing time. The first two tests include startup and model loading. Cohere and Parakeet used a loaded model. For Qwen3-ASR we measured the wait from the last audio sample to the final transcript.
+
+The count above excludes the three-file subset shown here because those recordings also appear in the five-file test. Qwen3-ASR and Parakeet Unified use one v0.4.0 pass and [previously recorded C++ results](/benchmarks/compare/#file-method).
 
 ## Choose a model [#models]
 

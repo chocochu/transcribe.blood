@@ -35,6 +35,7 @@ priv fn benchmark_data(input: str) -> Vec<Benchmark> {
         if line.is_empty() || line.starts_with("test\t") { continue }
         let fields = line.split("\t")
         assert fields.len() == 19
+        if fields[2] == "transcribe.blood" { assert fields[3] == "v$VERSION" }
         rows.push(Benchmark {
             sample_id: fields[0].clone(), model: fields[1].clone(), engine: fields[2].clone()
             version: fields[3].clone(), mode: fields[4].clone(), speed: fields[5].clone()
@@ -49,6 +50,10 @@ priv fn benchmark_data(input: str) -> Vec<Benchmark> {
 }
 
 priv fn timing_label(r: Benchmark) -> str {
+    if r.model.starts_with("Qwen3-ASR") || r.model.starts_with("Parakeet Unified") {
+        let mode = if r.wait.is_empty() { "In memory" } else { "Live dictation" }
+        return "$mode · transcribe.blood single pass"
+    }
     if !r.wait.is_empty() { return "Live dictation" }
     if !r.peak.is_empty() { return "Fresh process" }
     if r.speed.is_empty() { return "Accuracy only" }
@@ -62,23 +67,37 @@ priv fn timing_label(r: Benchmark) -> str {
 priv const LIBRISPEECH: str = "https://www.openslr.org/12/"
 priv const FLEURS: str = "https://huggingface.co/datasets/google/fleurs"
 priv const WHISPERED_AUDIO: str = "https://huggingface.co/datasets/Malfaro43/whisperedAudio-benchmark"
+priv const COMMON_VOICE: str = "https://huggingface.co/datasets/hon9kon9ize/commonvoice_16_1_bert_vits2"
+priv const MCE: str = "https://huggingface.co/datasets/AlienKevin/mixed_cantonese_and_english_speech"
 
 priv fn corpus_url(name: str) -> str {
     match name {
         "LibriSpeech" => LIBRISPEECH
         "FLEURS" => FLEURS
         "whisperedAudio" => WHISPERED_AUDIO
+        "Common Voice" => COMMON_VOICE
+        "MCE" => MCE
+        "Earnings22" => "https://github.com/revdotcom/speech-datasets/tree/main/earnings22"
+        "AMI" => "https://groups.inf.ed.ac.uk/ami/corpus/"
+        "VoxPopuli" => "https://github.com/facebookresearch/voxpopuli"
         _ => ""
     }
 }
 
 priv fn test_source(key: str) -> (str, str) {
     let fleurs = "$FLEURS/tree/70bb2e84b976b7e960aa89f1c648e09c59f894dd"
+    let leaderboard = "https://huggingface.co/datasets/hf-audio/open-asr-leaderboard/tree/de79e57adf9983993bcc72586d7313460825f5eb"
     let url = match key {
         "en55" | "en100" => "$fleurs/parquet-data/en_us"
         "fr43" | "live" | "release" | "pause" => "$fleurs/parquet-data/fr_fr"
         "es40" => "$fleurs/parquet-data/es_419"
+        "hk" => "$fleurs/data/yue_hant_hk"
         "read" | "whispered" => "$WHISPERED_AUDIO/tree/f39f747149951c55d401c25b1a68819f93295912"
+        "mixed" | "mixed-live" | "cantonese" => "$COMMON_VOICE/tree/00d2d93efedca183fc034bdbf3e24ce2c211ccfd"
+        "mce" => "$MCE/tree/f2407dcb5dfab12fe0fc7275df8ac35affeddc93"
+        "earnings" | "earnings-live" | "calls" => "$leaderboard/earnings22"
+        "ami" => "$leaderboard/ami"
+        "voxpopuli" => "$leaderboard/voxpopuli"
         "files5" | "files3" => return ("How we joined the recordings", "https://github.com/Heman10x-NGU/whisper.blood/blob/9d2bb14a1a004902de43393d4eced2e2a5d3d0c3/tests/build_audio.py")
         _ => ""
     }
@@ -90,6 +109,9 @@ priv fn test_info(key: str, family: str) -> (str, str, str, str) {
     let paired = "143 [Expresso](https://speechbot.github.io/expresso/) and 21 [EARS](https://github.com/facebookresearch/ears_dataset) sentences, each recorded twice. We timed a single pass from sending a WAV path to receiving the transcript, after two warm-ups. Each delivery has 1,944 reference words. Empty transcripts count toward word error."
     let single = "We timed one pass per engine on the same clips in separate sessions. The model and audio were in memory. Timers cover each engine’s recognition call, including frame submission for transcribe.blood. Loading and file reads are excluded."
     let languages = "We used the first clips in the test split. $single${if family == "cohere" { " Cohere 2 Nano ran on CPU in blood-stt and on Metal in the other engines." } else { "" }}"
+    let live = "We sent 20 ms frames at speaking speed and measured the wait from the last sample to final text."
+    let files = "We timed recognition with audio and model in memory. Speed uses the totals across each engine’s requests."
+    let scored = "We timed transcribe.blood and compared error rates against the saved transcribe.cpp scores. We have no C++ timings for this test."
     let again = "We used the first clips in the test split and the same method as [in English](#test-en55)."
     match key {
         "files5" => ("LibriSpeech", "test-clean", "5 files · 39 min 42 s · 3 rounds", "We joined 331 utterances from five readers into five files with 6,825 words. Each file ran in a fresh process. We report the median round total, including launch, model load and exit. Peak memory is the largest single process footprint, including Metal.")
@@ -103,6 +125,22 @@ priv fn test_info(key: str, family: str) -> (str, str, str, str) {
         "live" => ("FLEURS", "French · full clip", "12 clips · 3 rounds · pilot", "We replayed each recording at speaking speed and measured the median wait from release to final text. Natural trailing silence gave both engines time to finish. The 0.16 ms difference is below clock resolution. Preview time starts with the first sample. Edits count revisions per 100 final characters.")
         "release" => ("FLEURS", "French · last sound", "4 clips · 3 rounds · pilot", "We cut four recordings at the last sound. We took the median of three releases per clip and then the median across the four clips. The cuts have no reference transcripts.")
         "pause" => ("FLEURS", "French · 300 ms of silence", "4 clips · 3 rounds · pilot", "We added 300 ms of silence to the same four cuts before release. Both engines finished within about one clock tick.")
+        "clean" => ("LibriSpeech", "test-clean · full split", "2,620 files · 53,029 words", "$files The C++ result covers four passes.")
+        "cantonese" => ("Common Voice", "Cantonese", "17,400 files · 16,182 scored", "$files The C++ result covers two passes. Only labeled files count toward character error rate (CER).")
+        "short" => ("LibriSpeech", "test-clean · tuning sample", "35 clips · 444 words", if family == "qwen" { "$files C++ ran two passes." } else { "$files C++ ran nine passes and recorded timings only." })
+        "other" => ("LibriSpeech", "test-other · short clips", "33 new speakers · 452 words", "$files C++ ran two passes.")
+        "earnings" => ("Earnings22", "English", "18 excerpts · 6 calls · 864 words", "$files C++ ran two passes.")
+        "mixed" => ("Common Voice", "Cantonese and English", "69 tuning clips · 886 mixed units", "$files C++ ran four passes. Mixed error rate (MER) counts individual Chinese characters, English words and digit sequences.")
+        "hk" => ("FLEURS", "Cantonese", "819 files · 28,997 characters", scored)
+        "mce" => ("MCE", "Cantonese and English", "256 files · 6,840 mixed units", "$scored Koelony used this corpus for training and development. Overlap with the test sample is unknown.")
+        "voxpopuli" => ("VoxPopuli", "English", "1,842 files · 44,079 words", scored)
+        "ami" => ("AMI", "Meetings", "12,643 files · 89,648 words", "$scored Normalization left 990 transcripts empty. We excluded those from scoring.")
+        "calls" => ("Earnings22", "Calls", "2,741 files · 48,899 words", "$scored Normalization left four transcripts empty. We excluded those from scoring.")
+        "ls-other" => ("LibriSpeech", "test-other · full split", "2,939 files · 52,884 words", scored)
+        "short-live" => ("LibriSpeech", "test-clean · live", "35 tuning clips · 444 words", if family == "qwen" { "$live C++ ran two passes." } else { "$live C++ ran three passes and recorded timings only." })
+        "other-live" => ("LibriSpeech", "test-other · live", "33 new speakers · 452 words", "$live C++ ran two passes.")
+        "earnings-live" => ("Earnings22", "English · live", "18 excerpts · 6 calls · 864 words", "$live C++ ran two passes.")
+        "mixed-live" => ("Common Voice", "Cantonese and English · live", "69 tuning clips · 886 mixed units", "$live C++ ran two passes.")
         _ => ("", "", "", "")
     }
 }
@@ -114,19 +152,19 @@ priv fn backend(model: str) -> str {
         else { "Metal" }
 }
 
-/// What a result is ranked by: speed, or else the wait, or else the error rate.
-priv fn score(r: Benchmark) -> f64 {
-    let speed = std.num.parse_f64(r.speed) catch { _ => 0.0 }
-    if speed > 0.0 { return speed }
-    0.0 - (std.num.parse_f64(if r.wait.is_empty() { r.error_rate } else { r.wait }) catch { _ => 0.0 })
+/// Compare the same metric for every engine in a row. Some C++ runs have only an error rate.
+priv fn score(r: Benchmark, by_error: bool) -> f64 {
+    let lower = if by_error { r.error_rate } else { r.wait }
+    if !lower.is_empty() { return 0.0 - (std.num.parse_f64(lower) catch { _ => 0.0 }) }
+    std.num.parse_f64(r.speed) catch { _ => 0.0 }
 }
 
-/// One engine's measurements in a table cell: the one it is ranked by, and the others under it.
-priv fn result_cell(r: Benchmark, best: bool) -> str {
+priv fn result_cell(r: Benchmark, by_error: bool, best: bool) -> str {
     let unit = r.unit
     let parts: Vec<str> = []
+    if by_error { parts.push("${r.error_rate}% $unit") }
     for (value, after) in [
-        (r.speed.clone(), "×"), (r.wait.clone(), " ms"), (r.error_rate.clone(), "% $unit"), (r.peak.clone(), " MiB"), (r.elapsed.clone(), " s total"),
+        (r.speed.clone(), "×"), (r.wait.clone(), " ms"), (if by_error { "" } else { r.error_rate.clone() }, "% $unit"), (r.peak.clone(), " MiB"), (r.elapsed.clone(), " s total"),
         (r.errors.clone(), " errors"), (r.empty.clone(), " empty"), (r.median.clone(), " ms median"), (r.p95.clone(), " ms p95"),
         (r.preview.clone(), " ms to preview"), (r.edits.clone(), " edits / 100"), (r.mode.clone(), ""),
     ] {
@@ -167,11 +205,20 @@ priv fn push_test(mut out: str, rows: [Benchmark], family: str) {
         let model = rows[i].model
         let end = i + 1
         while end < rows.len() && rows[end].model == model { end += 1 }
-        let top = score(rows[i])
-        for r in rows[i..end] { top = std.num.max(top, score(r)) }
+        let by_error = false
+        for r in rows[i..end] {
+            if r.speed.is_empty() && r.wait.is_empty() { by_error = true }
+        }
+        let top = score(rows[i], by_error)
+        for r in rows[i..end] { top = std.num.max(top, score(r, by_error)) }
         out.push("| $model <small>${backend(model)}</small>")
         if !rows[i].references.is_empty() {
-            out.push("<small>${rows[i].references} reference words</small>")
+            let units = match rows[i].unit {
+                "CER" => "characters"
+                "MER" => "mixed units"
+                _ => "words"
+            }
+            out.push("<small>${rows[i].references} reference $units</small>")
         }
         out.push(" |")
         let col = i
@@ -179,8 +226,8 @@ priv fn push_test(mut out: str, rows: [Benchmark], family: str) {
             if col < end && rows[col].engine == engine {
                 // Two waits closer than the clock can tell apart are equally good.
                 let close = if rows[col].wait.is_empty() { 0.0 } else { 1.0 }
-                out.push(" ${result_cell(rows[col], end - i > 1 && top - score(rows[col]) <= close)}")
-                out.push(" |")
+                let best = end - i > 1 && top - score(rows[col], by_error) <= close
+                out.push(" ${result_cell(rows[col], by_error, best)} |")
                 col += 1
             } else {
                 out.push(" — |")
@@ -201,17 +248,6 @@ priv fn family_of(model: str) -> str {
     let lower = model.lower()
     for family in FAMILIES { if lower.starts_with(family) { return family.clone() } }
     ""
-}
-
-/// The runs of the release that the site is about. Pages quote those of older builds themselves.
-priv fn current_runs(rows: [Benchmark]) -> Vec<Benchmark> {
-    let out: Vec<Benchmark> = []
-    let current = false
-    for r in rows {
-        if r.engine == "transcribe.blood" { current = r.version == "v$VERSION" }
-        if current { out.push(r.clone()) }
-    }
-    out
 }
 
 /// Every test of a family's models.
@@ -271,11 +307,16 @@ priv fn speed_wins(rows: [Benchmark]) -> (u64, u64) {
     while i < rows.len() {
         let end = i + 1
         while end < rows.len() && rows[end].sample_id == rows[i].sample_id && rows[end].model == rows[i].model { end += 1 }
-        if !rows[i].speed.is_empty() {
-            all += 1
-            let first = true
-            for r in rows[i + 1..end] { if score(r) >= score(rows[i]) { first = false } }
-            if first { wins += 1 }
+        // Match the grid. The same three speakers also appear in files5.
+        if rows[i].sample_id != "files3" && !rows[i].speed.is_empty() {
+            let rival = 0.0
+            for r in rows[i + 1..end] {
+                if !r.speed.is_empty() { rival = std.num.max(rival, score(r, false)) }
+            }
+            if rival > 0.0 {
+                all += 1
+                if score(rows[i], false) > rival { wins += 1 }
+            }
         }
         i = end
     }
@@ -285,10 +326,10 @@ priv fn speed_wins(rows: [Benchmark]) -> (u64, u64) {
 /// Writes the parts that pages include.
 pub fn write_parts(rows: [Benchmark]) needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.Fs.make_dir_all(PARTS)?
-    let current = current_runs(rows)
     for family in FAMILIES {
-        let tests = family_tests(current, family)
-        if !tests.is_empty() { std.sys.write_text("$PARTS/$family.md", tests)? }
+        let tests = family_tests(rows, family)
+        assert !tests.is_empty()
+        std.sys.write_text("$PARTS/$family.md", tests)?
     }
-    std.sys.write_text("$PARTS/models.md", model_table(current))?
+    std.sys.write_text("$PARTS/models.md", model_table(rows))?
 }

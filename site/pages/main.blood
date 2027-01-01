@@ -5,8 +5,8 @@ priv const VERSION: str = "0.4.0"
 priv const REPOSITORY: str = "https://github.com/chocochu/transcribe.blood"
 priv const ABOUT: str = "Transcribe recordings or stream dictation on your own machine. An open-source CLI and library for macOS, Linux and Windows."
 
-/// A plain Markdown export should link to the numbers instead of embedding the UI source.
-priv fn grid_text(_: bloody.Props) -> str { "[Results by model family](/benchmarks/) · [Download the results (TSV)](/data/benchmarks.tsv)" }
+/// The prose below the grid already links to the results in plain Markdown.
+priv fn grid_text(_: bloody.Props) -> str { "" }
 
 priv fn site(rows: [Benchmark]) -> bloody.Site {
     let theme = bloody.ui.with(bloody.ui.Options {
@@ -67,20 +67,33 @@ pub fn main() -> u8 needs { bloody.System } {
 /// Links into pages that the benchmarks had before lead to where their sections are now. Hosts keep
 /// the part after the # when they redirect.
 priv const BOOKMARKS: str = r#"(function () {
-  var at = location.pathname.replace(/\/?$/, '/'), id = location.hash.slice(1);
+  var at = location.pathname.replace(/\/?$/, '/');
   if (at !== '/benchmarks/' && at !== '/benchmarks/compare/') return;
-  if (at === '/benchmarks/' && /[?&](metric|dataset)=/.test(location.search)) return location.replace('/benchmarks/compare/' + location.search);
+  var url = new URL(location.href);
+  if (url.hash === '#archive' || url.searchParams.get('build') === 'earlier') {
+    if (url.hash === '#archive') url.hash = '';
+    url.searchParams.delete('build');
+    url.pathname = '/benchmarks/compare/';
+    if (at === '/benchmarks/') return location.replace(url);
+    history.replaceState(history.state, '', url);
+  }
+  var id = url.hash.slice(1);
+  if (url.searchParams.get('dataset') === 'files3') return location.replace('/benchmarks/whisper/#test-files3');
+  if (at === '/benchmarks/' && (/[?&](metric|model|dataset)=/.test(url.search) || /^(compare|memory)$/.test(id))) {
+    return location.replace('/benchmarks/compare/' + url.search + url.hash);
+  }
+  if (at === '/benchmarks/compare/' && /^(compare|memory)$/.test(id)) return;
   if (!id || document.getElementById(id)) return;
   var clips = /^test-(en55|fr43|es40)$/.exec(id);
   if (clips) return location.replace('/benchmarks/compare/?dataset=' + clips[1]);
   if (id === 'english-files') id = 'test-files5';
   if (id === 'tinyasr-live') id = 'test-live';
   var pages = {
-    compare: 'archive compare memory file-method trials footprint repeat method',
+    compare: 'file-method trials footprint repeat method',
     whisper: 'test-files5 test-files3 test-whispered test-read test-en100 whisper-update paced-offline cohere-whisper cohere-whisper-score multilingual samples',
     tinyasr: 'test-live test-release test-pause',
     parakeet: 'parakeet parakeet-update modes full files rounds longer joined transcription accuracy public tuning test-clean test-short test-voxpopuli test-ami test-calls test-ls-other',
     qwen: 'dictation qwen-english qwen-repeat qwen-files english-score wsyue mixed silence test-cantonese test-other test-earnings test-mixed test-hk test-mce test-short-live test-other-live test-earnings-live test-mixed-live'
   };
-  for (var page in pages) if (pages[page].split(' ').indexOf(id) >= 0) return location.replace('/benchmarks/' + page + '/' + (id === 'archive' || /^test-/.test(id) && /parakeet|qwen/.test(page) ? '' : '#' + id));
+  for (var page in pages) if (pages[page].split(' ').indexOf(id) >= 0) return location.replace('/benchmarks/' + page + '/#' + id);
 })();"#

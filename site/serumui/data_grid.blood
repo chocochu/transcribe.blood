@@ -1743,6 +1743,8 @@ pub fn data_grid<Msg>(
     let visible_count = data_grid_visible_rows(rows, columns, normalized).len()
     let viewport_width = v.width()
     let compact = viewport_width <= 560.0
+    let filtered = !normalized.query.is_empty()
+    for value in normalized.filters { if !value.is_empty() { filtered = true } }
     let layout = grid_layout(columns, normalized, viewport_width)
 
     let shell_sid = v.style(ui.Style {
@@ -1787,7 +1789,13 @@ pub fn data_grid<Msg>(
                     ui.FieldSpec { w: .Fill, h: .Fixed { pt: 32.0 }, style: query_sid },
                     |move text| on_action(.Query { text }),
                 )
-                badge(mut v, "visible", if normalized.selection is .None { "${visible_count} rows" } else { "${visible_count} rows  ·  ${normalized.selected.len()} selected" }, p)
+                v.row("summary", ui.Box { w: .Fill, h: .Hug, align: .Center }) { mut v =>
+                    badge(mut v, "visible", if normalized.selection is .None { "${visible_count} rows" } else { "${visible_count} rows  ·  ${normalized.selected.len()} selected" }, p)
+                    if filtered {
+                        v.spacer("toolbar-grow", .Fill, .Fill)
+                        grid_button(mut v, "clear", "Clear", true, p, on_action(.ClearFilters))
+                    }
+                }
                 if normalized.panels || normalized.export {
                     v.row("toolbar-actions", ui.Box {
                         w: .Fill
@@ -1795,9 +1803,6 @@ pub fn data_grid<Msg>(
                         align: .Center
                         gap: 8.0
                     }) { mut v =>
-                        if normalized.query.len() > 0u64 {
-                            grid_button(mut v, "clear", "Clear", true, p, on_action(.ClearFilters))
-                        }
                         if normalized.panels {
                             grid_button(mut v, "filters-panel", "Filters", true, p,
                                 on_action(.OpenPanel { panel: .Filters }))
@@ -1825,7 +1830,7 @@ pub fn data_grid<Msg>(
                 )
                 v.spacer("toolbar-grow", .Fill, .Fill)
                 badge(mut v, "visible", if normalized.selection is .None { "${visible_count} rows" } else { "${visible_count} rows  ·  ${normalized.selected.len()} selected" }, p)
-                if normalized.query.len() > 0u64 {
+                if filtered {
                     grid_button(mut v, "clear", "Clear", true, p, on_action(.ClearFilters))
                 }
                 if normalized.panels {

@@ -79,6 +79,34 @@ def paired_speech(rows):
             yield model, style, engine, *timing, errors, wer, total(clips, "empty")
 
 
+def qwen_unified_results(rows):
+    """One timed request per clip. Live ns starts at release, file ns covers recognition."""
+    for (test, model), batch in groups(rows, "test", "model").items():
+        live = test.endswith("-live")
+        if len({r["id"] for r in batch}) != len(batch) or any(r["pass_id"] != "1" for r in batch):
+            raise ValueError(f"Expected one pass per clip for {test}, {model}")
+        metric = batch[0]["metric"]
+        for r in batch:
+            edits = sum(int(r[f]) for f in ("wrong", "missing", "extra"))
+            scored = r["reference"] == "scored"
+            if (r["metric"] != metric or int(r["errors"]) != edits or scored != (int(r["units"]) > 0)
+                    or (not scored and edits) or int(r["samples"]) <= 0 or int(r["ns"]) <= 0):
+                raise ValueError(f"Invalid score or timing for {test}, {model}, {r['id']}")
+        times = sorted(int(r["ns"]) for r in batch)
+        errors, units = total(batch, "errors"), total(batch, "units")
+        elapsed_s = sum(times) / 1e9
+        p50 = f"{median(times) / 1e6:.0f}"
+        preview = [int(r["preview_ns"]) for r in batch if r["preview_ns"]]
+        yield test, model, dict(
+            recordings=len(batch), errors=errors, reference_units=units, error_unit=metric,
+            error_pct=f"{100 * errors / units:.2f}", p95_ms=f"{times[ceil(0.95 * len(times)) - 1] / 1e6:.0f}",
+            speed_x="" if live else f'{total(batch, "samples") / 16000 / elapsed_s:.1f}',
+            time_s="" if live else f"{elapsed_s:.2f}",
+            median_ms="" if live else p50, wait_ms=p50 if live else "",
+            preview_ms=f"{median(preview) / 1e6:.0f}" if live and len(preview) == len(batch) else "",
+        )
+
+
 def file_results(rows):
     for (model, engine), trials in groups(rows, "model", "engine").items():
         rounds = 5 if model == "Whisper base.en" else 3
@@ -130,7 +158,15 @@ def main():
     mode.add_argument("--upgrade", action="store_true", help="Compare the two transcribe.blood revisions")
     mode.add_argument("--whispers", action="store_true", help="Show read and whispered clips with the model loaded")
     mode.add_argument("--fleurs", action="store_true", help="Show FLEURS samples timed in memory across all engines")
+    mode.add_argument("--qwen-unified", action="store_true", help="Show Qwen3-ASR and Parakeet Unified single-pass results")
     args = parser.parse_args()
+    if args.qwen_unified:
+        print("Test\tModel\tEngine\tClips\tReal time\tSeconds\tMedian ms\tWait ms\tp95 ms\tPreview ms\tError rate")
+        for test, model, r in qwen_unified_results(read("qwen-unified-0.4.0.tsv")):
+            speed = f"{r['speed_x']}×" if r["speed_x"] else ""
+            print(test, model, "transcribe.blood v0.4.0", r["recordings"], speed, r["time_s"], r["median_ms"],
+                  r["wait_ms"], r["p95_ms"], r["preview_ms"], f"{r['error_pct']}% {r['error_unit']}", sep="\t")
+        return
     if args.fleurs:
         print("Model\tSample\tEngine\tSeconds\tReal time\tMedian ms\tp95 ms")
         for m, sample, engine, elapsed, speed, p50, p95 in sorted(fleurs_results(read("fleurs-0.4.0.tsv"))):

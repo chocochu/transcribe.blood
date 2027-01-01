@@ -10,7 +10,7 @@ from io import StringIO
 from pathlib import Path
 
 from collect import full_files, paired
-from medians import file_results, fleurs_results, groups, live_results, paired_speech, read
+from medians import file_results, fleurs_results, groups, live_results, paired_speech, qwen_unified_results, read
 from summary import (
     base_qwen_trials,
     comparison,
@@ -30,10 +30,15 @@ class SavedTrials(unittest.TestCase):
         for key, engines in groups(table, "test", "model").items():
             self.assertGreater(len(engines), 1, key)
             self.assertEqual(engines[0]["engine"], "transcribe.blood", key)
-            for field in ("recordings", "reference_units", "error_unit"):
-                self.assertEqual(len({r[field] for r in engines}), 1, (key, field))
+            self.assertEqual(engines[0]["version"], "v0.4.0", key)
+            self.assertEqual(len({r["recordings"] for r in engines}), 1, key)
+            # Some historical C++ runs reported timings without an error rate.
+            scores = {(r["error_unit"], r["reference_units"]) for r in engines if r["error_pct"]}
+            self.assertLessEqual(len(scores), 1, key)
         for r in table:
+            self.assertEqual(bool(r["errors"]), bool(r["error_pct"]))
             if r["errors"]:
+                self.assertIn(r["error_unit"], {"WER", "CER", "MER"})
                 self.assertEqual(r["error_pct"], f'{100 * int(r["errors"]) / int(r["reference_units"]):.2f}')
             self.assertTrue(r["speed_x"] or r["error_pct"] or r["wait_ms"])
 
@@ -69,6 +74,22 @@ class SavedTrials(unittest.TestCase):
                 check("live", "TinyASR fr-de", e, wait_ms=f"{full:.2f}", edits_per_100=f"{edits:.2f}", error_pct=f"{wer:.2f}")
                 check("release", "TinyASR fr-de", e, wait_ms=f"{now:.1f}")
                 check("pause", "TinyASR fr-de", e, wait_ms=f"{later:.1f}")
+
+        measured = set()
+        for test, model, result in qwen_unified_results(read("qwen-unified-0.4.0.tsv")):
+            check(test, model, "transcribe.blood v0.4.0", **result)
+            measured.add((test, model))
+        expected = {(test, model) for test, model, engine in cells
+                    if engine == "transcribe.blood" and model.startswith(("Qwen3-ASR", "Parakeet Unified"))}
+        self.assertEqual(measured, expected)
+        self.assertEqual(len(measured), 18)
+
+    def test_qwen_and_unified_reject_repeats_and_unscored_edits(self):
+        first = read("qwen-unified-0.4.0.tsv")[0]
+        with self.assertRaisesRegex(ValueError, "one pass"):
+            list(qwen_unified_results([first, first]))
+        with self.assertRaisesRegex(ValueError, "Invalid score"):
+            list(qwen_unified_results([dict(first, units="0", reference="missing", errors="1", wrong="1")]))
 
     def test_fleurs_rejects_mixed_clocks_and_missing_recordings(self):
         rows = read("fleurs-0.4.0.tsv")

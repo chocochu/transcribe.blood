@@ -17,31 +17,33 @@ struct Run {
     peak: str
     error: str
     errors: str
-    p95: str
     wait: str
     unit: str
 }
 
-/// The current release's runs. Older builds, and the three-file subset of the five-file test, are
-/// on pages of their own.
+/// The plain tables also include the three-file subset of the five-file test.
 fn read_runs(text: str) -> Vec<Run> {
-    let runs: Vec<Run> = []
-    let release = ""
-    let current = false
+    // The download groups tests for the plain tables. Keep each model's datasets
+    // together here, preserving the order of tests and engines in the download.
+    let models: Vec<Vec<Run>> = []
     for line in text.split("\n") {
         if line.is_empty() || line.starts_with("test\t") { continue }
         let f = line.split("\t")
         assert f.len() == 19
-        if f[2] == ENGINES[0] {
-            if release.is_empty() { release = f[3].clone() }
-            current = f[3] == release
-        }
-        if !current || f[0] == "files3" { continue }
-        runs.push(Run {
+        if f[0] == "files3" { continue }
+        let at = for i in 0..models.len() {
+            if models[i][0].model == f[1] { break i }
+        } else { models.len() }
+        if at == models.len() { models.push([]) }
+        models[at].push(Run {
             sample: f[0].clone(), model: f[1].clone(), engine: f[2].clone(), version: f[3].clone()
             speed: f[5].clone(), peak: f[7].clone(), error: f[8].clone(), errors: f[9].clone()
-            p95: f[12].clone(), wait: f[13].clone(), unit: f[16].clone()
+            wait: f[13].clone(), unit: f[16].clone()
         })
+    }
+    let runs: Vec<Run> = []
+    for model in models {
+        for run in model { runs.push(run.clone()) }
     }
     runs
 }
@@ -52,14 +54,30 @@ pub fn test_name(key: str) -> (str, str) {
         "files5" => ("LibriSpeech", "5 files, 39 min")
         "whispered" => ("whisperedAudio", "Whispered, 164 clips")
         "read" => ("whisperedAudio", "Read aloud, 164 clips")
-        "en100" => ("FLEURS", "English, 100 clips")
-        "en55" => ("FLEURS", "English, 55 clips")
-        "fr43" => ("FLEURS", "French, 43 clips")
-        "es40" => ("FLEURS", "Spanish, 40 clips")
+        "en100" => ("FLEURS", "English 100")
+        "en55" => ("FLEURS", "English 55")
+        "fr43" => ("FLEURS", "French 43")
+        "es40" => ("FLEURS", "Spanish 40")
         "live" => ("FLEURS", "French, full clip")
         "release" => ("FLEURS", "French, cut at last sound")
         "pause" => ("FLEURS", "French, 300 ms of silence")
-        _ => (key.clone(), "")
+        "clean" => ("LibriSpeech", "test-clean, 2,620 files")
+        "ls-other" => ("LibriSpeech", "test-other, 2,939 files")
+        "short" => ("LibriSpeech", "Clean, 35 clips")
+        "short-live" => ("LibriSpeech", "Clean, 35 live")
+        "other" => ("LibriSpeech", "Other, 33 clips")
+        "other-live" => ("LibriSpeech", "Other, 33 live")
+        "hk" => ("FLEURS", "Cantonese, 819 clips")
+        "cantonese" => ("Common Voice", "Cantonese, 17,400")
+        "mixed" => ("Common Voice", "Mixed, 69 clips")
+        "mixed-live" => ("Common Voice", "Mixed, 69 live")
+        "mce" => ("MCE", "Mixed, 256 clips")
+        "voxpopuli" => ("VoxPopuli", "English, 1,842 files")
+        "ami" => ("AMI", "Meetings, 12,643 files")
+        "calls" => ("Earnings22", "Calls, 2,741 files")
+        "earnings" => ("Earnings22", "18 excerpts")
+        "earnings-live" => ("Earnings22", "18 live excerpts")
+        _ => ("", "")
     }
 }
 
@@ -75,10 +93,10 @@ fn reading(run: Run, metric: Metric) -> str {
 
 fn number(text: str) -> f64 { std.num.parse_f64(text) catch { _ => 0.0 } }
 
-fn shown(metric: Metric, text: str) -> str {
+fn shown(metric: Metric, text: str, unit: str) -> str {
     match metric {
         .Speed => "$text×"
-        .Error => "$text%"
+        .Error => "$text% $unit"
         .Memory => "$text MiB"
         .Wait => "$text ms"
     }
@@ -88,34 +106,31 @@ fn shown(metric: Metric, text: str) -> str {
 fn note(run: Run, metric: Metric) -> str {
     match metric {
         .Speed | .Memory | .Wait => if run.error.is_empty() { "" } else { "${run.error}% ${run.unit}" }
-        .Error => if run.errors.is_empty() { run.unit.clone() } else { "${run.errors} errors" }
+        .Error => "${run.errors} errors"
     }
 }
 
 /// Two waits closer than the clock can tell apart are equally good.
 fn close(metric: Metric) -> f64 { if metric is .Wait { 1.0 } else { 0.0 } }
 
-fn best_of(runs: [Run], metric: Metric) -> f64 {
+fn best_of(runs: [Run], metric: Metric) -> (u64, f64) {
     let best = if metric is .Speed { 0.0 } else { 1.0e12 }
+    let count: u64 = 0
     for run in runs {
         let text = reading(run, metric)
         if text.is_empty() { continue }
+        count += 1
         let n = number(text)
         if (metric is .Speed) == (n > best) { best = n }
     }
-    best
+    (count, best)
 }
 
-fn cell(run: Run, metric: Metric, best: f64) -> serumui.components.DataGridValue {
+fn cell(run: Run, metric: Metric, count: u64, best: f64) -> serumui.components.DataGridValue {
     let text = reading(run, metric)
     if text.is_empty() { return .Empty }
     let value = number(text)
-    .Measure { value, text: shown(metric, text), note: note(run, metric), best: (value - best).abs() <= close(metric) }
-}
-
-fn test_cell(key: str, at: u64) -> serumui.components.DataGridValue {
-    let (corpus, part) = test_name(key)
-    .Measure { value: at.to_f64(), text: corpus.clone(), note: part.clone(), best: false }
+    .Measure { value, text: shown(metric, text, run.unit), note: note(run, metric), best: count > 1 && (value - best).abs() <= close(metric) }
 }
 
 /// Wide: a column for each engine. Narrow: a row for each engine.
@@ -126,38 +141,40 @@ fn grid_rows(runs: [Run], metric: Metric, narrow: bool) -> Vec<serumui.component
         let end = i + 1
         while end < runs.len() && runs[end].sample == runs[i].sample && runs[end].model == runs[i].model { end += 1 }
         let group = runs[i..end]
-        let best = best_of(group, metric)
+        let (count, best) = best_of(group, metric)
         let (corpus, part) = test_name(runs[i].sample)
-        let measured = false
-        for run in group { if !reading(run, metric).is_empty() { measured = true } }
-        if measured && narrow {
+        assert !corpus.is_empty()
+        let detail = if metric is .Speed && corpus == "FLEURS" && runs[i].sample != "hk" {
+            "$part · 1 pass"
+        } else { part.clone() }
+        if count > 0 && narrow {
             for run in group {
                 if reading(run, metric).is_empty() { continue }
                 out.push(serumui.components.DataGridRow {
                     id: "${run.sample}/${run.model}/${run.engine}"
                     selectable: false
-                    label: "${run.model}, $corpus $part, ${run.engine}"
+                    label: "${run.model}, $corpus $detail, ${run.engine}"
                     cells: [
-                        .Measure { value: i.to_f64(), text: run.model.clone(), note: "$corpus · $part", best: false }
+                        .Measure { value: i.to_f64(), text: run.model.clone(), note: "$corpus · $detail", best: false }
                         .Measure { value: 0.0, text: run.engine.clone(), note: run.version.clone(), best: false }
-                        cell(run, metric, best)
+                        cell(run, metric, count, best)
                     ]
                 })
             }
-        } else if measured {
+        } else if count > 0 {
             let cells: Vec<serumui.components.DataGridValue> = [
                 .Text { value: runs[i].model.clone() }
-                test_cell(runs[i].sample, i)
+                .Measure { value: i.to_f64(), text: corpus.clone(), note: detail.clone(), best: false }
             ]
             for engine in ENGINES {
                 let found: serumui.components.DataGridValue = .Empty
-                for run in group { if run.engine == engine { found = cell(run, metric, best) } }
+                for run in group { if run.engine == engine { found = cell(run, metric, count, best) } }
                 cells.push(found)
             }
             out.push(serumui.components.DataGridRow {
                 id: "${runs[i].sample}/${runs[i].model}"
                 selectable: false
-                label: "${runs[i].model}, $corpus $part"
+                label: "${runs[i].model}, $corpus $detail"
                 cells
             })
         }

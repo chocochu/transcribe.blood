@@ -1,0 +1,37 @@
+namespace preview
+
+priv fn visible(s: Model, narrow: bool) -> Vec<serumui.components.DataGridRow> {
+    serumui.components.data_grid_visible_rows(
+        grid_rows(s.runs, s.metric, narrow), columns(s.runs, s.metric, narrow),
+        if narrow { s.narrow } else { s.grid },
+    )
+}
+
+test "a shared link can select a family, an exact model or a live test" {
+    let family = open_model("speed\nQwen3-ASR\n")
+    let base = open_model("speed\nQwen3-ASR 1.7B\n")
+    let unified = open_model("\nParakeet Unified EN 0.6B\nshort-live")
+    assert visible(family, false).len() == 7
+    assert visible(base, false).len() == 3
+    assert unified.metric is .Wait
+    assert visible(unified, false).len() == 1
+    assert visible(unified, true).len() == 2
+    family.narrow = apply(family, .ClearFilters, true)
+    assert visible(family, true).len() == visible(open_model(""), true).len()
+}
+
+test "a timing reported by only one engine has no winner" {
+    let s = open_model("speed\n\nhk")
+    for narrow in [false, true] {
+        let rows = visible(s, narrow)
+        assert rows.len() == 1
+        assert rows[0].cells[2] is .Measure { best: false, .. }
+    }
+    s.metric = .Error
+    let scores = visible(s, true)
+    assert scores.len() == 2
+    for row in scores {
+        let .Measure { text, .. } = row.cells[2] else { assert false; return }
+        assert text.ends_with("% CER")
+    }
+}

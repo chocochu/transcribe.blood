@@ -140,7 +140,7 @@ With Whisper `base.en`, [transcribe.blood v0.4.0](https://github.com/chocochu/tr
 
 [![Whisper base.en on Apple M4 Pro. transcribe.blood v0.4.0 ran at 905× real time, blood-stt v0.1.0 at 718×, whisper.blood v2 at 617×, whisper.cpp v1.9.6 at 236× and transcribe.cpp v0.6.0 at 148×.](site/public/benchmarks/whisper-base-en.png)](bench/results/offline-sprint.md#file-speed)
 
-[What changed from v0.3.0 to v0.4.0](bench/results/0.4.0.md) · [Interactive benchmarks](https://transcribe-blood.chocology.dev/benchmarks/) · [All modes and test methods](bench/results/offline-sprint.md)
+[What changed from v0.3.0 to v0.4.0](bench/results/0.4.0.md) · [Interactive benchmarks](https://transcribe-blood.chocology.dev/benchmarks/compare/) · [All modes and test methods](bench/results/offline-sprint.md)
 
 ### English files
 
@@ -170,6 +170,17 @@ We replayed 12 French [FLEURS](https://huggingface.co/datasets/google/fleurs) cl
 | Final word error rate | **8.82%** | 9.63% |
 
 The 0.16 ms gap after silence was smaller than the 1 ms clock interval. The faster defaults can change words and use more memory. See the [accuracy and memory trade-offs](bench/results/0.4.0.md#accuracy) or [download all 900 release timings](bench/results/live-0.4.0.tsv).
+
+### Qwen3-ASR and Parakeet Unified
+
+We timed a single pass of transcribe.blood with the model and audio in memory. The transcribe.cpp results come from earlier runs on the same Mac with the same weights and recordings.
+
+| Model · recordings | transcribe.blood v0.4.0 | transcribe.cpp v0.6.0 | Error rate for both |
+| --- | ---: | ---: | ---: |
+| Parakeet Unified EN 0.6B · [2,620 LibriSpeech test-clean files](https://www.openslr.org/12/) | **142.9×** | 117.3× | 1.62% WER |
+| Qwen3-ASR 1.7B Koelony HK · [17,400 Common Voice Cantonese files](https://huggingface.co/datasets/hon9kon9ize/commonvoice_16_1_bert_vits2) | **27.6×** | 22.9× | 3.84% CER |
+
+Speed is relative to real time. We scored all LibriSpeech files and the 16,182 Common Voice files with transcripts. [All 18 comparisons and trial data](bench/results/README.md#qwen3-asr-and-parakeet-unified) · [Qwen3-ASR](https://transcribe-blood.chocology.dev/benchmarks/compare/?model=Qwen3-ASR) · [Parakeet Unified](https://transcribe-blood.chocology.dev/benchmarks/compare/?model=Parakeet+Unified+EN+0.6B)
 
 <details>
 <summary>Earlier v0.1.0 benchmarks, transcript agreement and binary sizes</summary>

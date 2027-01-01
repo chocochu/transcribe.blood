@@ -17,28 +17,50 @@ struct Model {
 
 /// Below this width each engine gets a row, not a column.
 const NARROW: f32 = 640.0
-pub const FILTERS: [str; 14] = [
-    "", "LibriSpeech", "FLEURS", "whisperedAudio", "5 files", "Whispered,", "Read aloud", "English, 100"
-    "English, 55", "French, 43", "Spanish", "French, full", "French, cut", "French, 300"
-]
 const METRICS: [Metric; 4] = [.Speed, .Error, .Memory, .Wait]
 
-/// `view` holds the page's `?metric=` in its low three bits and `?dataset=` above them.
-/// `frame.html` counts them in the same order.
-fn open_model(view: u32) -> Model {
+/// Resolve shared links from the table itself. For example, "Qwen3-ASR" selects a
+/// family, "Qwen3-ASR 1.7B" selects one model and "hk" selects the Cantonese FLEURS test.
+fn open_model(view: str) -> Model {
+    let fields = view.split("\n")
+    let metric = if fields.len() == 3 { fields[0].clone() } else { "" }
+    let model = if fields.len() == 3 { fields[1].clone() } else { "" }
+    let dataset = if fields.len() == 3 { fields[2].clone() } else { "" }
+    let runs = read_runs(RESULTS)
+    let selected: Vec<str> = []
+    let query = ""
+    let tab: Metric = match metric {
+        "error" => .Error
+        "memory" => .Memory
+        "wait" => .Wait
+        _ => .Speed
+    }
+    for r in runs {
+        if r.engine != ENGINES[0] { continue }
+        if !model.is_empty() && (r.model == model || r.model.split(" ")[0] == model) {
+            let found = for name in selected { if name == r.model { break true } } else { false }
+            if !found { selected.push(r.model.clone()) }
+        }
+        if dataset.is_empty() { continue }
+        let (corpus, part) = test_name(r.sample)
+        if dataset == corpus { query = corpus.clone() }
+        if dataset == r.sample {
+            query = part.clone()
+            if metric.is_empty() && !r.wait.is_empty() { tab = .Wait }
+        }
+    }
     let base = serumui.components.DataGridState {
-        page_size: 10, selection: .None, export: false, resize_rows: false, row_height: 46.0
+        query, page_size: 10, selection: .None, export: false, resize_rows: false, row_height: 46.0
     }
     let s = Model {
-        metric: METRICS[(view & 7).to_u64() % METRICS.len()]
-        runs: read_runs(RESULTS)
+        metric: tab, runs
         grid: base.clone()
         narrow: serumui.components.DataGridState { panels: false, ..base }
     }
-    let filter = FILTERS[(view >> 3).to_u64() % FILTERS.len()]
-    if !filter.is_empty() {
-        s.grid = apply(s, .Filter { column: 1, text: filter.clone() }, false)
-        s.narrow = apply(s, .Filter { column: 0, text: filter.clone() }, true)
+    if selected.len() > 0 {
+        let action = serumui.components.DataGridAction.SetFilterValues { column: 0, values: selected, include: true }
+        s.grid = apply(s, action, false)
+        s.narrow = apply(s, action, true)
     }
     s
 }

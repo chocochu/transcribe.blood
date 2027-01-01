@@ -30,9 +30,9 @@ priv fn highlight_data(rows: [Benchmark]) -> Vec<bloody.Attr> {
             let live = !r.wait.is_empty()
             if text.is_empty() {
                 assert r.engine == "transcribe.blood"
-                text = "${h.model}\t${h.sample}\t${if live { "wait" } else { "speed" }}\t${r.version}"
+                text = "${h.model}\t${h.sample}\t${if live { "wait" } else { "speed" }}"
             }
-            text.push("\n${r.engine}\t${if live { r.wait } else { r.speed }}")
+            text.push("\n${r.engine}\t${if live { r.wait } else { r.speed }}\t${r.version}")
         }
         assert !text.is_empty()
         out.push(bloody.Attr { name: h.family.clone(), value: text })
@@ -65,7 +65,7 @@ pub fn best_result(p: bloody.Props) -> str {
     for i in 1..lines.len() {
         let cells = lines[i].split("\t")
         let width = std.text.fmt_f64_fixed(bar_value(lines[i]) / longest * 100.0, 1)
-        bars.push("<li${if i == 1 { " class=\"ours\"" } else { "" }}><span>${cells[0]}</span><span class=\"track\"><i style=\"width:$width%\"></i></span><b>${cells[1]}$unit</b></li>")
+        bars.push("<li${if i == 1 { " class=\"ours\"" } else { "" }}><span>${cells[0]} <small>${cells[2]}</small></span><span class=\"track\"><i style=\"width:$width%\"></i></span><b>${cells[1]}$unit</b></li>")
     }
     let first = lines[1].split("\t")[1]
     """
@@ -77,7 +77,7 @@ pub fn best_result(p: bloody.Props) -> str {
   </div>
   <div>
     <ul>$bars</ul>
-    <p>${about[1]} · ${about[3]}${if live { " · Shorter is better" } else { "" }}</p>
+    <p>${about[1]}${if live { " · Shorter is better" } else { "" }}</p>
   </div>
 </section>
 """
@@ -88,10 +88,10 @@ pub fn best_text(p: bloody.Props) -> str {
     let lines = p.source.split("\n")
     let about = lines[0].split("\t")
     let live = about[2] == "wait"
-    let out = "**[${about[0]}](${p.target})** · ${about[1]} · ${about[3]} · ${if live { "wait for final text" } else { "speed vs real time" }}\n"
+    let out = "**[${about[0]}](${p.target})** · ${about[1]} · ${if live { "wait for final text" } else { "speed vs real time" }}\n"
     for line in lines[1..] {
         let cells = line.split("\t")
-        out.push("\n- ${cells[0]}: ${cells[1]}${if live { " ms" } else { "×" }}")
+        out.push("\n- ${cells[0]} ${cells[2]} · ${cells[1]}${if live { " ms" } else { "×" }}")
     }
     out
 }

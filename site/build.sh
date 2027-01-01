@@ -42,7 +42,7 @@ for file in abi trap host window render editor; do
 done
 install -m 0644 "$(cached ui)/linux/shaders.wgsl.inc" .bloody/ui/host/ui.wgsl
 
-install -m 0644 "$results"/{files-0.3.0,paired-live,files-0.4.0,files-acft-0.4.0,live-0.4.0,whisperedAudio-0.4.0,fleurs-0.4.0,benchmarks,parakeet-57fe6d9}.tsv public/data/
+install -m 0644 "$results"/{files-0.3.0,paired-live,files-0.4.0,files-acft-0.4.0,live-0.4.0,whisperedAudio-0.4.0,fleurs-0.4.0,qwen-unified-0.4.0,benchmarks,parakeet-57fe6d9}.tsv public/data/
 install -m 0644 ../bench/tools/latency/dictation/qwen-live.tsv public/data/
 install -m 0644 "$results/rc-live.tsv" public/data/dictation-c81a4de.tsv
 install -m 0644 "$results/rc-api.tsv" public/data/transcription-c81a4de.tsv

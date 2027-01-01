@@ -5,13 +5,16 @@ searchTitle: Parakeet benchmarks | transcribe.blood
 icon: box
 ---
 
-- **Speed:** transcribe.blood ran v2, v3 and Ultra at 205× to 218× real time, the fastest of three engines in every test.
-- **Accuracy:** v2 had the lowest error rate of any model on our 55 English clips (3.39%), and Ultra the lowest in Spanish (2.31%). In English, blood-stt made fewer errors with v3 and Ultra.
-- **Dictation:** Parakeet Unified returned final text in a median of 54 ms on an earlier build.
+- transcribe.blood ran v2, v3 and Ultra at 205× to 218× real time, the fastest of three engines in every test.
+- v2 had the lowest error rate of any model on our 55 English clips (3.39%), and Ultra the lowest in Spanish (2.31%). In English, blood-stt made fewer errors with v3 and Ultra.
+- Parakeet Unified transcribed [2,620 LibriSpeech files](#test-clean) at **142.9× real time**, versus 117.3× for transcribe.cpp. Both made 860 word errors (1.62%).
+- On [35 live dictations](#test-short-live) the median wait for final text was **50 ms** in transcribe.blood and 62 ms in transcribe.cpp.
 
-Each test uses the same recordings and weights in every engine. [Test setup](/benchmarks/compare/#file-method) · [v0.4.0 and v0.3.0 compared](/benchmarks/0.4.0/#loaded-models)
+We ran Unified once on v0.4.0 and kept the original transcribe.cpp results. For the four Unified collections without C++ timings we compare word errors. [Test setup](/benchmarks/compare/#file-method) · [v0.4.0 and v0.3.0 compared](/benchmarks/0.4.0/#loaded-models)
 
 ::include(target/results/parakeet.md){cwd}
+
+:::details[Parakeet Unified and TDT before v0.4.0]{#historical}
 
 ## Parakeet Unified [#unified]
 
@@ -137,3 +140,4 @@ We repeated each recording ten times per engine order. Timings include Python re
 :::
 
 Trial data · [Unified and TDT files](/data/parakeet-57fe6d9.tsv) · [Dictation](/data/dictation-c81a4de.tsv) · [Short files](/data/transcription-c81a4de.tsv) · [Full files](/data/file-totals-c81a4de.tsv) · [First TDT release](/data/checkpoints-c81a4de.tsv)
+:::

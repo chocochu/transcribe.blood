@@ -4,9 +4,19 @@
 
 From the project root, run [`python3 -B bench/results/medians.py`](medians.py) to recompute the full-file and live results. Add `--upgrade` to compare the two transcribe.blood versions or `--whispers` to recompute [paired speech speed and error rates](offline-sprint.md#speed-on-whisperedaudio) from [4,592 timed requests](whisperedAudio-0.4.0.tsv).
 
-The [website table](benchmarks.tsv) has one row per test, model and engine. Each row keeps the speed, memory and error rate of the same decoder mode. Blank cells mean no comparable measurement. The five-file set includes the three-file subset. `en100`, `en55`, `fr43` and `es40` identify [FLEURS samples](offline-sprint.md#accuracy) by language and clip count. Their error rates use the aggregate edit counts. The [FUTO file trials](files-acft-0.4.0.tsv) use separate weights. Qwen and Parakeet Unified results retain their earlier build IDs.
+The [website table](benchmarks.tsv) has one row per test, model and engine. Each row keeps the speed, memory and error rate of the same decoder mode. Blank cells mean no comparable measurement. The five-file set includes the three-file subset. `en100`, `en55`, `fr43` and `es40` identify [FLEURS samples](offline-sprint.md#accuracy) by language and clip count. Their error rates use the aggregate edit counts. The [FUTO file trials](files-acft-0.4.0.tsv) use separate weights.
 
 Use `python3 -B bench/results/medians.py --fleurs` to recompute the [single-pass speeds](offline-sprint.md#fleurs-timing) from [6,291 timings](fleurs-0.4.0.tsv). After updating the table, run `python3 -B -m unittest discover -s bench/results` to check the scores and the links between the displayed metrics and their underlying trials.
+
+## Qwen3-ASR and Parakeet Unified
+
+We reran the 18 [Qwen3-ASR](https://transcribe-blood.chocology.dev/benchmarks/compare/?model=Qwen3-ASR) and [Parakeet Unified](https://transcribe-blood.chocology.dev/benchmarks/compare/?model=Parakeet+Unified+EN+0.6B) tests with [transcribe.blood v0.4.0 · `61c7af9`](https://github.com/chocochu/transcribe.blood/tree/61c7af93035ff644ec8e1b6326242440b68f5d3d). We used the same M4 Pro, Q8_0 weights and samples as the [transcribe.cpp v0.6.0 results](#earlier-benchmarks). The new runs used macOS 27.4 on a shared machine. We kept all 18 original C++ measurements from macOS 27.3. Small timing differences may reflect other work on the Mac.
+
+We ran [one pass per test and model](qwen-unified-0.4.0.tsv), with 41,450 file requests and 190 live releases. Run `python3 -B bench/results/medians.py --qwen-unified` to recompute the table from the per-request measurements.
+
+The short tests reuse recordings from the larger collections. Each `id` identifies a recording within its test. For files, `ns` measures recognition in nanoseconds, excluding model loading, audio reads and scoring. Divide the total 16 kHz samples by 16,000 and then by total processing seconds for speed relative to real time. For live requests, `ns` measures the wait from the last sample to final text. We report median time to first text (`preview_ns` from the start of audio) only when every recording has a preview before release. The median and nearest-rank p95 use all requests in the pass. All 190 dictations produced a preview and matched the final text of their file runs.
+
+We counted errors once per scored recording. The eight public collections contain 41,260 recordings. We timed 1,218 unlabeled Common Voice clips and 994 AMI and Earnings22 clips with empty normalized references, and excluded them from scoring. Six collections have a single timed pass for transcribe.blood and no saved C++ timing. Their C++ error rates remain available.
 
 ## Earlier benchmarks
 

@@ -43,6 +43,22 @@ files3	Whisper small.en ACFT	blood-stt	v0.1.0		252	5.69	1291	1.87	75							WER	4
 files3	Whisper small.en ACFT	whisper.blood	v2	--trim	215	6.65	1518	1.72	69							WER	4010	3
 files3	Whisper small.en ACFT	whisper.cpp	v1.9.6	greedy	59	24.29	846	1.97	79							WER	4010	3
 files3	Whisper small.en ACFT	transcribe.cpp	v0.6.0		69	20.77	306	2.02	81							WER	4010	3
+clean	Parakeet Unified EN 0.6B	transcribe.blood	v0.4.0		142.9	136.13		1.62	860		42	110				WER	53029	2620
+clean	Parakeet Unified EN 0.6B	transcribe.cpp	v0.6.0		117.3			1.62	860		54	126				WER	53029	2620
+ls-other	Parakeet Unified EN 0.6B	transcribe.blood	v0.4.0		142.1	135.34		3.10	1640		38	95				WER	52884	2939
+ls-other	Parakeet Unified EN 0.6B	transcribe.cpp	v0.6.0					3.10	1640							WER	52884	2939
+short	Qwen3-ASR 1.7B	transcribe.blood	v0.4.0		22.2	7.35		2.25	10		176	384				WER	444	35
+short	Qwen3-ASR 1.7B	transcribe.cpp	v0.6.0		17.9			2.25	10		219	455				WER	444	35
+short	Parakeet Unified EN 0.6B	transcribe.blood	v0.4.0		131.7	1.24		1.58	7		29	56				WER	444	35
+short	Parakeet Unified EN 0.6B	transcribe.cpp	v0.6.0		80.2						48	116						35
+other	Qwen3-ASR 1.7B	transcribe.blood	v0.4.0		20.6	7.61		2.65	12		197	379				WER	452	33
+other	Qwen3-ASR 1.7B	transcribe.cpp	v0.6.0		16.6			2.65	12		247	476				WER	452	33
+short-live	Qwen3-ASR 1.7B	transcribe.blood	v0.4.0					2.25	10			136	70	881		WER	444	35
+short-live	Qwen3-ASR 1.7B	transcribe.cpp	v0.6.0					2.25	10			1136	350			WER	444	35
+short-live	Parakeet Unified EN 0.6B	transcribe.blood	v0.4.0					1.58	7			87	50	1321		WER	444	35
+short-live	Parakeet Unified EN 0.6B	transcribe.cpp	v0.6.0									147	62					35
+other-live	Qwen3-ASR 1.7B	transcribe.blood	v0.4.0					2.65	12			127	87	884		WER	452	33
+other-live	Qwen3-ASR 1.7B	transcribe.cpp	v0.6.0					2.65	12			724	354			WER	452	33
 whispered	Whisper base.en	transcribe.blood	v0.4.0		185.9	4.21		8.28	161	0	18.6	67.7				WER	1944	164
 whispered	Whisper base.en	blood-stt	v0.1.0		104.9	7.46		16.62	323	8	30.5	107.8				WER	1944	164
 whispered	Whisper base.en	whisper.blood	v2	serve	101.2	7.74		8.28	161	0	40.1	88.0				WER	1944	164
@@ -181,45 +197,29 @@ es40	Parakeet Ultra	transcribe.cpp	v0.6.0		133.9	3.48		2.41	24		82.7	121.4				WE
 es40	Cohere 2 Nano	transcribe.blood	v0.4.0		224.5	2.07		2.81	28		49.3	74.3				WER	996	40
 es40	Cohere 2 Nano	blood-stt	v0.1.0		44.5	10.45		2.81	28		241.4	394.7				WER	996	40
 es40	Cohere 2 Nano	transcribe.cpp	v0.6.0		135.2	3.44		2.81	28		84.2	117.5				WER	996	40
+hk	Qwen3-ASR 1.7B · Koelony HK	transcribe.blood	v0.4.0		30.0	317.48		5.78	1676		362	631				CER	28997	819
+hk	Qwen3-ASR 1.7B · Koelony HK	transcribe.cpp	v0.6.0					5.78	1676							CER	28997	819
 live	TinyASR fr-de	transcribe.blood	v0.4.0					8.82	33				1.23	1671	2.09	WER	374	12
 live	TinyASR fr-de	blood-stt	v0.1.0					9.63	36				1.07	2056	3.18	WER	374	12
 release	TinyASR fr-de	transcribe.blood	v0.4.0										43.0					4
 release	TinyASR fr-de	blood-stt	v0.1.0										102.8					4
 pause	TinyASR fr-de	transcribe.blood	v0.4.0										1.0					4
 pause	TinyASR fr-de	blood-stt	v0.1.0										1.2					4
-clean	Parakeet Unified EN 0.6B	transcribe.blood	v0.1.0 alpha		121.1			1.62	860		49	132				WER	53029	2620
-clean	Parakeet Unified EN 0.6B	transcribe.cpp	v0.6.0		117.3			1.62	860		54	126				WER	53029	2620
-cantonese	Qwen3-ASR 1.7B · Koelony HK	transcribe.blood	v0.1.0 alpha		28.2			3.84	6434		138	269				CER	167397	17400
+cantonese	Qwen3-ASR 1.7B · Koelony HK	transcribe.blood	v0.4.0		27.6	2710.86		3.84	6434		142	277				CER	167397	17400
 cantonese	Qwen3-ASR 1.7B · Koelony HK	transcribe.cpp	v0.6.0		22.9			3.84	6434		173	318				CER	167397	17400
-short	Qwen3-ASR 1.7B	transcribe.blood	v0.1.0 alpha		21.2			2.25	10		183	396				WER	444	35
-short	Qwen3-ASR 1.7B	transcribe.cpp	v0.6.0		17.9			2.25	10		219	455				WER	444	35
-short	Parakeet Unified EN 0.6B	transcribe.blood	57fe6d9		109.6						37	70						35
-short	Parakeet Unified EN 0.6B	transcribe.cpp	v0.6.0		80.2						48	116						35
-other	Qwen3-ASR 1.7B	transcribe.blood	v0.1.0 alpha		20.5			2.65	12		192	389				WER	452	33
-other	Qwen3-ASR 1.7B	transcribe.cpp	v0.6.0		16.6			2.65	12		247	476				WER	452	33
-earnings	Qwen3-ASR 1.7B	transcribe.blood	v0.1.0 alpha		27.9			7.06	61		720	1304				WER	864	18
-earnings	Qwen3-ASR 1.7B	transcribe.cpp	v0.6.0		24.2			7.06	61		820	1401				WER	864	18
-mixed	Qwen3-ASR 1.7B · Koelony HK	transcribe.blood	v0.1.0 alpha		23.8			4.85	43		166	309				MER	886	69
+mixed	Qwen3-ASR 1.7B · Koelony HK	transcribe.blood	v0.4.0		24.1	11.90		4.85	43		158	286				MER	886	69
 mixed	Qwen3-ASR 1.7B · Koelony HK	transcribe.cpp	v0.6.0		20.0			4.85	43		198	353				MER	886	69
-hk	Qwen3-ASR 1.7B · Koelony HK	transcribe.blood	v0.1.0 alpha					5.78	1676							CER	28997	819
-hk	Qwen3-ASR 1.7B · Koelony HK	transcribe.cpp	v0.6.0					5.78	1676							CER	28997	819
-mce	Qwen3-ASR 1.7B · Koelony HK	transcribe.blood	v0.1.0 alpha					7.89	540							MER	6840	256
-mce	Qwen3-ASR 1.7B · Koelony HK	transcribe.cpp	v0.6.0					7.89	540							MER	6840	256
-voxpopuli	Parakeet Unified EN 0.6B	transcribe.blood	v0.1.0 alpha					5.76	2540							WER	44079	1842
-voxpopuli	Parakeet Unified EN 0.6B	transcribe.cpp	v0.6.0					5.76	2540							WER	44079	1842
-ami	Parakeet Unified EN 0.6B	transcribe.blood	v0.1.0 alpha					9.99	8958							WER	89648	12643
-ami	Parakeet Unified EN 0.6B	transcribe.cpp	v0.6.0					9.99	8958							WER	89648	12643
-calls	Parakeet Unified EN 0.6B	transcribe.blood	v0.1.0 alpha					11.31	5530							WER	48899	2741
-calls	Parakeet Unified EN 0.6B	transcribe.cpp	v0.6.0					11.31	5530							WER	48899	2741
-ls-other	Parakeet Unified EN 0.6B	transcribe.blood	v0.1.0 alpha					3.10	1640							WER	52884	2939
-ls-other	Parakeet Unified EN 0.6B	transcribe.cpp	v0.6.0					3.10	1640							WER	52884	2939
-short-live	Qwen3-ASR 1.7B	transcribe.blood	v0.1.0 alpha					2.25	10			202	93			WER	444	35
-short-live	Qwen3-ASR 1.7B	transcribe.cpp	v0.6.0					2.25	10			1136	350			WER	444	35
-short-live	Parakeet Unified EN 0.6B	transcribe.blood	57fe6d9									97	54					35
-short-live	Parakeet Unified EN 0.6B	transcribe.cpp	v0.6.0									147	62					35
-other-live	Qwen3-ASR 1.7B	transcribe.blood	v0.1.0 alpha					2.65	12			129	77			WER	452	33
-other-live	Qwen3-ASR 1.7B	transcribe.cpp	v0.6.0					2.65	12			724	354			WER	452	33
-earnings-live	Qwen3-ASR 1.7B	transcribe.blood	v0.1.0 alpha					7.06	61			601	293			WER	864	18
-earnings-live	Qwen3-ASR 1.7B	transcribe.cpp	v0.6.0					7.06	61			2190	1265			WER	864	18
-mixed-live	Qwen3-ASR 1.7B · Koelony HK	transcribe.blood	v0.1.0 alpha					4.85	43			137	79			MER	886	69
+mixed-live	Qwen3-ASR 1.7B · Koelony HK	transcribe.blood	v0.4.0					4.85	43			125	76	501		MER	886	69
 mixed-live	Qwen3-ASR 1.7B · Koelony HK	transcribe.cpp	v0.6.0					4.85	43			505	234			MER	886	69
+mce	Qwen3-ASR 1.7B · Koelony HK	transcribe.blood	v0.4.0		24.3	95.52		7.89	540		331	702				MER	6840	256
+mce	Qwen3-ASR 1.7B · Koelony HK	transcribe.cpp	v0.6.0					7.89	540							MER	6840	256
+voxpopuli	Parakeet Unified EN 0.6B	transcribe.blood	v0.4.0		138.3	128.36		5.76	2539		58	143				WER	44079	1842
+voxpopuli	Parakeet Unified EN 0.6B	transcribe.cpp	v0.6.0					5.76	2540							WER	44079	1842
+ami	Parakeet Unified EN 0.6B	transcribe.blood	v0.4.0		107.6	290.46		9.99	8958		20	54				WER	89648	12643
+ami	Parakeet Unified EN 0.6B	transcribe.cpp	v0.6.0					9.99	8958							WER	89648	12643
+calls	Parakeet Unified EN 0.6B	transcribe.blood	v0.4.0		123.4	158.34		11.31	5529		51	125				WER	48899	2741
+calls	Parakeet Unified EN 0.6B	transcribe.cpp	v0.6.0					11.31	5530							WER	48899	2741
+earnings	Qwen3-ASR 1.7B	transcribe.blood	v0.4.0		29.7	12.55		7.06	61		664	1242				WER	864	18
+earnings	Qwen3-ASR 1.7B	transcribe.cpp	v0.6.0		24.2			7.06	61		820	1401				WER	864	18
+earnings-live	Qwen3-ASR 1.7B	transcribe.blood	v0.4.0					7.06	61			459	259	502		WER	864	18
+earnings-live	Qwen3-ASR 1.7B	transcribe.cpp	v0.6.0					7.06	61			2190	1265			WER	864	18
