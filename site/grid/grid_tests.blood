@@ -8,9 +8,12 @@ priv fn visible(s: Model, narrow: bool) -> Vec<serumui.components.DataGridRow> {
 }
 
 test "a shared link can select a family, an exact model or a live test" {
-    let family = open_model("speed\nQwen3-ASR\n")
-    let base = open_model("speed\nQwen3-ASR 1.7B\n")
-    let unified = open_model("\nParakeet Unified EN 0.6B\nshort-live")
+    let family = open_model("metric=speed&model=Qwen3-ASR")
+    let base = open_model("model=Qwen3-ASR%201.7B&metric=speed")
+    let unified = open_model("model=Parakeet+Unified+EN+0.6B&dataset=short-live")
+    assert open_model("metric=error#memory").metric is .Memory
+    assert open_model("metric=error&dataset=FLEURS").metric is .Error
+    assert open_model("").metric is .Speed
     assert visible(family, false).len() == 7
     assert visible(base, false).len() == 3
     assert unified.metric is .Wait
@@ -21,7 +24,7 @@ test "a shared link can select a family, an exact model or a live test" {
 }
 
 test "a timing reported by only one engine has no winner" {
-    let s = open_model("speed\n\nhk")
+    let s = open_model("metric=speed&dataset=hk")
     for narrow in [false, true] {
         let rows = visible(s, narrow)
         assert rows.len() == 1

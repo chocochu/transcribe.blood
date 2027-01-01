@@ -1,4 +1,4 @@
 Workspace {
     toolchain: "0.0.28"
-    members: ["pages", "grid", "serumui"]
+    members: ["pages", "grid", "serumui", "voice", "home", "links"]
 }

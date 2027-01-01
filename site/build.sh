@@ -14,22 +14,26 @@ if [ -z "${BLOOD_WASM_LD:-}" ] && ! command -v wasm-ld >/dev/null; then
 fi
 
 results=../bench/results
-# The benchmark table has its data compiled in.
-{
-    echo '/// Written by build.sh from bench/results/benchmarks.tsv.'
-    echo 'namespace preview'
-    printf '\nconst RESULTS: str = r#"'
-    cat "$results/benchmarks.tsv"
+# Compile the table and the race transcript into their respective modules.
+embed() {
+    printf '/// Written by build.sh from %s.\nnamespace %s\n\nconst %s: str = r#"' "$3" "$1" "$2"
+    cat "$3"
     echo '"#'
-} > grid/data.blood
+}
+embed preview RESULTS "$results/benchmarks.tsv" > grid/data.blood
+embed home READING public/home/reading.txt > home/data.blood
 
 mkdir -p target
 blood pkg fetch
-wasm=(--target wasm32-unknown-unknown --opt z)
-blood --frozen build grid -o target/grid.wasm --emit cdylib "${wasm[@]}" &
-grid=$!
+builds=()
+for module in grid home links; do
+    blood --frozen build "$module" -o "target/$module.wasm" --target wasm32-unknown-unknown --emit cdylib --opt z --lto full &
+    builds+=("$!")
+done
 blood --frozen build pages.main -o target/pages
-wait $grid
+for pid in "${builds[@]}"; do wait "$pid"; done
+install -m 0644 target/links.wasm public/links.wasm
+install -m 0644 target/home.wasm public/home/home.wasm
 
 # The table's frame, as Bloody expects a live view, with the browser side of Blood's UI library.
 cached() { blood pkg info "$1" | sed -n 's/^ *cached: *//p'; }

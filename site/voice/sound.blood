@@ -1,0 +1,27 @@
+/// One spectrogram supplies the lettering, the last syllable and the revolving zero.
+namespace voice
+
+pub struct Sound { pub width: u64, pub height: u64, pub samples: Vec<u8> }
+pub const SPOKEN: f64 = 0.39
+pub const SLICES: u64 = 720
+
+@derive(Copy)
+pub enum Strip { Ring, Wave { light: bool } }
+
+/// RGBA strip, one column per spoke or 4 CSS pixels. The ring gets its color from the page.
+pub fn Sound.strip(s: Sound, columns: u64, kind: Strip) -> Vec<u8> {
+    let ring = kind is .Ring
+    let pixels = Vec.filled<u8>(columns * s.height * 4, if kind is .Wave { light: true } { 20 } else { 240 })
+    for x in 0..columns {
+        let at = if ring { x * s.width / columns } else {
+            let part = (x.to_f64() + 0.5) / columns.to_f64()
+            std.num.min<u64>(((9.085 + SPOKEN * part) / STEP.to_f64()).round().to_u64(), s.width - 1)
+        }
+        for y in 0..s.height {
+            let level = s.samples[y * s.width + at].to_f32() / 255.0
+            let alpha = if ring { 40.0 + 215.0 * (level.pow(0.9) * 1.35).min(1.0) } else { level.pow(0.8) * 255.0 }
+            pixels[(y * columns + x) * 4 + 3] = alpha.round().to_u8()
+        }
+    }
+    pixels
+}

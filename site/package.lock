@@ -81,6 +81,15 @@ Lock {
       path: "pkg/jsonrpc"
     }
     LockedDep {
+      name: "math"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.28"
+      commit: "c3b7430d145ebedb7248e0b92a86780d14c8c211"
+      hash: "blake3:90df5c66f860f9012a2e01d3c6dd12ea05e98e2c985f632ee668e533ba6b535c"
+      path: "pkg/math"
+    }
+    LockedDep {
       name: "mcp"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
@@ -117,6 +126,15 @@ Lock {
       commit: "c3b7430d145ebedb7248e0b92a86780d14c8c211"
       hash: "blake3:6fb0f5da531019b97c23129cc178972262011f2e20a328733b8b3fd3f49b716a"
       path: "pkg/motion"
+    }
+    LockedDep {
+      name: "shade"
+      url: "https://github.com/rishabhx29/serumui.git"
+      version: "0.1.0"
+      commit: "47794747f1d280281632af0c33aaa975563d9165"
+      hash: "blake3:a71e397191372dcaf95c1b00c08ba3abb42cdfa0f93fd5b7baae998cffb2daa6"
+      path: "shade"
+      deps: ["math"]
     }
     LockedDep {
       name: "svg"

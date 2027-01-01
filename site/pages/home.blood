@@ -1,21 +1,38 @@
 namespace pages
 
-/// Measured figures that pages name. The homepage uses the same run as the downloadable comparison.
+/// Measured figures that pages name. They come from `benchmarks.tsv`.
 priv fn site_vars(rows: [Benchmark]) -> Vec<bloody.Attr> {
     let (wins, all) = speed_wins(rows)
-    let vars = [bloody.Attr { name: "speed_wins", value: if wins == all { "all $all" } else { "$wins of $all" } }]
+    let vars: Vec<bloody.Attr> = [bloody.Attr { name: "speed_wins", value: if wins == all { "all $all" } else { "$wins of $all" } }]
     for name in ["LibriSpeech", "FLEURS", "whisperedAudio", "Common Voice", "MCE", "VoxPopuli", "AMI", "Earnings22"] {
         vars.push(bloody.Attr { name: name.clone(), value: corpus_url(name) })
     }
-    for r in rows {
-        if r.sample_id == "files3" && r.model == "Whisper base.en" && r.engine == "transcribe.blood" {
-            vars.push(bloody.Attr { name: "speed", value: r.speed.clone() })
-            vars.push(bloody.Attr { name: "time", value: r.elapsed.clone() })
-            vars.push(bloody.Attr { name: "wer", value: r.error_rate.clone() })
-        }
+    for (key, engine) in RACE {
+        let run = lookup(rows, "files3", "Whisper base.en", engine)
+        vars.push(bloody.Attr { name: "${key}_time", value: run.elapsed.clone() })
+        vars.push(bloody.Attr { name: "${key}_wer", value: run.error_rate.clone() })
+        vars.push(bloody.Attr { name: "${key}_ram", value: run.peak.clone() })
+    }
+    let cpu = lookup(rows, "files5", "TinyASR en-es-it-pt", "transcribe.blood")
+    for (k, v) in [
+        ("speed", lookup(rows, "files3", "Whisper base.en", "transcribe.blood").speed.clone())
+        ("wait", lookup(rows, "short-live", "Qwen3-ASR 1.7B", "transcribe.blood").wait.clone())
+        ("cpp_wait", lookup(rows, "short-live", "Qwen3-ASR 1.7B", "transcribe.cpp").wait.clone())
+        ("parakeet_speed", lookup(rows, "clean", "Parakeet Unified EN 0.6B", "transcribe.blood").speed.clone())
+        ("parakeet_wer", lookup(rows, "clean", "Parakeet Unified EN 0.6B", "transcribe.blood").error_rate.clone())
+        ("nano_speed", lookup(rows, "en55", "Cohere 2 Nano", "transcribe.blood").speed.clone())
+        ("cpu_time", cpu.elapsed.clone())
+    ] {
+        vars.push(bloody.Attr { name: k.clone(), value: v.clone() })
     }
     vars
 }
+
+/// The engines in the homepage race, slowest first, which is their order down the wall of text.
+priv const RACE: [(str, str); 5] = [
+    ("tcpp", "transcribe.cpp"), ("wcpp", "whisper.cpp"), ("wblood", "whisper.blood"),
+    ("stt", "blood-stt"), ("ours", "transcribe.blood"),
+]
 
 priv fn measurement(site: bloody.Site, name: str) -> str {
     for field in site.vars {
@@ -25,72 +42,205 @@ priv fn measurement(site: bloody.Site, name: str) -> str {
     ""
 }
 
-priv const INSTALL: str = """
-```sh tab="curl" tab-group="install"
-curl -fsSL https://transcribe-blood.chocology.dev/install.sh | sh
-```
-```sh tab="Homebrew"
-brew install chocochu/tap/transcribe-blood
-```
-```sh tab="Scoop"
-scoop bucket add transcribe-blood https://github.com/chocochu/transcribe.blood
-scoop install transcribe-blood
-```
-"""
+priv const BREW: str = "brew install chocochu/tap/transcribe-blood"
+priv const CURL: str = "curl -fsSL https://transcribe-blood.chocology.dev/install.sh | sh"
+priv const SCOOP: str = "scoop bucket add transcribe-blood https://github.com/chocochu/transcribe.blood\nscoop install transcribe-blood"
 
-priv const GUIDES: str = """
-:::cards{cols=3}
-::card[Quick start](/quick-start/){icon=rocket}
-Install the CLI and transcribe your first recording.
-::card[CLI reference](/cli/){icon=terminal}
-Stream live text, choose a language or skip silence.
-::card[Benchmarks](/benchmarks/){icon=zap}
-Compare speed, accuracy and memory across five engines.
-:::
-"""
+/// A family in the model picker: id, name, who it suits, a sentence, facts as `label|value` and a command.
+priv struct Family { id: str, name: str, suits: str, about: str, facts: Vec<str>, command: str }
 
-priv fn prose(site: bloody.Site, source: str) -> str {
-    bloody.markdown.render(source, bloody.markdown.Options {
-        vars: site.vars.clone(), components: site.all_components()
-    }).html
+priv fn families(site: bloody.Site) -> Vec<Family> {
+    [
+        Family {
+            id: "parakeet", name: "Parakeet", suits: "Start here for English."
+            about: "v3 and Ultra cover 25 European languages."
+            facts: ["Models|4", "Download|730 to 740 MB", "Runs on|Mac Metal, or Linux NVIDIA", "M4 Pro speed|${measurement(site, "parakeet_speed")}× real time", "Word errors|${measurement(site, "parakeet_wer")}%"]
+            command: "transcribe -m parakeet recording.wav"
+        }
+        Family {
+            id: "whisper", name: "Whisper", suits: "Every size, from tiny to large."
+            about: "Trade download size for accuracy across 12 checkpoints."
+            facts: ["Models|12", "Download|46 MB to 1.67 GB", "Runs on|Mac Metal, or Linux NVIDIA"]
+            command: "transcribe -m whisper-base-en recording.wav"
+        }
+        Family {
+            id: "qwen", name: "Qwen3", suits: "Automatic language detection."
+            about: "Detects the language on the fly, including HK Cantonese–English."
+            facts: ["Models|3", "Download|850 MB to 2.19 GB", "Runs on|Mac Metal, or Linux NVIDIA"]
+            command: "transcribe -m qwen recording.wav"
+        }
+        Family {
+            id: "cohere", name: "Cohere", suits: "14 languages, fast."
+            about: "Cohere Transcribe 2 full size and smaller Nano."
+            facts: ["Models|2", "Download|528 MB to 2.35 GB", "Runs on|Mac Metal, or Linux NVIDIA", "Nano speed|${measurement(site, "nano_speed")}× real time"]
+            command: "transcribe -m cohere-nano recording.wav"
+        }
+        Family {
+            id: "tinyasr", name: "TinyASR", suits: "No GPU required."
+            about: "Lightweight CPU packs covering 73 languages."
+            facts: ["Languages|73, in 38 packs", "Download|31 to 41 MB each", "Runs on|macOS, Linux or Windows", "39m 42s on CPU|${measurement(site, "cpu_time")} s on M4 Pro"]
+            command: "transcribe -m tinyasr-en-es-it-pt -l en recording.wav"
+        }
+    ]
 }
 
 priv fn home_text(site: bloody.Site, _: bloody.Source) -> str {
+    let race = ""
+    for i in 0..RACE.len() {
+        let (key, engine) = RACE[RACE.len() - 1 - i]
+        race = "$race| $engine | ${measurement(site, "${key}_time")} s | ${measurement(site, "${key}_wer")}% | ${measurement(site, "${key}_ram")} MiB |\n"
+    }
+    let models = ""
+    for f in families(site) {
+        models = "$models- **${f.name}:** ${f.suits} ${f.about} `${f.command}`\n"
+    }
     """
 # transcribe.blood v$VERSION
 
 $ABOUT
 
-$INSTALL
+- macOS: `$BREW`
+- Linux: `$CURL`
+- Windows: `scoop bucket add transcribe-blood https://github.com/chocochu/transcribe.blood`, then `scoop install transcribe-blood`
 
-[Whisper base.en on an M4 Pro](/benchmarks/whisper/#test-files3) ran at ${measurement(site, "speed")}× real time. The median time for 23 min 52 s of audio was ${measurement(site, "time")} s, with a ${measurement(site, "wer")}% word error rate.
+## How long 24 minutes of speech takes
 
-$GUIDES
+| Program | Time | Word errors | Memory |
+| --- | ---: | ---: | ---: |
+$race
+Whisper base.en on Apple M4 Pro (23m 52s English, median of 5 cold runs). Fastest in ${measurement(site, "speed_wins")} v0.4.0 benchmarks. [Benchmarks](/benchmarks/)
+
+## Live dictation
+
+${measurement(site, "wait")} ms median wait from last sound to final text vs ${measurement(site, "cpp_wait")} ms in transcribe.cpp (35 clips, Qwen3-ASR 1.7B, same WER). Live streaming via the library.
+
+## Private and offline
+
+Zero network code in the Mac binary. Only model downloads use system `curl`—recordings stay local.
+
+## Models
+
+$models
+[All models](/models/)
+
+## Ways to use it
+
+- [Command line](/cli/)
+- [In place of transcribe.cpp v0.6.0](/install/#swap): a C library with all 171 functions
+- [Blood library](/install/#embed)
 """
 }
 
+priv fn tab(id: str, label: str, on: bool) -> str {
+    let index = if on { "0" } else { "-1" }
+    "<button type=\"button\" role=\"tab\" id=\"$id-tab\" aria-controls=\"$id\" aria-selected=\"$on\" tabindex=\"$index\">$label</button>"
+}
+
+priv fn panel(id: str, on: bool, body: str) -> str {
+    let gone = if on { "" } else { " hidden" }
+    "<div role=\"tabpanel\" id=\"$id\" aria-labelledby=\"$id-tab\"$gone>$body</div>"
+}
+
+priv fn command(code: str) -> str {
+    "<div class=\"command\"><code>$code</code><button type=\"button\" data-copy>Copy</button></div>"
+}
+
 pub fn home(site: bloody.Site, _: bloody.Source) -> str {
-    let speed = measurement(site, "speed")
-    let elapsed = measurement(site, "time")
-    let wer = measurement(site, "wer")
+    let race = ""
+    let lines = ""
+    let win = parse_num(measurement(site, "ours_time"))
+    for (key, engine) in RACE {
+        let time = measurement(site, "${key}_time")
+        let me = if key == "ours" { " class=\"me\"" } else { "" }
+        let badge = if key == "ours" { "1st" } else { "+${std.text.fmt_f64_fixed(parse_num(time) - win, 2)}s" }
+        lines.push("<i$me aria-hidden=\"true\"></i>")
+        race = "$race<li$me data-time=\"$time\"><span>$engine<em class=\"done-tag\" aria-hidden=\"true\">$badge</em></span> <b aria-hidden=\"true\">$time s</b><span class=\"bd-sr\">$time s</span> <small>${measurement(site, "${key}_wer")}% word errors, ${measurement(site, "${key}_ram")} MiB memory</small></li>"
+    }
+    let phrase = ""
+    let words = ""
+    for line in voice.LINES {
+        if !phrase.is_empty() { phrase.push("<br>") }
+        phrase.push(line)
+        for _ in line.split(" ") { words.push("<button type=\"button\" tabindex=\"-1\"></button>") }
+    }
+    let names = ""
+    let details = ""
+    for f in families(site) {
+        let on = f.id == "parakeet"
+        names = "$names${tab("model-${f.id}", f.name, on)}"
+        let facts = ""
+        for fact in f.facts {
+            let parts = fact.split("|")
+            facts = "$facts<div><dt>${parts[0]}</dt><dd>${parts[1]}</dd></div>"
+        }
+        let card = panel("model-${f.id}", on, "<h3>${f.suits}</h3><p>${f.about}</p><dl>$facts</dl>${command(f.command)}")
+        details = "$details$card"
+    }
+    let wait = measurement(site, "wait")
+    let cpp_wait = measurement(site, "cpp_wait")
+
     """
-<div class="launch" data-bd-load>
-  <section aria-labelledby="intro" class="intro">
-    <div class="pitch">
-      <a class="release" href="/benchmarks/$VERSION/">v$VERSION · What’s new ${bloody.icon("arrow-right")}</a>
-      <h1 id="intro">Speech to text.<br>On your device.</h1>
-      <p>Transcribe recordings and stream live dictation. Run the open-source CLI or embed the library in your app.</p>
-      <div class="bd-prose">${prose(site, INSTALL)}</div>
-      <p class="platforms">macOS (Apple Silicon) · Linux · Windows</p>
+<link rel="preload" href="/home/home.wasm" as="fetch" crossorigin>
+<div class="launch" data-bd-load data-host="/home/browser.js" data-wasm="/home/home.wasm">
+<section class="opening" aria-labelledby="intro">
+  <div class="pitch">
+    <h1 id="intro">The Fastest Speech to text&nbsp;engine</h1>
+    <div class="lead">
+      <p>Open-source local speech recognition. CLI or drop-in library for macOS, Linux and&nbsp;Windows.</p>
+      <div class="acts"><a class="act" href="#install">Install</a><button class="listen" type="button"><svg width="14" height="16" viewBox="0 0 14 16" aria-hidden="true"><path class="go" d="M1 1l12 7-12 7z"/><path class="halt" d="M1 2h12v12H1z"/></svg><span>Hear these words</span></button></div>
     </div>
-    <a class="proof" href="/benchmarks/whisper/#test-files3" aria-label="Read the Whisper base.en benchmark on an Apple M4 Pro">
-      <span class="proof-title">Whisper base.en <span>Apple M4 Pro</span></span>
-      <span class="proof-value"><strong>${speed}×</strong> real time</span>
-      <span class="proof-note">23 min 52 s of speech in ${elapsed} s</span>
-      <span class="proof-footer">${wer}% word error rate <span>View test ${bloody.icon("arrow-up-right")}</span></span>
-    </a>
-  </section>
-  <nav class="bd-prose" aria-label="Documentation">${prose(site, GUIDES)}</nav>
+  </div>
+  <div class="speech"><p>$phrase</p><canvas aria-hidden="true"></canvas><div class="said" aria-hidden="true">$words</div></div>
+</section>
+
+<section class="race" id="race" aria-labelledby="race-title">
+  <h2 id="race-title">24 minutes of speech. This is how long you&nbsp;wait.</h2>
+  <p class="how">How far each program had read when transcribe.blood finished.</p>
+  <div class="wall"><canvas aria-hidden="true"></canvas><ol>$race</ol>$lines</div>
+  <div class="notes">
+    <div class="links"><button class="again" type="button" hidden>Run it again</button><a href="/benchmarks/">All benchmarks</a></div>
+    <p><span class="red-key">Red is transcribe.blood’s lead. </span>Whisper base.en on Apple M4 Pro (23m 52s English, median of 5 cold runs). Fastest in ${measurement(site, "speed_wins")} v0.4.0&nbsp;benchmarks.</p>
+  </div>
+</section>
+
+<section class="live" aria-labelledby="live-title">
+  <h2 id="live-title">You stop talking. The&nbsp;text is&nbsp;done.</h2>
+  <div class="gap">
+    <div class="lane us" data-wait="$wait"><canvas aria-hidden="true"></canvas><div class="span" style="--wait:$wait"><b>$wait ms</b></div><div class="word" aria-hidden="true">distant.</div><p>transcribe.blood</p></div>
+    <div class="lane" data-wait="$cpp_wait"><canvas aria-hidden="true"></canvas><div class="span" style="--wait:$cpp_wait"><b>$cpp_wait ms</b></div><div class="word" aria-hidden="true">distant.</div><p>transcribe.cpp</p></div>
+  </div>
+  <div class="notes"><div class="links"><button class="replay" type="button" hidden>Play it again</button></div><p>Median wait to final text across 35 clips on Apple M4 Pro (Qwen3-ASR 1.7B, same WER). Live streaming via the&nbsp;library.</p></div>
+</section>
+
+<section class="none flip" aria-labelledby="none-title">
+  <canvas aria-hidden="true"></canvas>
+  <div>
+    <h2 id="none-title">Works with the Wi&#8209;Fi&nbsp;off.</h2>
+    <p>Zero network code in the Mac&nbsp;binary.</p>
+    <p>Only model downloads use system <code>curl</code>—recordings stay&nbsp;local.</p>
+  </div>
+</section>
+
+<section class="models" aria-labelledby="models-title" data-tabs="models">
+  <div class="facts"><h2 id="models-title">Pick a model for the voice you&nbsp;have.</h2>$details<a href="/models/">All models and languages</a></div>
+  <div class="names" role="tablist" aria-orientation="vertical" aria-labelledby="models-title">$names</div>
+</section>
+
+<section class="use" aria-labelledby="use-title" data-tabs="use">
+  <h2 id="use-title">Use it from <span role="tab" id="use-cli-tab" aria-controls="use-cli" aria-selected="true" tabindex="0">your terminal</span>, <span role="tab" id="use-app-tab" aria-controls="use-app" aria-selected="false" tabindex="-1">an app you already have</span> or <span role="tab" id="use-lib-tab" aria-controls="use-lib" aria-selected="false" tabindex="-1">your own Blood code</span>.</h2>
+  ${panel("use-cli", true, "<div><p>Pass a 16 kHz mono WAV and get text on stdout.</p><p><a href=\"/quick-start/#audio\">Convert other audio</a></p><a href=\"/cli/\">Every option</a></div><pre tabindex=\"0\">transcribe -m whisper-base-en sea.wav\n\n<span>Saturday, August 15th. The sea unbroken all round. No land in sight. The horizon seems extremely distant.</span></pre>")}
+  ${panel("use-app", false, "<div><p>Drop-in replacement for transcribe.cpp v0.6.0. All 171 C symbols work from C, Python, Swift, TypeScript, or Rust.</p><a href=\"/install/#swap\">How to switch</a></div><pre tabindex=\"0\">TRANSCRIBE_LIBRARY=\"$$PWD/lib/libtranscribe.dylib\" \\\n  python3 app.py</pre>")}
+  ${panel("use-lib", false, "<div><p>Open a model, pass PCM, get text—or keep a session open for live speech.</p><a href=\"/install/#embed\">Add it to a project</a></div><pre tabindex=\"0\">let model = transcribe.Model.open(path)?\nlet session = model.session()?\n\nlet result = session.transcribe(pcm, \"auto\")?\nstd.sys.Stdio.write_out(result.text)?</pre>")}
+</section>
+
+<section class="install" id="install" aria-labelledby="install-title" data-tabs="system">
+  <h2 id="install-title">Install</h2>
+  <div class="systems" role="tablist" aria-label="Your system">${tab("on-mac", "macOS", true)}${tab("on-linux", "Linux", false)}${tab("on-windows", "Windows", false)}</div>
+  ${panel("on-mac", true, "${command(BREW)}<p>Apple Silicon, macOS 15+. Runs all 60 models.</p>")}
+  ${panel("on-linux", false, "${command(CURL)}<p>x86-64. NVIDIA CUDA 7.5+ for GPU models, or TinyASR on CPU.</p>")}
+  ${panel("on-windows", false, "${command(SCOOP)}<p>x86-64. Runs TinyASR on CPU.</p>")}
+  <a href="/quick-start/">Transcribe your first recording</a>
+</section>
 </div>
 """
 }

@@ -2,19 +2,23 @@
 
 A [Bloody](https://bloodydocs.com/docs/) site. Build it from the project checkout with [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28), Git and `wasm-ld` (also bundled with Rust).
 
-Prepare the [SerumUI](https://serumui.pages.dev/site/#/components/) grid, downloads and site once from the repository root.
+Build from the repository root, then run the site tests and start the local server.
 
 ```sh
 bash site/build.sh
 cd site
-blood run pages.main -- dev
+blood --frozen test
+target/pages dev
 ```
 
-[Bloody’s dev server](https://bloodydocs.com/docs/reference/cli#dev) updates Markdown and public assets on save. Restart `blood run pages.main -- dev` after editing the page program. For a previously compiled site, `target/pages dev` starts the same server. Rebuild from the root when changing the [grid](grid), its data or the included downloads. Pass an origin, such as `bash site/build.sh https://example.com`, for canonical links and the sitemap.
+[Bloody’s dev server](https://bloodydocs.com/docs/reference/cli#dev) updates Markdown and public assets on save. Run `bash site/build.sh` from the root and restart the server after changing Blood code, the embedded transcript, benchmark data or downloads. Pass an origin, such as `bash site/build.sh https://example.com`, for canonical links and the sitemap.
 
 - [content](content) holds the docs and sidebar. Use [Bloody components](https://bloodydocs.com/docs/ui/components) in Markdown.
 - [parts](parts) holds the install commands that the quick start and install pages share. The homepage has its own copy in [home.blood](pages/home.blood).
 - [pages](pages) sets up the site, the product homepage, the [bars on the benchmark overview](pages/highlights.blood) and the [results tables](pages/results.blood). It writes the tables to `target/results`, and pages take them in with `::include`.
+- [home](home) runs the homepage controls, audio and animations in WebAssembly. [browser.js](public/home/browser.js) connects it to the DOM, audio, Canvas and WebGL.
+- [voice](voice) supplies the words, timings and spectrogram rendering. After editing [voice_pixels.blood](voice/voice_pixels.blood), regenerate `voice_shader.blood` with SerumUI’s `shade` tool.
+- [links](links) handles old bookmarks in WebAssembly. [The browser loader](public/browser.js) passes in the address and applies the redirect.
 - [grid](grid) runs as a Bloody live view. The [SerumUI components](serumui) come from [f3f95c4](https://github.com/rishabhx29/serumui/tree/f3f95c4) with local adjustments for the grid, tabs, badge and empty state.
 
 ## Deployment

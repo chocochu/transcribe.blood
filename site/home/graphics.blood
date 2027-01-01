@@ -1,0 +1,92 @@
+/// WebGL2 draws one full-screen layer followed by instanced grains.
+namespace home
+
+extern service GL {
+    fn open(canvas: u32) -> bool = "web_gl"
+    fn program(vertex: [u8], fragment: [u8]) -> u32 = "web_program"
+    fn texture(program: u32, slot: u32, sampler: [u8], linear: bool) = "web_texture"
+    fn block(program: u32, name: [u8]) = "web_block"
+    fn attribute(location: u32, count: u32, stride: u32, offset: u32) = "web_attribute"
+    fn mono(slot: u32, width: u32, height: u32, data: [u8]) = "web_mono"
+    fn mask(slot: u32, canvas: u32) = "web_mask"
+    fn floats(slot: u32, width: u32, height: u32, data: [f32]) = "web_floats"
+    fn size(width: u32, height: u32) = "web_viewport"
+    fn begin(program: u32, uniforms: [f32]) = "web_begin"
+    fn use(program: u32) = "web_use"
+    fn pair(program: u32, name: [u8], x: f32, y: f32) = "web_pair"
+    fn rgb(program: u32, name: [u8], r: f32, g: f32, b: f32) = "web_rgb"
+    fn instances(data: [f32], count: u32) = "web_instances"
+}
+
+priv const HEAD: str = """
+#version 300 es
+precision highp float; precision highp int;
+in vec2 v_uv; out vec4 o_color; uniform sampler2D t0, t1, t2;
+"""
+priv const FULL: str = """
+#version 300 es
+out vec2 v_uv; void main(){ v_uv=vec2((gl_VertexID<<1)&2,gl_VertexID&2); gl_Position=vec4(v_uv*2.-1.,0,1); }
+"""
+priv const GRAIN: str = """
+#version 300 es
+precision highp float; layout(location=0) in vec4 a_box; layout(location=1) in vec2 a_tone;
+uniform vec2 u_size; uniform vec3 u_ink, u_red; out vec4 v_color;
+void main(){ vec2 p=a_box.xy+(vec2(gl_VertexID&1,gl_VertexID>>1)-.5)*a_box.zw;
+  v_color=vec4(mix(u_red,u_ink,a_tone.x)*a_tone.y,a_tone.y); gl_Position=vec4(p/u_size*vec2(2,-2)+vec2(-1,1),0,1); }
+"""
+priv const PAINT: str = """
+#version 300 es
+precision highp float; in vec4 v_color; out vec4 o_color; void main(){ o_color=v_color; }
+"""
+
+struct Graphics {
+    still: u32 = 0, moving: u32 = 0
+    picture: Option<voice.Voice> = .None
+    slices: Vec<f32> = [], quads: Vec<f32> = []
+}
+
+fn Graphics.open(mut g: Graphics, canvas: u32, sound: voice.Sound) -> bool needs { GL } {
+    if !GL.open(canvas) { return false }
+    g.still = GL.program(FULL, "$HEAD\n${voice.shader()}")
+    g.moving = GL.program(GRAIN, PAINT)
+    if g.still == 0 || g.moving == 0 { return false }
+    GL.block(g.still, "Globals")
+    GL.texture(g.still, 0, "t0", true)
+    GL.texture(g.still, 1, "t1", true)
+    GL.texture(g.still, 2, "t2", false)
+    GL.mono(0, sound.width.to_u32(), sound.height.to_u32(), sound.samples)
+    GL.attribute(0, 4, voice.QUAD.to_u32() * 4, 0)
+    GL.attribute(1, 2, voice.QUAD.to_u32() * 4, 16)
+    true
+}
+
+fn Graphics.prepare(mut g: Graphics, move pic: voice.Voice, mask: u32, s: Size) needs { GL } {
+    GL.size(s.width, s.height)
+    GL.mask(1, mask)
+    g.slices = Vec.filled<f32>(pic.columns * 16, 0.0)
+    g.quads = Vec.filled<f32>(voice.capacity(pic), 0.0)
+    g.picture = .Some(move pic)
+}
+
+fn Graphics.draw(mut g: Graphics, s: Size, m: voice.Motion, steps: f32) needs { GL, Web } {
+    let .Some(pic) = g.picture else { return }
+    let radius = (s.w * 0.2).min(190.0)
+    let count = voice.frame(pic, m.time, voice.FLIGHT, m.lens, m.x, m.y, radius, steps, mut g.slices, mut g.quads)
+    let ink: f32 = if Web.light() { 0.078 } else { 0.96 }
+    let uniforms: [f32; 24] = [0.0; 24]
+    uniforms[0] = s.w
+    uniforms[1] = s.h
+    uniforms[2] = pic.pitch
+    uniforms[3] = pic.columns.to_f32()
+    for i in 4..7 { uniforms[i] = ink }
+    uniforms[7] = 1.0
+    for i in 0..pic.lines.len() { uniforms[8 + i] = pic.lines[i] }
+    GL.floats(2, pic.columns.to_u32(), 4, g.slices)
+    GL.begin(g.still, uniforms)
+    if count == 0 { return }
+    GL.use(g.moving)
+    GL.pair(g.moving, "u_size", s.w, s.h)
+    GL.rgb(g.moving, "u_ink", ink, ink, ink)
+    GL.rgb(g.moving, "u_red", 0.91, 0.09, 0.157)
+    GL.instances(g.quads[0..count.to_u64() * voice.QUAD], count)
+}

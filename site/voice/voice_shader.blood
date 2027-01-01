@@ -1,0 +1,70 @@
+/// Written by `shade_cli` from voice_pixels.blood. Change that file, not this one.
+namespace voice
+
+const VOICE_GLSL: str = """
+layout(std140) uniform Globals { vec4 view; vec4 ink; vec4 bands[4]; } g;
+vec4 voice_pixel(vec2 at) {
+  vec2 px = vec2(at.x * g.view.x, (1.0 - at.y) * g.view.y);
+  uint line_ = 4u;
+  for (uint i = 0u; i < 4u; i++) {
+    vec4 b = g.bands[i];
+    if ((px.y >= b.x) && (px.y < b.y)) {
+      line_ = i;
+    }
+  }
+  float ink = 0.0;
+  if (line_ < 4u) {
+    vec4 band = g.bands[line_];
+    float slice = px.x / g.view.z;
+    vec4 col = textureLod(t2, vec2((floor(slice) + 0.5) / g.view.w, (float(line_) + 0.5) / 4.0), 0.0);
+    float loud = textureLod(t0, vec2(col.y, (px.y - band.x) / (band.y - band.x)), 0.0).x;
+    float across = fract(slice) * g.view.z;
+    float gap = smoothstep(0.0, 0.6, across) * (1.0 - smoothstep(g.view.z - 1.6, g.view.z - 0.9, across));
+    float raw = pow(max(loud, 0.0001), 1.25) * gap * (1.0 - smoothstep(0.0, 0.3, col.x)) * col.z;
+    float settled = smoothstep(0.9, 1.0, col.x);
+    float letter = textureLod(t1, vec2(at.x, 1.0 - at.y), 0.0).w;
+    ink = max(raw, letter * settled * (0.74 + 0.26 * smoothstep(0.1, 0.7, loud)));
+  }
+  return vec4((g.ink.xyz) * ink, ink);
+}
+void main() { o_color = voice_pixel(v_uv); }
+"""
+
+const VOICE_WGSL: str = """
+struct Globals { view: vec4f, ink: vec4f, bands: array<vec4f, 4> }
+@group(0) @binding(0) var<uniform> g: Globals;
+fn voice_pixel(at: vec2f) -> vec4f {
+  var px = vec2f(at.x * g.view.x, (1.0 - at.y) * g.view.y);
+  var line_ = 4u;
+  for (var i: u32 = 0u; i < 4u; i++) {
+    var b = g.bands[i];
+    if ((px.y >= b.x) && (px.y < b.y)) {
+      line_ = i;
+    }
+  }
+  var ink = 0.0;
+  if (line_ < 4u) {
+    var band = g.bands[line_];
+    var slice = px.x / g.view.z;
+    var col = textureSampleLevel(t2, samp, vec2f((floor(slice) + 0.5) / g.view.w, (f32(line_) + 0.5) / 4.0), 0.0);
+    var loud = textureSampleLevel(t0, samp, vec2f(col.y, (px.y - band.x) / (band.y - band.x)), 0.0).x;
+    var across = fract(slice) * g.view.z;
+    var gap = smoothstep(0.0, 0.6, across) * (1.0 - smoothstep(g.view.z - 1.6, g.view.z - 0.9, across));
+    var raw = pow(max(loud, 0.0001), 1.25) * gap * (1.0 - smoothstep(0.0, 0.3, col.x)) * col.z;
+    var settled = smoothstep(0.9, 1.0, col.x);
+    var letter = textureSampleLevel(t1, samp, vec2f(at.x, 1.0 - at.y), 0.0).w;
+    ink = max(raw, letter * settled * (0.74 + 0.26 * smoothstep(0.1, 0.7, loud)));
+  }
+  return vec4f((g.ink.xyz) * ink, ink);
+}
+@fragment fn fs(in: Out) -> @location(0) vec4f { return voice_pixel(in.uv); }
+"""
+
+/// The uniforms in the order the shader reads them.
+pub fn VoiceUniforms.words(g: VoiceUniforms) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for v in [g.view] { for part in [v.x, v.y, v.z, v.w] { out.push(part) } }
+    for v in [g.ink] { for part in [v.x, v.y, v.z, v.w] { out.push(part) } }
+    for v in g.bands { for part in [v.x, v.y, v.z, v.w] { out.push(part) } }
+    out
+}

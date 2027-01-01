@@ -1,6 +1,6 @@
 <!doctype html>
 <!-- The frame of the benchmark table, from Bloody's scripts/wasm/frame.html (MIT, host/LICENSE.txt).
-     Changed: the page's background, and the initial metric, model and dataset. -->
+     Changed: the page's background, and the URL passed to open_surface. -->
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -35,13 +35,8 @@
   // the page holds it to a theme with `&held`.
   var root = document.documentElement, surface = document.getElementById('surface');
   var query = new URLSearchParams(location.search), held = query.has('held');
-  // Bloody hosts the live view on the same origin. Filter links address the page.
-  var filters = window.parent === window ? query : new URLSearchParams(window.parent.location.search);
-  if (window.parent.location.hash === '#memory') filters.set('metric', 'memory');
-  // Pass the names to the grid. It resolves them against the same rows it displays.
-  var view = new TextEncoder().encode(['metric', 'model', 'dataset'].map(function (key) {
-    return filters.get(key) || '';
-  }).join('\n'));
+  // The enclosing page owns the address. The Blood grid interprets it.
+  var view = new TextEncoder().encode(parent.location.search.slice(1) + parent.location.hash);
   var light = query.get('theme') === 'light', follows = true, app = null, handle = null;
 
   function ground() { root.dataset.theme = light && (follows || held) ? 'light' : 'dark'; }
@@ -74,13 +69,13 @@
       var own = made.instance.exports;
       var exports = Object.assign({}, own, {
         open_surface: function (width, height, reduced) {
-          var ptr = own.blood_alloc(view.length, 16);
-          if (!ptr) throw Error('Unable to allocate the benchmark filters.');
+          var ptr = view.length ? own.blood_alloc(view.length, 16) : 0;
+          if (view.length && !ptr) throw Error('Unable to allocate the view address.');
           try {
             new Uint8Array(own.memory.buffer, ptr, view.length).set(view);
             handle = own.open_surface(width, height, reduced, ptr, view.length);
           } finally {
-            own.blood_free(ptr, view.length);
+            if (ptr) own.blood_free(ptr, view.length);
           }
           app = own;
           tell();

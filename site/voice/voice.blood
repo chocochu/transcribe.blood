@@ -1,0 +1,205 @@
+/// Every vertical slice of the picture is one moment of sound. Its energy, read from a spectrogram,
+/// is carried from bottom to top into the ink of the letter that stands at that moment.
+namespace voice
+
+/// How many grains carry one slice of sound into its letter.
+const GRAINS: u64 = 44
+/// One step of the spectrogram, in seconds.
+const STEP: f32 = 0.0025
+const NEVER: f32 = 1000.0
+/// Numbers per word, per line and per drawn grain, as the page lays them out.
+const WORD: u64 = 5
+const LINE: u64 = 4
+pub const QUAD: u64 = 6
+
+@derive(Copy)
+struct Grain { from0: f32, from1: f32, to0: f32, to1: f32, drift: f32, column: u32, line: u32 }
+
+pub struct Voice {
+    pub columns: u64
+    pub pitch: f32
+    pub lines: Vec<f32>
+    /// When each slice of each line is spoken. `NEVER` for sound that runs on past the words.
+    times: Vec<f32>
+    grains: Vec<Grain>
+}
+
+priv fn scatter(a: f32, b: f32) -> f32 {
+    let s = (a * 127.1 + b * 311.7).sin() * 43758.547
+    s - s.floor()
+}
+
+/// The moment in the recording that stands at `x` on a line.
+priv fn moment(words: [f32], line: f32, x: f32) -> f32 {
+    let first: u64 = words.len()
+    let last: u64 = 0
+    let i: u64 = 0
+    while i < words.len() {
+        if words[i] == line {
+            if first == words.len() { first = i }
+            last = i
+        }
+        i = i + WORD
+    }
+    if first == words.len() { return NEVER }
+    let rate = (words[last + 2] - words[first + 1]) / (words[last + 4] - words[first + 3])
+    if x < words[first + 3] { return words[first + 1] + (x - words[first + 3]) * rate }
+    i = first
+    while i <= last {
+        let a = words[i + 1]
+        let b = words[i + 2]
+        let x0 = words[i + 3]
+        let x1 = words[i + 4]
+        if x < x1 { return a + (x - x0) / (x1 - x0) * (b - a) }
+        if i < last && x < words[i + WORD + 3] {
+            return b + (x - x1) / (words[i + WORD + 3] - x1) * (words[i + WORD + 1] - b)
+        }
+        i = i + WORD
+    }
+    words[last + 2] + (x - words[last + 4]) * rate
+}
+
+priv fn line_end(words: [f32], line: f32) -> f32 {
+    let end: f32 = 0.0
+    let i: u64 = 0
+    while i < words.len() {
+        if words[i] == line { end = words[i + 4] }
+        i = i + WORD
+    }
+    end
+}
+
+/// Cuts the ink of one slice into `GRAINS` pieces, shared out by how tall each run of ink is.
+priv fn slots(ink: [u8], wide: u64, x: u64, top: u64, bottom: u64, dpr: f32) -> Vec<(f32, f32)> {
+    let runs: Vec<(f32, f32)> = []
+    let total: f32 = 0.0
+    let on = false
+    let start: u64 = 0
+    for y in top..bottom + 1 {
+        let filled = y < bottom && ink[y * wide + x] > 110u8
+        if filled && !on { start = y; on = true }
+        if !filled && on {
+            runs.push((start.to_f32() / dpr, y.to_f32() / dpr))
+            total = total + (y - start).to_f32() / dpr
+            on = false
+        }
+    }
+    let out: Vec<(f32, f32)> = []
+    for r in 0..runs.len() {
+        let (a, b) = runs[r]
+        let rest = runs.len() - 1 - r
+        if out.len() + rest >= GRAINS { break }
+        let left = GRAINS - out.len()
+        let fair = (GRAINS.to_f32() * (b - a) / total + 0.5).max(1.0).to_u64()
+        let pieces = if rest == 0 { left } else { std.num.min<u64>(left - rest, fair) }
+        for j in 0..pieces {
+            let n = pieces.to_f32()
+            out.push((a + (b - a) * j.to_f32() / n, a + (b - a) * (j + 1).to_f32() / n))
+        }
+    }
+    out
+}
+
+/// The spectrogram has one byte per pixel, highest pitch first. Each line gives its top,
+/// bottom, left and font size. Each word gives its line, start and end times, left and right.
+pub fn prepare(sound: [u8], steps: u64, ink: [u8], wide: u64, dpr: f32, pitch: f32, lines: [f32], words: [f32]) -> Voice {
+    let high = ink.len() / wide
+    let pitches = sound.len() / steps
+    let columns = (wide.to_f32() / dpr / pitch).ceil().to_u64()
+    let voice = Voice { columns, pitch, lines: lines.to_vec(), times: [], grains: [] }
+    for l in 0..lines.len() / LINE {
+        let top = lines[l * LINE]
+        let bottom = lines[l * LINE + 1]
+        let left = lines[l * LINE + 2]
+        let size = lines[l * LINE + 3]
+        let end = line_end(words, l.to_f32()) + size * 0.04
+        for c in 0..columns {
+            let x = (c.to_f32() + 0.5) * pitch
+            let t = moment(words, l.to_f32(), x)
+            voice.times.push(if x >= end { NEVER + t } else { t })
+            if x < left || x >= end { continue }
+            let at = std.num.min<u64>((t / STEP + 0.5).max(0.0).to_u64(), steps - 1)
+            // Running total of the energy, from the highest pitch down.
+            let sum: Vec<f32> = [0.0]
+            for p in 0..pitches {
+                let v = sound[p * steps + at].to_f32() / 255.0
+                sum.push(sum[p] + v * v * v + 0.0004)
+            }
+            let column = std.num.min<u64>((x * dpr).to_u64(), wide - 1)
+            let y0 = (top * dpr).max(0.0).to_u64()
+            let y1 = std.num.min<u64>((bottom * dpr).ceil().max(0.0).to_u64(), high)
+            let to = slots(ink, wide, column, std.num.min<u64>(y0, y1), y1, dpr)
+            let row: u64 = 0
+            let edges: Vec<f32> = []
+            for g in 0..GRAINS + 1 {
+                let want = sum[pitches] * g.to_f32() / GRAINS.to_f32()
+                while row + 1 < pitches && sum[row + 1] <= want { row = row + 1 }
+                let inside = ((want - sum[row]) / (sum[row + 1] - sum[row])).min(1.0)
+                edges.push(top + (bottom - top) * (row.to_f32() + inside) / pitches.to_f32())
+            }
+            for g in 0..to.len() {
+                let (a, b) = to[g]
+                voice.grains.push(Grain {
+                    from0: edges[g], from1: edges[g + 1].min(edges[g] + 7.0), to0: a, to1: b,
+                    drift: scatter(c.to_f32(), g.to_f32()), column: c.to_u32(), line: l.to_u32(),
+                })
+            }
+        }
+    }
+    voice
+}
+
+/// How settled a slice is at `now`: 0 is sound, 1 is a finished letter.
+priv fn settled(v: Voice, line: u64, column: u64, now: f32, flight: f32, near: f32, lens_x: f32, radius: f32) -> f32 {
+    let p = ((now - v.times[line * v.columns + column]) / flight).max(0.0).min(1.0)
+    let d = (((column.to_f32() + 0.5) * v.pitch - lens_x) / radius).abs()
+    if near > 0.0 && d < 1.0 { p.min((1.0 - near * (1.0 - d * d) * 1.05).max(0.0)) } else { p }
+}
+
+pub fn shader() -> str { VOICE_GLSL.clone() }
+
+pub fn capacity(v: Voice) -> u64 { v.grains.len() * QUAD }
+
+/// Writes what the shader reads about every slice, then the grains in flight, and returns how many
+/// there are. `lens` is how far the pointer has turned letters back into sound, 0 to 1.
+pub fn frame(v: Voice, now: f32, flight: f32, lens: f32, lens_x: f32, lens_y: f32, radius: f32, steps: f32, mut slices: [f32], mut quads: [f32]) -> u32 {
+    let rows = v.lines.len() / LINE
+    for l in 0..rows {
+        let top = v.lines[l * LINE]
+        let bottom = v.lines[l * LINE + 1]
+        let off = ((lens_y - (top + bottom) * 0.5).abs() - (bottom - top) * 0.5).max(0.0)
+        let near = lens * (1.0 - off / (radius * 0.5)).max(0.0)
+        for c in 0..v.columns {
+            let k = (l * v.columns + c) * 4
+            if k + 4 > slices.len() { break }
+            let t = v.times[l * v.columns + c]
+            let runs_on = t >= NEVER * 0.5
+            slices[k] = if runs_on { 0.0 } else { settled(v, l, c, now, flight, near, lens_x, radius) }
+            slices[k + 1] = ((if runs_on { t - NEVER } else { t }) / STEP + 0.5) / steps
+            slices[k + 2] = if (c.to_f32() + 0.5) * v.pitch < v.lines[l * LINE + 2] { 0.0 } else if runs_on { 0.62 } else { 1.0 }
+            slices[k + 3] = 1.0
+        }
+    }
+    let n: u64 = 0
+    for g in v.grains {
+        let p = slices[(g.line.to_u64() * v.columns + g.column.to_u64()) * 4]
+        if p <= 0.001 || p >= 0.9995 { continue }
+        let q = (p * 1.45 - g.drift * 0.45).max(0.0).min(1.0)
+        if q <= 0.0 { continue }
+        if (n + 1) * QUAD > quads.len() { break }
+        let back = 1.0 - q
+        let e = (q * q * (3.0 - 2.0 * q) + 1.0 - back * back * back) * 0.5
+        let y0 = g.from0 + (g.to0 - g.from0) * e
+        let y1 = g.from1 + (g.to1 - g.from1) * e
+        let fly = (3.14159 * q).sin()
+        let at = n * QUAD
+        quads[at] = (g.column.to_f32() + 0.5) * v.pitch + fly * (g.drift - 0.35) * v.pitch * 9.0
+        quads[at + 1] = (y0 + y1) * 0.5
+        quads[at + 2] = v.pitch - 1.0 + shade.smoothstep(0.8, 1.0, q) * 1.15
+        quads[at + 3] = ((y1 - y0).max(1.1 * (1.0 - e)) * (1.0 - 0.25 * fly)).max(0.9)
+        quads[at + 4] = shade.smoothstep(0.72, 1.0, q)
+        quads[at + 5] = shade.smoothstep(0.0, 0.12, q)
+        n = n + 1
+    }
+    n.to_u32()
+}

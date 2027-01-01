@@ -1,0 +1,71 @@
+/// Times are in the original recording. The MP3 starts at CLIP and the image spans the whole reading.
+namespace voice
+
+pub const LINES: [str; 3] = ["The sea", "unbroken", "all round."]
+pub const CUES: [f64; 6] = [3.45, 3.51, 3.88, 4.45, 4.72, 5.08]
+pub const START: f64 = 3.42
+pub const END: f64 = 5.12
+pub const CLIP: f64 = 3.3
+pub const FLIGHT: f32 = 0.42
+
+@derive(Copy)
+enum Phase { Waiting, Sweep, Play, Land, Done }
+
+@derive(Copy)
+pub struct Motion {
+    phase: Phase = .Waiting
+    from: f64 = 0.0, base: f64 = 0.0
+    last: f64 = 0.0
+    aim: f32 = 0.0, tx: f32 = 0.0, ty: f32 = 0.0
+    pub time: f32 = 400.0
+    pub lens: f32 = 0.0, pub x: f32 = 0.0, pub y: f32 = 0.0
+}
+
+pub fn Motion.start(mut m: Motion, now: f64) {
+    if m.phase is .Waiting {
+        m.phase = .Sweep
+        m.from = now
+        m.base = START - 0.1
+        m.time = m.base.to_f32()
+    }
+}
+
+pub fn Motion.play(mut m: Motion) { m.phase = .Play }
+
+pub fn Motion.land(mut m: Motion, now: f64) {
+    if m.phase is .Play {
+        m.phase = .Land
+        m.from = now
+        m.base = m.time.to_f64()
+    }
+}
+
+pub fn Motion.point(mut m: Motion, x: f32, y: f32, inside: bool) {
+    if !inside { m.aim = 0.0; return }
+    if m.aim == 0.0 && m.lens < 0.02 { m.x = x; m.y = y }
+    m.tx = x
+    m.ty = y
+    m.aim = 1.0
+}
+
+/// The automatic sweep runs slowly. During playback only the media clock advances the words.
+pub fn Motion.step(mut m: Motion, now: f64, heard: f64) -> bool {
+    if m.phase is .Play {
+        m.time = (heard + 0.12).to_f32()
+    } else if m.phase is .Sweep | .Land {
+        let speed: f64 = if m.phase is .Sweep { 0.42 } else { 1.0 }
+        m.time = (m.base + (now - m.from).max(0.0) * speed).to_f32()
+        if m.time > END.to_f32() + FLIGHT { m.time = 400.0; m.phase = .Done }
+    }
+    let dt = (now - m.last).max(0.0).min(0.05).to_f32()
+    m.last = now
+    let k = 1.0 - (-dt * 9.0).exp()
+    m.lens += (m.aim - m.lens) * k
+    m.x += (m.tx - m.x) * k * 1.3
+    m.y += (m.ty - m.y) * k * 1.3
+    let dx = m.tx - m.x
+    let dy = m.ty - m.y
+    let moving = (m.aim - m.lens).abs() > 0.004 || (m.aim > 0.0 && dx * dx + dy * dy > 0.16)
+    if !moving && m.aim == 0.0 { m.lens = 0.0 }
+    moving || m.phase is .Sweep | .Play | .Land
+}

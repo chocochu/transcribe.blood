@@ -3,6 +3,7 @@ Package {
     name: "pages"
     entry: "pages.main"
     deps: [
+        Dep { name: "voice" }
         Dep {
             name: "bloody"
             source: .Git { url: "https://github.com/madster456/bloody.git", tag: "v0.3.3", path: "packages/bloody" }

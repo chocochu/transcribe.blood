@@ -17,12 +17,12 @@ priv fn site(rows: [Benchmark]) -> bloody.Site {
     }
     theme.components.push(bloody.Component { name: "best", render: best_result, markdown: .Some(best_text), data: highlight_data(rows) })
     theme.components.push(bloody.Component { name: "stats", render: stat_strip, markdown: .Some(stat_strip_text), data: stats_data(rows) })
-    theme.script.push(bloody.ui.in_place(BOOKMARKS))
     bloody.Site {
         title: "transcribe.blood"
         title_template: "%s | transcribe.blood"
         description: ABOUT.clone()
         theme
+        head: r#"<script type="module" src="/browser.js" data-bd-page></script>"#
         content: "content"
         ui: "grid"
         base_url: ""
@@ -33,7 +33,7 @@ priv fn site(rows: [Benchmark]) -> bloody.Site {
         links: [
             bloody.Link { text: "CLI", url: "/cli", on: .Home }
             bloody.Link { text: "Benchmarks", url: "/benchmarks", on: .Home }
-            bloody.Link { text: "Get started", url: "/quick-start", button: true, on: .Home }
+            bloody.Link { text: "Quick start", url: "/quick-start", on: .Home }
         ]
         footer_html: "<a href=\"/credits/\">Credits and licenses</a> · <a href=\"$REPOSITORY/releases/tag/v$VERSION\">v$VERSION</a>"
         style: STYLE.clone()
@@ -49,7 +49,8 @@ priv fn site(rows: [Benchmark]) -> bloody.Site {
 }
 
 pub fn main() -> u8 needs { bloody.System } {
-    let input = std.sys.Fs.read_text(BENCHMARKS_TABLE) catch { _ => "" }
+    let table: Option<str> = try std.sys.Fs.read_text(BENCHMARKS_TABLE)
+    let input = table ?? ""
     if input.is_empty() {
         std.sys.Stdio.eprintln("site: cannot read $BENCHMARKS_TABLE. Run this from site/.")
         return 1
@@ -63,50 +64,3 @@ pub fn main() -> u8 needs { bloody.System } {
     whole.origin = std.sys.Env.var("SITE_ORIGIN") ?? ""
     bloody.run(whole)
 }
-
-/// Links into sections that used to be elsewhere lead to where they are now. Hosts keep
-/// the part after the # when they redirect.
-priv const BOOKMARKS: str = r#"(function () {
-  var at = location.pathname.replace(/\/?$/, '/');
-  if (at === '/install/') {
-    var moved = location.hash.slice(1);
-    if (moved === 'transcribe') location.replace('/quick-start/');
-    if (/^(model|checkpoints|downloads|local|qwen|cantonese|vad)$/.test(moved)) location.replace('/models/#' + moved);
-    return;
-  }
-  if (at !== '/benchmarks/' && at !== '/benchmarks/compare/') return;
-  var url = new URL(location.href);
-  if (url.hash === '#archive' || url.searchParams.get('build') === 'earlier') {
-    if (url.hash === '#archive') url.hash = '';
-    url.searchParams.delete('build');
-    url.pathname = '/benchmarks/compare/';
-    if (at === '/benchmarks/') return location.replace(url);
-    history.replaceState(history.state, '', url);
-  }
-  var id = url.hash.slice(1);
-  if (url.searchParams.get('dataset') === 'files3') return location.replace('/benchmarks/whisper/#test-files3');
-  if (at === '/benchmarks/' && (/[?&](metric|model|dataset)=/.test(url.search) || /^(compare|memory)$/.test(id))) {
-    return location.replace('/benchmarks/compare/' + url.search + url.hash);
-  }
-  if (at === '/benchmarks/compare/' && /^(compare|memory)$/.test(id)) return;
-  if (!id || document.getElementById(id)) return;
-  var clips = /^test-(en55|fr43|es40)$/.exec(id);
-  if (clips) return location.replace('/benchmarks/compare/?dataset=' + clips[1]);
-  if (id === 'english-files') id = 'test-files5';
-  if (id === 'tinyasr-live') id = 'test-live';
-  var pages = {
-    compare: 'file-method trials',
-    whisper: 'test-files5 test-files3 test-whispered test-read test-en100',
-    tinyasr: 'test-live test-release test-pause',
-    parakeet: 'unified test-clean test-short test-voxpopuli test-ami test-calls test-ls-other test-short-live',
-    qwen: 'live files test-cantonese test-other test-earnings test-mixed test-hk test-mce test-short-live test-other-live test-earnings-live test-mixed-live'
-  };
-  for (var page in pages) if (pages[page].split(' ').indexOf(id) >= 0) return location.replace('/benchmarks/' + page + '/#' + id);
-  var retired = {
-    compare: 'footprint method repeat',
-    whisper: 'whisper-update paced-offline cohere-whisper cohere-whisper-score multilingual samples',
-    parakeet: 'parakeet parakeet-update modes full files rounds longer joined transcription accuracy public tuning',
-    qwen: 'dictation qwen-english qwen-repeat qwen-files english-score wsyue mixed silence'
-  };
-  for (var dest in retired) if (retired[dest].split(' ').indexOf(id) >= 0) return location.replace('/benchmarks/' + dest + '/');
-})();"#

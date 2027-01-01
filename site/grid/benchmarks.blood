@@ -19,13 +19,19 @@ struct Model {
 const NARROW: f32 = 640.0
 const METRICS: [Metric; 4] = [.Speed, .Error, .Memory, .Wait]
 
+priv fn filter_value(query: str, key: str) -> str {
+    let value: Option<str> = try std.url.query_param(query, key)
+    value ?? ""
+}
+
 /// Resolve shared links from the table itself. For example, "Qwen3-ASR" selects a
 /// family, "Qwen3-ASR 1.7B" selects one model and "hk" selects the Cantonese FLEURS test.
 fn open_model(view: str) -> Model {
-    let fields = view.split("\n")
-    let metric = if fields.len() == 3 { fields[0].clone() } else { "" }
-    let model = if fields.len() == 3 { fields[1].clone() } else { "" }
-    let dataset = if fields.len() == 3 { fields[2].clone() } else { "" }
+    let fields = view.split("#")
+    let memory = fields.len() == 2 && fields[1] == "memory"
+    let metric = if memory { "memory" } else { filter_value(fields[0], "metric") }
+    let model = filter_value(fields[0], "model")
+    let dataset = filter_value(fields[0], "dataset")
     let runs = read_runs(RESULTS)
     let selected: Vec<str> = []
     let query = ""
