@@ -1,14 +1,36 @@
 # Release packages (macOS, Linux, Windows)
 
-## Draft a GitHub release
+## Ship a version
 
-Set the same release version in [the release notes](../RELEASE_NOTES.md), [the installation guide](INSTALL.md), [the README](../README.md) and [the website](../site/pages/parts.blood). Pushing a new tag such as `v0.4.0` starts the [release workflow](../.github/workflows/release.yml). Use `vMAJOR.MINOR.PATCH` without a suffix.
+1. Open a PR from a version branch such as `0.4.0` in this repository to `main`. Use `MAJOR.MINOR.PATCH` without a `v`. The [release workflow](../.github/workflows/release.yml) checks [release notes](../RELEASE_NOTES.md), [install instructions](INSTALL.md), the [README](../README.md), the [site version](../site/pages/main.blood) and [site downloads](../site/content/install.md). Leave [Scoop](../bucket/transcribe-blood.json) at the last published version.
+2. Wait for **Verify release candidate** and CI. The PR tests the site and all three platforms. Download `release-candidate` from Actions to inspect the archives, checksums, changelog and package manifests. PR builds have no signing or publishing credentials.
+3. **Merge to release.** Actions rebuilds the merged commit, signs the standalone macOS CLI and waits for Apple to accept it. It recalculates the checksums, tags that commit (`v0.4.0`) and publishes the GitHub release as latest. The SDK and full archives retain their reproducible binaries.
+4. Actions downloads the published `SHA256SUMS`, verifies its digest and updates the [Homebrew formula](https://github.com/chocochu/homebrew-tap) and Scoop in that order. The Scoop commit on `main` lets [Vercel deploy the site](../site/README.md#deployment) with working download links.
 
-Pushing `main` deploys the website separately. To keep its download links live throughout a launch, publish the release for the tagged commit before pushing that commit to `main`.
+## One-time setup
 
-To dry-run the full three-platform build, offline verification, packaging, and manifest generation on GitHub Actions **before** creating a tag, trigger **Draft GitHub release** manually via `workflow_dispatch` (creates no tag or GitHub release).
+Create a GitHub Actions [environment](https://github.com/chocochu/transcribe.blood/settings/environments) named `release`. Restrict deployment branches to `main`. Store these six secrets in the environment. Use an App Store Connect **team key** with access to notarization.
 
-On a tag push, the workflow builds and verifies all three targets in parallel, then assembles a draft titled `transcribe.blood X.Y.Z`:
+| Secret | Value |
+| --- | --- |
+| `MACOS_CERTIFICATE_P12` | Base64 of the Developer ID Application certificate exported with its private key as a password-protected `.p12` |
+| `MACOS_CERTIFICATE_PASSWORD` | Export password for that file |
+| `APPLE_API_KEY_P8` | Base64 of the App Store Connect `.p8` private key |
+| `APPLE_API_KEY_ID` | Key ID for that key |
+| `APPLE_API_ISSUER_ID` | Team issuer ID |
+| `HOMEBREW_TAP_TOKEN` | Fine-grained GitHub token for `chocochu/homebrew-tap` only, with Contents read and write |
+
+On macOS, `base64 -i file.p12 | pbcopy` copies an encoded file for the secret field. Repeat with the `.p8` file. Keep the files outside the checkout. The runner imports the certificate into a temporary keychain and removes it after signing.
+
+The built-in `GITHUB_TOKEN` creates the tag and release and writes `bucket/transcribe-blood.json` to `main`. Repository rules must allow those operations and a direct formula update on the tap’s `main`. The website uses its existing Vercel Git integration.
+
+## Dry runs and recovery
+
+- **Actions → Release → Run workflow** exercises packaging with a synthetic tag. It creates no tag, release or package updates. A direct push of a new `vX.Y.Z` tag keeps the old draft-only behavior. Creating that tag in advance blocks the automatic release.
+- If signing fails, fix the credentials or notarization issue and use **Re-run failed jobs**. A conflicting tag, draft or published release stops publication. Investigate the tag and commit before taking further action.
+- If a package update fails after publication, **Re-run failed jobs** resumes distribution using the published checksums. Matching manifests are skipped. Newer versions and conflicting checksums at the same version are protected. Final manifests are available in the `release-manifests` artifact.
+
+## Release files
 
 | Target | Runner / base | CLI archive | C SDK archive | Full package |
 | --- | --- | --- | --- | --- |
@@ -16,33 +38,7 @@ On a tag push, the workflow builds and verifies all three targets in parallel, t
 | Linux `x86_64` (CUDA 7.5+ & CPU) | `ubuntu-24.04` in `ubuntu:22.04` (glibc 2.35) + `nvcc 12.9` | `transcribe-blood-X.Y.Z-x86_64-linux.tar.gz` | `transcribe-blood-X.Y.Z-sdk-x86_64-linux.tar.gz` | `transcribe.blood-linux-x86_64.tar.gz` |
 | Windows `x86_64` (CPU) | `windows-2025` | `transcribe-blood-X.Y.Z-x86_64-windows.zip` | `transcribe-blood-X.Y.Z-sdk-x86_64-windows.zip` | `transcribe.blood-windows-x86_64.zip` |
 
-The draft also includes per-full-package `.sha256` files, `INSTALL.md`, the combined `CHANGELOG.md`, and a unified `SHA256SUMS`. Review the draft in **Releases**, leave **Pre-release** off, and select **Publish release** when ready. Existing drafts and published releases are left alone.
-
-### Sign the macOS CLI and update package managers
-
-Complete steps 1 and 2 before publication. Use the final checksums for steps 3 and 4 after publication.
-
-1. Take `bin/transcribe` out of the draft's macOS CLI archive (`transcribe-blood-X.Y.Z-arm64-macos.tar.gz`), sign it with your Developer ID certificate, and notarize it (`xcrun notarytool store-credentials transcribe-blood` if the Keychain profile is missing):
-
-   ```sh
-   codesign --force --sign "Developer ID Application" --options runtime --timestamp \
-     --identifier blood.transcribe.cli bin/transcribe
-   ditto -c -k --norsrc --keepParent bin notary.zip
-   xcrun notarytool submit notary.zip --keychain-profile transcribe-blood --wait
-   codesign --verify --strict --check-notarization -R='notarized' bin/transcribe
-   ```
-
-   The last check can fail until Apple's ticket is available. Wait before the first try, because a failure is cached.
-2. Rebuild `transcribe-blood-X.Y.Z-arm64-macos.tar.gz` with `write_archive` from [package.py](package.py). Upload it to the draft with an updated `SHA256SUMS`, note in `CHANGELOG.md` and the release text that the macOS CLI is signed and notarized, and **Publish release**.
-3. Generate the exact Homebrew (macOS + Linux) and Scoop manifests from the published `SHA256SUMS`:
-
-   ```sh
-   python3 -B packaging/manifests.py --version X.Y.Z dist/SHA256SUMS dist/manifests
-   ```
-
-4. Publish the generated manifests:
-   - **Homebrew (macOS arm64 + Linux x86-64):** Copy `dist/manifests/homebrew/Formula/transcribe-blood.rb` and `dist/manifests/homebrew/README.md` into [chocochu/homebrew-tap](https://github.com/chocochu/homebrew-tap) and push `main`. Both macOS and Linux pull directly from the `transcribe.blood` GitHub release (pass `--homebrew-macos-base-url` if mirroring to `homebrew-tap` releases).
-   - **Scoop (Windows x86-64):** Copy `dist/manifests/scoop/bucket/transcribe-blood.json` to `bucket/transcribe-blood.json` in this repository (or a Scoop bucket repo) and push `main`.
+Each release also includes three full-package `.sha256` files, `INSTALL.md`, `CHANGELOG.md` and a combined `SHA256SUMS`.
 
 ## Assemble a local candidate
 
