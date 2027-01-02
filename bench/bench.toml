@@ -28,7 +28,7 @@ files = [
     ".bench/models/unified.gguf",
     "~/Library/Application Support/transcribe.blood/models/parakeet.gguf",
 ]
-get = "./transcribe models pull parakeet"
+get = "./transcribe models pull parakeet-unified-en-0.6b"
 languages = ["en"]
 live = true
 pinned = true
@@ -44,7 +44,7 @@ files = [
     ".bench/models/hk17.gguf",
     "~/Library/Application Support/transcribe.blood/models/qwen-hk.gguf",
 ]
-get = "./transcribe models pull qwen-hk"
+get = "./transcribe models pull qwen3-asr-1.7b-cantonese-hk"
 languages = ["yue", "zh", "en"]
 live = true
 pinned = true

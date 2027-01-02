@@ -68,22 +68,22 @@ scoop install transcribe-blood
 Transcribe an English recording (use `tinyasr-en-es-it-pt -l en` on CPU-only Linux or Windows):
 
 ```sh
-transcribe -m parakeet recording.wav
+transcribe -m parakeet-unified-en-0.6b recording.wav
 ```
 
 The first run downloads the selected model from Hugging Face and verifies its SHA-256 checksum. TinyASR also downloads Silero VAD (1 MB) to find pauses. Later runs work offline. Your audio stays on your machine.
 
 | Choose a model | Command | Download |
 | --- | --- | ---: |
-| English (files + live) · [Parakeet Unified EN][unified] | `transcribe -m parakeet recording.wav` | 731 MB |
-| English · Parakeet TDT v2 | `transcribe -m parakeet-tdt-v2 recording.wav` | 730 MB |
+| English (files + live) · [Parakeet Unified EN][unified] | `transcribe -m parakeet-unified-en-0.6b recording.wav` | 731 MB |
+| English · Parakeet TDT v2 | `transcribe -m parakeet-tdt-0.6b-v2 recording.wav` | 730 MB |
 | 25 European languages · [Parakeet Ultra][ultra] | `transcribe -m parakeet-ultra recording.wav` | 740 MB |
-| 25 European languages · [Parakeet TDT v3][tdt] | `transcribe -m parakeet-tdt recording.wav` | 740 MB |
-| Multilingual · [Qwen3-ASR 1.7B][qwen] (or `qwen-06b`, 850 MB) | `transcribe -m qwen recording.wav` | 2.19 GB |
-| Cantonese and English · [Koelony HK v2.1][qwen-hk] | `transcribe -m qwen-hk -l yue recording.wav` | 2.19 GB |
-| Whisper · [base][whisper] (`tiny`–`large-v3-turbo` + `-en`) | `transcribe -m whisper-base-en recording.wav` | 46 MB–1.67 GB |
-| 14 languages, fast · [Cohere Transcribe 2 Nano][cohere-nano] | `transcribe -m cohere-nano recording.wav` | 528 MB |
-| 14 languages · [Cohere Transcribe 2][cohere] | `transcribe -m cohere recording.wav` | 2.35 GB |
+| 25 European languages · [Parakeet TDT v3][tdt] | `transcribe -m parakeet-tdt-0.6b-v3 recording.wav` | 740 MB |
+| Multilingual · [Qwen3-ASR 1.7B][qwen] (or `qwen3-asr-0.6b`, 850 MB) | `transcribe -m qwen3-asr-1.7b recording.wav` | 2.19 GB |
+| Cantonese and English · [Koelony HK v2.1][qwen-hk] | `transcribe -m qwen3-asr-1.7b-cantonese-hk -l yue recording.wav` | 2.19 GB |
+| Whisper · [base][whisper] (`tiny`–`large-v3-turbo` + `.en`) | `transcribe -m whisper-base.en recording.wav` | 46 MB–1.67 GB |
+| 14 languages, fast · [Cohere Transcribe 2 Nano][cohere-nano] | `transcribe -m cohere-transcribe-2.0-nano recording.wav` | 528 MB |
+| 14 languages · [Cohere Transcribe 2][cohere] | `transcribe -m cohere-transcribe-2.0 recording.wav` | 2.35 GB |
 | Smallest, on the CPU · [TinyASR][tiny] (73 languages in 38 packs) | `transcribe -m tinyasr-en-es-it-pt -l en recording.wav` | 31–41 MB |
 
 Run `transcribe models list` to see all 60 catalog models (4 Parakeet, 3 Qwen3-ASR, 12 Whisper, 2 Cohere, 38 TinyASR CPU packs covering 73 languages, and Silero VAD), or browse the [model catalog](https://transcribe-blood.chocology.dev/models/), [quick start](https://transcribe-blood.chocology.dev/quick-start/) and [CLI reference](https://transcribe-blood.chocology.dev/cli/).
@@ -104,8 +104,8 @@ Run `transcribe models list` to see all 60 catalog models (4 Parakeet, 3 Qwen3-A
 ### Manage models
 
 - `transcribe models list` shows sizes, download status and the cache directory.
-- `transcribe models pull qwen` downloads Qwen ahead of time and prints its path.
-- `transcribe models remove qwen` frees the space used by that cached model.
+- `transcribe models pull qwen3-asr-1.7b` downloads Qwen ahead of time and prints its path.
+- `transcribe models remove qwen3-asr-1.7b` frees the space used by that cached model.
 
 To skip downloads entirely, pass a [compatible model file](#supported-models) directly, e.g. `transcribe -m ./model.gguf recording.wav`. A TinyASR pack needs `silero-vad.gguf` in the same folder. An existing local file takes precedence over a model name.
 
@@ -128,10 +128,10 @@ blood --frozen build asr.main --release -o ./transcribe
 
 # 3a. macOS demo (convert MP3 to 16 kHz mono WAV with afconvert, run Parakeet on Metal)
 afconvert -f WAVE -d LEI16@16000 -c 1 site/public/voices/english.mp3 english.wav
-./transcribe -m parakeet english.wav
-./transcribe -m parakeet --live english.wav
+./transcribe -m parakeet-unified-en-0.6b english.wav
+./transcribe -m parakeet-unified-en-0.6b --live english.wav
 
-# 3b. Linux / Windows CPU demo (convert with ffmpeg, run TinyASR on CPU; Linux CUDA can also run -m parakeet)
+# 3b. Linux / Windows CPU demo (convert with ffmpeg, run TinyASR on CPU; Linux CUDA can also run -m parakeet-unified-en-0.6b)
 ffmpeg -i site/public/voices/english.mp3 -ar 16000 -ac 1 -c:a pcm_s16le english.wav
 ./transcribe -m tinyasr-en-es-it-pt -l en english.wav
 ```

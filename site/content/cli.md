@@ -13,16 +13,16 @@ transcribe models <list | pull <NAME> | remove <NAME>>
 ```
 
 ```sh tab="English"
-transcribe -m parakeet english.wav
+transcribe -m parakeet-unified-en-0.6b english.wav
 ```
 ```sh tab="Multilingual"
-transcribe -m qwen english.wav
+transcribe -m qwen3-asr-1.7b english.wav
 ```
 ```sh tab="Cantonese"
-transcribe -m qwen-hk -l yue recording.wav
+transcribe -m qwen3-asr-1.7b-cantonese-hk -l yue recording.wav
 ```
 ```sh tab="Live + VAD"
-transcribe -m parakeet --live --vad "$(transcribe models pull silero-vad)" english.wav
+transcribe -m parakeet-unified-en-0.6b --live --vad "$(transcribe models pull silero-vad-v6.2)" english.wav
 ```
 
 Reads a 16 kHz mono WAV file and never opens your microphone. [Install the CLI](/install/#setup) · [Browse models](/models/)
@@ -31,7 +31,7 @@ Reads a 16 kHz mono WAV file and never opens your microphone. [Install the CLI](
 
 | Flag | Behavior |
 | --- | --- |
-| `-m, --model <MODEL>`<small><span class="tag tag-red">Required</span></small> | [Catalog name](/models/#checkpoints) or local `.gguf` / TinyASR path (values with `/`, `\` or `.`, or existing files, open directly). |
+| `-m, --model <MODEL>`<small><span class="tag tag-red">Required</span></small> | [Catalog name](/models/#checkpoints) or local `.gguf` / TinyASR path (existing files, and values with `/`, `\` or a model file ending, open directly). |
 | `-l, --language <CODE>`<small><span class="tag tag-blue">Default: auto</span></small> | ISO code (`en`, `yue`, `es`, `fr`) or `auto`. Required for multi-language TinyASR packs. |
 | `--live` | Replay WAV in 20 ms frames; replaceable drafts go to `stderr`, final text to `stdout`. |
 | `--parity` | Restore v0.3.0 decoder behavior (combine with `--live` for earlier TinyASR previews). |
@@ -62,7 +62,7 @@ ffmpeg -i input.mp4 -ar 16000 -ac 1 -c:a pcm_s16le output.wav
 
 ## Live replay & Silero VAD [#live]
 
-Supported with `parakeet`, `qwen`, `qwen-hk` and TinyASR.
+Supported with `parakeet-unified-en-0.6b`, `qwen3-asr-1.7b`, `qwen3-asr-1.7b-cantonese-hk` and TinyASR.
 
 | Behavior | Details |
 | --- | --- |
@@ -88,13 +88,13 @@ Live drafts, download progress and errors.
 
 ```sh
 # Copy transcript to macOS clipboard
-transcribe -m parakeet english.wav | pbcopy
+transcribe -m parakeet-unified-en-0.6b english.wav | pbcopy
 
 # Save final text while watching live drafts
-transcribe -m qwen --live english.wav > transcript.txt
+transcribe -m qwen3-asr-1.7b --live english.wav > transcript.txt
 
 # Batch-transcribe a folder
 for f in *.wav; do
-  printf '%s\t%s\n' "$f" "$(transcribe -m parakeet "$f")"
+  printf '%s\t%s\n' "$f" "$(transcribe -m parakeet-unified-en-0.6b "$f")"
 done
 ```

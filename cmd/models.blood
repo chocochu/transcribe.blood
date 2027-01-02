@@ -13,7 +13,10 @@ priv enum Models {
 }
 
 priv struct Checkpoint {
+    /// The transcribe.cpp name, or one in the same style for a model it does not list.
     name: str
+    /// The short name from before 0.4.1. It still works, and the downloaded file keeps it.
+    old: str = ""
     title: str
     size: u64
     url: str
@@ -29,7 +32,7 @@ priv fn tinyasr(pack: str, langs: str, size: u64, sha256: str) -> Checkpoint {
         size
         url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/$pack.tzf.gz"
         sha256: sha256.clone()
-        needs: "silero-vad"
+        needs: "silero-vad-v6.2"
     }
 }
 
@@ -38,7 +41,8 @@ priv fn catalog() -> Vec<Checkpoint> {
     [
         // Parakeet
         Checkpoint {
-            name: "parakeet"
+            name: "parakeet-unified-en-0.6b"
+            old: "parakeet"
             title: "Parakeet Unified English 0.6B"
             size: 731_357_568
             url: "https://huggingface.co/handy-computer/parakeet-unified-en-0.6b-gguf/resolve/843b1b175ace04f5a89d379c79e2518c0d065b25/parakeet-unified-en-0.6b-Q8_0.gguf"
@@ -52,14 +56,16 @@ priv fn catalog() -> Vec<Checkpoint> {
             sha256: "007a59761e9258779f189df396b50d12b83bb5b79e66df4b955c230d2f2a0a59"
         }
         Checkpoint {
-            name: "parakeet-tdt"
+            name: "parakeet-tdt-0.6b-v3"
+            old: "parakeet-tdt"
             title: "Parakeet TDT 0.6B v3 multilingual"
             size: 739_508_576
             url: "https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v3-gguf/resolve/d8d8c32cb2017c57e5307767343e97870f8a7f53/parakeet-tdt-0.6b-v3-Q8_0.gguf"
             sha256: "5859f77944efcd8eafa23a6350731960b2b55b2203df51f319665c807d802cc7"
         }
         Checkpoint {
-            name: "parakeet-tdt-v2"
+            name: "parakeet-tdt-0.6b-v2"
+            old: "parakeet-tdt-v2"
             title: "Parakeet TDT 0.6B v2 English"
             size: 729_574_912
             url: "https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v2-gguf/resolve/58239cf6d0ecb0af921e7936c1e5e0a8dba91dbb/parakeet-tdt-0.6b-v2-Q8_0.gguf"
@@ -67,21 +73,24 @@ priv fn catalog() -> Vec<Checkpoint> {
         }
         // Qwen3-ASR
         Checkpoint {
-            name: "qwen"
+            name: "qwen3-asr-1.7b"
+            old: "qwen"
             title: "Qwen3-ASR 1.7B multilingual"
             size: 2_185_030_624
             url: "https://huggingface.co/handy-computer/Qwen3-ASR-1.7B-gguf/resolve/0e0a596e3959c3f3f2ab7d443a5b6f0f4a4bba6f/Qwen3-ASR-1.7B-Q8_0.gguf"
             sha256: "9a0d81792dfea2d5f278b8a63deb3ea6e02139ce42c2301f32ea19c4f77526b7"
         }
         Checkpoint {
-            name: "qwen-06b"
+            name: "qwen3-asr-0.6b"
+            old: "qwen-06b"
             title: "Qwen3-ASR 0.6B multilingual"
             size: 850_423_456
             url: "https://huggingface.co/handy-computer/Qwen3-ASR-0.6B-gguf/resolve/7e7c69a577fa2725dfedbe34b5e999336e30a19b/Qwen3-ASR-0.6B-Q8_0.gguf"
             sha256: "f081b2d5e23bd669d92cc331d722a8a0681943b8e6f34b48996fd5c319b5acd8"
         }
         Checkpoint {
-            name: "qwen-hk"
+            name: "qwen3-asr-1.7b-cantonese-hk"
+            old: "qwen-hk"
             title: "Koelony Qwen3-ASR 1.7B Cantonese HK v2.1"
             size: 2_185_030_784
             url: "https://huggingface.co/koelony/Qwen3-ASR-1.7B-Cantonese-HK-GGUF/resolve/13ada9659b14a04e85dd1ac5ec9759f151464019/transcribe-cpp/Qwen3-ASR-1.7B-Cantonese-HK-transcribe-cpp-Q8_0.gguf"
@@ -96,7 +105,8 @@ priv fn catalog() -> Vec<Checkpoint> {
             sha256: "325b9c7997cd1eff81ef709d55766565e71be696130cc3a3d444713798706834"
         }
         Checkpoint {
-            name: "whisper-tiny-en"
+            name: "whisper-tiny.en"
+            old: "whisper-tiny-en"
             title: "Whisper tiny English"
             size: 45_904_544
             url: "https://huggingface.co/handy-computer/whisper-tiny.en-gguf/resolve/9dd46e00ef0577e354e658c07b3ac5580e9cd211/whisper-tiny.en-Q8_0.gguf"
@@ -110,7 +120,8 @@ priv fn catalog() -> Vec<Checkpoint> {
             sha256: "81c069428bc8a24551a8169cf31cf09bcfd9d4cf50389ae281323c9aa9648c81"
         }
         Checkpoint {
-            name: "whisper-base-en"
+            name: "whisper-base.en"
+            old: "whisper-base-en"
             title: "Whisper base English"
             size: 84_886_208
             url: "https://huggingface.co/handy-computer/whisper-base.en-gguf/resolve/0dd374130837de419035c77d76440aad61ca135c/whisper-base.en-Q8_0.gguf"
@@ -124,7 +135,8 @@ priv fn catalog() -> Vec<Checkpoint> {
             sha256: "9b9c8811bbcc82a7766f0fb0925614bdacb0923b2cc630daeac17108b655b860"
         }
         Checkpoint {
-            name: "whisper-small-en"
+            name: "whisper-small.en"
+            old: "whisper-small-en"
             title: "Whisper small English"
             size: 269_674_144
             url: "https://huggingface.co/handy-computer/whisper-small.en-gguf/resolve/ab86448a84fcc15a96a9a2216d93a8dac8427da3/whisper-small.en-Q8_0.gguf"
@@ -138,7 +150,8 @@ priv fn catalog() -> Vec<Checkpoint> {
             sha256: "09e6a65e7de377aa5b10bae24608bc6f8ca2ed04b3993ef10d4a02bcd9a82adf"
         }
         Checkpoint {
-            name: "whisper-medium-en"
+            name: "whisper-medium.en"
+            old: "whisper-medium-en"
             title: "Whisper medium English"
             size: 831_460_928
             url: "https://huggingface.co/handy-computer/whisper-medium.en-gguf/resolve/e6370f41cfa6d73e2a89969f4f5055f8c7e4dbb6/whisper-medium.en-Q8_0.gguf"
@@ -174,14 +187,16 @@ priv fn catalog() -> Vec<Checkpoint> {
         }
         // Cohere Transcribe 2
         Checkpoint {
-            name: "cohere-nano"
+            name: "cohere-transcribe-2.0-nano"
+            old: "cohere-nano"
             title: "Cohere Transcribe 2 Nano, 14 languages"
             size: 527_797_280
             url: "https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf/resolve/e964315c3683c5c767418452ccce0819f455ac11/cohere-transcribe-2.0-nano-Q8_0.gguf"
             sha256: "2afb16bce03e75f2c25aefc3dbc0eaba8734a98a6ddb3bba50147d6b6fcbcd89"
         }
         Checkpoint {
-            name: "cohere"
+            name: "cohere-transcribe-2.0"
+            old: "cohere"
             title: "Cohere Transcribe 2, 14 languages"
             size: 2_352_361_856
             url: "https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf/resolve/c5ee570b152bafdede71a08da15a10526d889209/cohere-transcribe-2.0-Q8_0.gguf"
@@ -228,7 +243,8 @@ priv fn catalog() -> Vec<Checkpoint> {
         tinyasr("zh", "Mandarin Chinese", 37_248_428, "533cd1ccf30fc6f4e0308dfa81f80f0323bacc51a927c1850a24e7a8e176bb59")
         // Voice activity detection
         Checkpoint {
-            name: "silero-vad"
+            name: "silero-vad-v6.2"
+            old: "silero-vad"
             title: "Silero voice detector (needed by TinyASR)"
             size: 1_241_056
             url: "https://huggingface.co/handy-computer/silero-vad-v6.2-gguf/resolve/a9b2d61c20ae4ddf3644edb34969e8185a485448/silero-vad-v6.2-F32.gguf"
@@ -239,7 +255,7 @@ priv fn catalog() -> Vec<Checkpoint> {
 
 priv fn checkpoint(name: str) -> Checkpoint fails { transcribe.Error } {
     for item in catalog() {
-        if item.name == name { return item.clone() }
+        if item.name == name || (!name.is_empty() && item.old == name) { return item.clone() }
     }
     fail transcribe.Error { message: "unknown model '$name'. Run 'transcribe models list' to see available names." }
 }
@@ -312,7 +328,8 @@ priv fn curl_program_for(os: std.os.Os) -> str needs { std.sys.Env } {
 
 priv fn checkpoint_path_in(item: Checkpoint, flavor: std.path.PathFlavor, dir: str) -> str {
     let ext = if item.url.ends_with(".tzf.gz") { "tzf.gz" } else { "gguf" }
-    std.path.join_in(flavor, dir, "${item.name}.$ext")
+    let stem = if item.old.is_empty() { item.name } else { item.old }
+    std.path.join_in(flavor, dir, "$stem.$ext")
 }
 
 priv fn Checkpoint.path(item: Checkpoint, dir: str) -> str {
@@ -533,7 +550,9 @@ priv fn manage(action: Models) needs { std.sys.Fs, std.sys.Env, std.sys.Process,
 
 priv fn model_path(model: str) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, std.sys.Signals }
     fails { transcribe.Error, std.sys.IoError } {
-    if model.contains("/") || model.contains("\\") || model.contains(".") || std.sys.Fs.exists(model)? { return model.clone() }
+    // Names contain dots too, so only a path separator or a model file's ending marks a path.
+    let file = [".gguf", ".tzf", ".tzf.gz"].any { end => model.ends_with(end) }
+    if file || model.contains("/") || model.contains("\\") || std.sys.Fs.exists(model)? { return model.clone() }
     pull_all(checkpoint(model)?, model_dir()?)?
 }
 

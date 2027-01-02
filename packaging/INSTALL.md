@@ -47,7 +47,7 @@ Transcribe a recording:
 
 ```sh
 # Apple Silicon Mac or Linux with an NVIDIA GPU (compute capability 7.5+)
-transcribe -m parakeet recording.wav
+transcribe -m parakeet-unified-en-0.6b recording.wav
 
 # CPU-only Linux or Windows (no GPU required)
 transcribe -m tinyasr-en-es-it-pt -l en recording.wav
@@ -109,16 +109,16 @@ Choose one command for your recording. On first use, the CLI downloads the selec
 
 | Speech | Command | Backend | Download |
 | --- | --- | --- | ---: |
-| English (files + live) | `transcribe -m parakeet recording.wav` | Metal / CUDA | 731 MB |
-| English (TDT v2) | `transcribe -m parakeet-tdt-v2 recording.wav` | Metal / CUDA | 730 MB |
+| English (files + live) | `transcribe -m parakeet-unified-en-0.6b recording.wav` | Metal / CUDA | 731 MB |
+| English (TDT v2) | `transcribe -m parakeet-tdt-0.6b-v2 recording.wav` | Metal / CUDA | 730 MB |
 | 25 European languages | `transcribe -m parakeet-ultra recording.wav` | Metal / CUDA | 740 MB |
-| 25 European languages (TDT v3) | `transcribe -m parakeet-tdt recording.wav` | Metal / CUDA | 740 MB |
-| Multilingual, automatic language detection | `transcribe -m qwen recording.wav` | Metal / CUDA | 2.19 GB |
-| Multilingual, smaller Qwen (0.6B) | `transcribe -m qwen-06b recording.wav` | Metal / CUDA | 850 MB |
-| Cantonese and English, Koelony HK v2.1 | `transcribe -m qwen-hk -l yue recording.wav` | Metal / CUDA | 2.19 GB |
-| Whisper (`tiny`–`large-v3-turbo` + `-en`) | `transcribe -m whisper-base-en recording.wav` | Metal / CUDA | 46 MB–1.67 GB |
-| 14 languages, fast | `transcribe -m cohere-nano recording.wav` | Metal / CUDA | 528 MB |
-| 14 languages | `transcribe -m cohere recording.wav` | Metal / CUDA | 2.35 GB |
+| 25 European languages (TDT v3) | `transcribe -m parakeet-tdt-0.6b-v3 recording.wav` | Metal / CUDA | 740 MB |
+| Multilingual, automatic language detection | `transcribe -m qwen3-asr-1.7b recording.wav` | Metal / CUDA | 2.19 GB |
+| Multilingual, smaller Qwen (0.6B) | `transcribe -m qwen3-asr-0.6b recording.wav` | Metal / CUDA | 850 MB |
+| Cantonese and English, Koelony HK v2.1 | `transcribe -m qwen3-asr-1.7b-cantonese-hk -l yue recording.wav` | Metal / CUDA | 2.19 GB |
+| Whisper (`tiny`–`large-v3-turbo` + `.en`) | `transcribe -m whisper-base.en recording.wav` | Metal / CUDA | 46 MB–1.67 GB |
+| 14 languages, fast | `transcribe -m cohere-transcribe-2.0-nano recording.wav` | Metal / CUDA | 528 MB |
+| 14 languages | `transcribe -m cohere-transcribe-2.0 recording.wav` | Metal / CUDA | 2.35 GB |
 | CPU-only (38 TinyASR language packs) | `transcribe -m tinyasr-en-es-it-pt -l en recording.wav` | CPU | 31–41 MB |
 
 Run `transcribe models list` to see all 60 catalog names (including all 12 Whisper variants and all 38 TinyASR CPU packs).
@@ -132,8 +132,8 @@ To use your own GGUF without a download, run `transcribe -m ./model.gguf recordi
 ### Manage downloaded models
 
 - `transcribe models list` shows sizes, download status and the cache directory.
-- `transcribe models pull qwen` (or `silero-vad`, etc.) downloads a model ahead of time and prints its path.
-- `transcribe models remove qwen` frees the space used by that cached model.
+- `transcribe models pull qwen3-asr-1.7b` (or `silero-vad-v6.2`, etc.) downloads a model ahead of time and prints its path.
+- `transcribe models remove qwen3-asr-1.7b` frees the space used by that cached model.
 
 The model cache is separate from the archive:
 
