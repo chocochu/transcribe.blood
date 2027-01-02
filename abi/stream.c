@@ -137,7 +137,8 @@ static Status project_text(Session *s, Result *next, bool final, Update *u) {
     const char *before = stream->settled ? stream->settled : "";
     u->committed_changed = strcmp(before, next->settled) != 0;
     u->tentative_changed = strcmp(old + stream->tentative, full + end) != 0;
-    u->result_changed = final || stream->chunk || u->committed_changed || u->tentative_changed || strcmp(old, full);
+    u->result_changed = final || stream->chunk || u->committed_changed || u->tentative_changed || strcmp(old, full) ||
+        (next->text && (strcmp(transcribe_raw_text(s), next->raw) || strcmp(transcribe_detected_language(s), next->language)));
     free(stream->settled);
     stream->settled = next->settled;
     next->settled = NULL;
@@ -146,6 +147,13 @@ static Status project_text(Session *s, Result *next, bool final, Update *u) {
 }
 
 static Status publish(Session *s, Result *next, int n, bool final, Update *u) {
+    // Nothing may fail once project_text has changed the stream.
+    if (!s->stream.chunk && next->text && *next->text) {
+        next->segments = calloc(1, sizeof *next->segments);
+        if (!next->segments) return TRANSCRIBE_ERR_OOM;
+        next->n_segments = 1;
+        next->segments->text = next->text;
+    }
     if (next->text || next->settled || final) {
         Status status = project_text(s, next, final, u);
         if (status != TRANSCRIBE_OK) return status;
@@ -170,13 +178,6 @@ static Status publish(Session *s, Result *next, int n, bool final, Update *u) {
             token->word_index = -1;
             if (token->t1_ms > stream->received / 16) token->t1_ms = stream->received / 16;
             if (token->t0_ms > token->t1_ms) token->t0_ms = token->t1_ms;
-        }
-        if (!stream->chunk && *next->text) {
-            next->segments = calloc(1, sizeof *next->segments);
-            if (!next->segments) return TRANSCRIBE_ERR_OOM;
-            next->n_segments = 1;
-            next->segments->text = next->text;
-            next->segments->t1_ms = stream->received / 16;
         }
         next->kind = next->n_tokens ? TRANSCRIBE_TIMESTAMPS_TOKEN : TRANSCRIBE_TIMESTAMPS_NONE;
         free_result(s->results);
@@ -227,7 +228,9 @@ enum transcribe_stream_state transcribe_stream_get_state(const Session *s) {
 int transcribe_stream_revision(const Session *s) { return s ? s->stream.revision : 0; }
 int transcribe_stream_n_committed_tokens(const Session *s) { return s ? s->stream.n_tokens : 0; }
 int transcribe_stream_n_committed_words(const Session *) { return 0; }
-int transcribe_stream_n_committed_segments(const Session *) { return 0; }
+int transcribe_stream_n_committed_segments(const Session *s) {
+    return transcribe_stream_get_state(s) == TRANSCRIBE_STREAM_FINISHED ? transcribe_n_segments(s) : 0;
+}
 Status transcribe_stream_last_status(const Session *s) { return s ? s->stream.last_status : TRANSCRIBE_OK; }
 
 Status transcribe_stream_get_text(const Session *s, struct transcribe_stream_text *out) {

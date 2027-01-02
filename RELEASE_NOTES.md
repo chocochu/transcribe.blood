@@ -22,8 +22,9 @@ In a 40-second dictation on an Apple M4 Pro:
 - **Apps can switch to live text on their own.** `supports_streaming` is now true for Qwen and TinyASR, so an app that checks it may start streaming with them. Audio calls wait for the model, so make them on a background thread.
 - **Save the full text at the end.** Qwen rereads the recording and can correct a word or a comma it already marked as finished. `transcribe_full_text` has the corrections.
 - **Live Qwen and TinyASR text has no timestamps.** TinyASR still returns word times for files.
+- **`transcribe_detected_language` is now empty for TinyASR**, also for files. It used to repeat the language the app had set.
 
-File transcription, Parakeet Unified streaming and the CLI work as they did in 0.4.0. The [C library](README.md#use-an-existing-transcribecpp-client) still exports all 171 symbols of the transcribe.cpp v0.6.0 ABI.
+File transcripts, Parakeet Unified streaming and the CLI work as they did in 0.4.0. The [C library](README.md#use-an-existing-transcribecpp-client) still exports all 171 symbols of the transcribe.cpp v0.6.0 ABI.
 
 ## Platforms and downloads
 

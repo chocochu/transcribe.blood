@@ -36,6 +36,8 @@ Check the status each call returns. If one fails, call `transcribe_stream_reset`
 - **Show `tentative_text` in gray.** It can change with the next update. `committed_text` only grows.
 - **Copy both strings before passing them to the UI thread.** The next stream call on that session invalidates them.
 - **Save `transcribe_full_text` after finalizing.** It includes corrections that `committed_text` can't show.
+- **Check `transcribe_was_truncated` after finalizing.** Qwen stops adding text when a recording outgrows its context, and keeps the text it had.
+- **Check for speech before using Qwen's text.** It can invent a sentence when a recording has only room noise. [Silero VAD](../native/silero/README.md) detects speech.
 
 ## What each model does
 

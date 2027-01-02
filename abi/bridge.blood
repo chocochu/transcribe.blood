@@ -341,7 +341,8 @@ priv fn whisper_result(cb: Callbacks, out: u64, result: whisper.Output) needs { 
 priv fn milliseconds(s: f64) -> i64 { std.f64.round(s * 1000.0).to_i64() }
 
 priv fn tiny_result(cb: Callbacks, out: u64, result: tiny.Output) needs { Indirect } {
-    publish(cb, out, result.transcript, result.transcript.text)
+    // TinyASR can't detect the language.
+    Indirect.text(cb.text, out, result.transcript.text, result.transcript.text, "")
     let count: u64 = 0
     for p in result.pieces { count += p.len() }
     for i in 0..result.pieces.len() {

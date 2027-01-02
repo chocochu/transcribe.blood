@@ -94,9 +94,11 @@ static char *dictate(Session *s, const char *language, const float *pcm, int n, 
             break;
         }
         if (policy == TRANSCRIBE_STREAM_COMMIT_ON_FINALIZE) assert(!*t.committed_text);
+        assert(!transcribe_stream_n_committed_segments(s));
         previews += u.result_changed;
     }
     assert(transcribe_stream_get_state(s) == TRANSCRIBE_STREAM_FINISHED && !transcribe_was_truncated(s));
+    assert(transcribe_stream_n_committed_segments(s) == transcribe_n_segments(s));
     if (frame == FRAME) assert(previews);
     char *text = strdup(transcribe_full_text(s));
     // Every settled word is there, even if the model revised one.
@@ -127,6 +129,8 @@ int main(int argc, char **argv) {
     OK(run(s, pcm, n, &run));
     char *file = strdup(transcribe_full_text(s));
     char *detected = strdup(transcribe_detected_language(s));
+    // The library never repeats the caller's language as a detected one.
+    if (!qwen || *language) assert(!*detected);
 
     // Options for another model leave the previous result alone.
     struct transcribe_parakeet_buffered_stream_ext ext;
@@ -156,6 +160,29 @@ int main(int argc, char **argv) {
     OK(stream_finalize(s, NULL));
     assert(!*view(s).full_text);
 
+    // A muted microphone says nothing.
+    float *muted = calloc(n, sizeof *muted);
+    assert(muted);
+    char *silence = dictate(s, language, muted, n, n, TRANSCRIBE_STREAM_COMMIT_AUTO);
+    assert(!*silence);
+
+    if (qwen) {
+        // Talking past the context limit keeps the text that fit.
+        struct transcribe_session_params small;
+        transcribe_session_params_init(&small);
+        small.n_ctx = 320 + n / 1280 * 3 / 2;
+        Session *tight;
+        OK(session_init((struct transcribe_model *)model, &small, &tight));
+        begin(tight, language, TRANSCRIBE_STREAM_COMMIT_AUTO);
+        for (int i = 0; i < 3; ++i) {
+            OK(stream_feed(tight, pcm, n, NULL));
+            assert(!strcmp(view(tight).full_text, file) && transcribe_was_truncated(tight) == (i > 0));
+        }
+        OK(stream_finalize(tight, NULL));
+        assert(!strcmp(view(tight).committed_text, file) && transcribe_was_truncated(tight));
+        transcribe_session_free(tight);
+    }
+
     // Cancelling keeps what was shown, and the session stays usable.
     begin(s, language, TRANSCRIBE_STREAM_COMMIT_AUTO);
     char *shown = strdup("");
@@ -176,5 +203,5 @@ int main(int argc, char **argv) {
     if (qwen) assert(!strcmp(again, file));
 
     transcribe_close(s);
-    free(pcm); free(file); free(detected); free(frames); free(whole); free(deferred); free(shown); free(again);
+    free(pcm); free(file); free(detected); free(frames); free(whole); free(deferred); free(shown); free(again); free(muted); free(silence);
 }

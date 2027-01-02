@@ -21,6 +21,12 @@ priv struct Stream {
     due: u64 = 0
     /// The shown text is a complete reading of everything received.
     exact: bool = false
+    /// Qwen has read the recording at least once.
+    read: bool = false
+    /// Any sample so far isn't zero.
+    heard: bool = false
+    /// The recording no longer fits Qwen's context. The last text stays.
+    full: bool = false
     text: str = ""
     settled: Settled
 }
@@ -49,6 +55,8 @@ priv fn in_word(c: u32) -> bool {
 // Chinese and Japanese have no spaces, so each of their characters is a word.
 priv fn joins(c: u32) -> bool { in_word(c) && (c < 0x2e80 || (c >= 0xac00 && c < 0xd7b0)) }
 
+priv fn ends_word(c: u32, next: u32) -> bool { in_word(c) && !(joins(c) && joins(next)) }
+
 // Step back from the middle of a word, then past any marks before it. The
 // next preview often replaces a closing mark.
 priv fn whole_words(text: str, end: u64) -> u64 {
@@ -56,7 +64,7 @@ priv fn whole_words(text: str, end: u64) -> u64 {
     let good: u64 = 0
     let previous: u32 = 0x20
     for c: u32 in text.chars() {
-        if in_word(previous) && !(joins(previous) && joins(c)) { good = at }
+        if ends_word(previous, c) { good = at }
         if at >= end { return good }
         at += std.text.from_scalar(c).len()
         previous = c
@@ -68,10 +76,10 @@ priv fn whole_words(text: str, end: u64) -> u64 {
 priv const DRIFT: u64 = 64
 
 // Where text continues after the settled words. Usually it starts with them.
-// Otherwise find the start of text that takes the fewest edits to match.
+// Otherwise find the words of text that take the fewest edits to match.
 priv fn continues_at(settled: str, text: str) -> u64 {
     if text.starts_with(settled) { return settled.len() }
-    let same = common_prefix(settled, text)
+    let same = whole_words(text, common_prefix(settled, text))
     let a: Vec<u32> = [c for c: u32 in settled[same..].chars()]
     let b: Vec<u32> = [c for c: u32 in text[same..].chars()]
     let far = a.len() + b.len() + 1
@@ -95,8 +103,13 @@ priv fn continues_at(settled: str, text: str) -> u64 {
         }
     }
     let best: u64 = 0
-    // On a tie a word was more likely replaced than dropped.
-    for j in 0..row.len() { if row[j] < row[best] || (row[j] == row[best] && j <= a.len()) { best = j } }
+    let found = same > 0
+    for j in 1..row.len() {
+        if !ends_word(b[j - 1], if j < b.len() { b[j] } else { 0x20 }) { continue }
+        // On a tie a word was more likely replaced than dropped.
+        if !found || row[j] < row[best] || (row[j] == row[best] && j <= a.len()) { best = j }
+        found = true
+    }
     let at = same
     for c in b[..best] { at += std.text.from_scalar(c).len() }
     at
@@ -115,7 +128,8 @@ priv fn Settled.agree(mut s: Settled, text: str) -> u64 {
     if s.recent.len() > s.count { s.recent = s.recent.slice(1, s.recent.len()) }
     if s.count == 0 || s.recent.len() < s.count { return s.extend(text, 0) }
     let n = text.len()
-    for old in s.recent { n = std.num.min(n, common_prefix(text, old)) }
+    // "car" isn't agreed on while an earlier preview says "carpet".
+    for old in s.recent { n = std.num.min(n, whole_words(old, common_prefix(old, text))) }
     s.extend(text, whole_words(text, n))
 }
 
@@ -172,12 +186,14 @@ priv fn Stream.feed_tiny(mut s: Stream, cb: Callbacks, out: u64, e: tiny.Engine,
     s.pcm.clear()
     s.due = next_due(s.received, TINY_STEP, elapsed)
     Indirect.timings(cb.timings, out, 0, 0, elapsed)
-    if flush || value.text != s.text { publish(cb, out, value, value.text) }
-    s.text = value.text.clone()
-    // The shown text can omit unconfirmed words, so it may also lack the end
-    // of a completed sentence.
-    let end = if s.settled.count == 0 { 0 } else { common_prefix(s.text, live.completed()) }
-    let start = s.settled.extend(s.text, if flush { s.text.len() } else { end })
+    // The preview can hold back words of a sentence that has since been completed.
+    let done = live.completed()
+    let text = if done.starts_with(value.text) { done.clone() } else { value.text.clone() }
+    // TinyASR can't detect the language.
+    if flush || text != s.text { publish(cb, out, transcribe.Transcript { text: text.clone(), language: "" }, text) }
+    s.text = move text
+    let end = if flush { s.text.len() } else if s.settled.count > 0 && s.text.starts_with(done) { done.len() } else { 0 }
+    let start = s.settled.extend(s.text, end)
     Indirect.progress(cb.progress, out, s.settled.text, start, s.received)
     s.tiny = .Some(move live)
 }
@@ -191,9 +207,11 @@ priv fn Stream.finish(mut s: Stream, cb: Callbacks, out: u64) needs { Indirect }
 /// Returns why the final text is incomplete, if it is.
 priv fn Stream.feed_qwen(mut s: Stream, cb: Callbacks, out: u64, e: qwen.Engine, pcm: [f32], flush: bool)
     -> Option<transcribe.ErrorKind> needs { compute.Api, Indirect } fails { transcribe.Error } {
-    s.append(pcm)
+    if s.full { s.received += pcm.len() } else { s.append(pcm) }
     if !pcm.is_empty() { s.exact = false }
-    if s.received <= QWEN_MIN || (flush && s.exact) {
+    if !s.heard { for x in pcm { if x != 0.0 { s.heard = true; break } } }
+    // Qwen makes up a sentence for a muted microphone.
+    if s.full || !s.heard || s.received <= QWEN_MIN || (flush && s.exact) {
         if flush { s.finish(cb, out) }
         return .None
     }
@@ -202,14 +220,22 @@ priv fn Stream.feed_qwen(mut s: Stream, cb: Callbacks, out: u64, e: qwen.Engine,
     let trace = weights.Trace {}
     let start = std.perf.now_ns()
     let r = s.request
-    let result = e.listen(s.pcm, r.language, stop, mut trace, mut s.preview, flush, r.context,
-                          r.options.prompt, r.options.vocabulary)?
+    let attempt = try e.listen(s.pcm, r.language, stop, mut trace, mut s.preview, flush, r.context,
+                               r.options.prompt, r.options.vocabulary)
+    if s.read && attempt is .Err(err) && err.kind == .InputTooLong {
+        s.full = true
+        s.pcm = []
+        if flush { s.finish(cb, out) }
+        return .Some(.OutputTruncated)
+    }
+    let result = attempt?
     s.due = next_due(s.received, QWEN_STEP, std.perf.now_ns() - start)
     Indirect.timings(cb.timings, out, trace.mel_ns, trace.encode_ns, trace.decode_ns)
     // Cut-off audio can make the model repeat itself. Keep the last good
     // preview and read everything again next time.
     if !flush && result.partial is .Some { return .None }
     s.exact = true
+    s.read = true
     s.text = result.transcript.text.clone()
     publish(cb, out, result.transcript, result.raw)
     if flush { s.finish(cb, out) } else {
@@ -276,6 +302,9 @@ test "text settles in whole words once enough previews in a row agree on it" {
     assert s.agree("I want to buy a car.") == 9 && s.text == "I want to"
     assert s.agree("I want to buy a car.") == 13 && s.text == "I want to buy"
     assert s.agree("I want to buy a car.") == 19 && s.text == "I want to buy a car"
+    let longer = Settled { count: 3 }
+    for text in ["a carpet", "a carbon", "a car"] { let _ = longer.agree(text) }
+    assert longer.text == "a"
     let last = Settled { count: 0 }
     assert last.agree("Hello") == 0 && last.agree("Hello") == 0 && last.text.is_empty()
     let text = "明天佢 bought"
@@ -290,11 +319,14 @@ test "settled text keeps going after the model revises it" {
     assert continues_at("重點係我係", "重點係我喺入面") == "重點係我喺".len()
     assert continues_at("only", "Only, there") == 4 && continues_at("gone", "") == 0
     assert continues_at("hi", "h yes") == 1
+    assert continues_at("I want to by", "I want to buy a car") == "I want to buy".len()
+    assert continues_at("It is twenty", "It is 20 years old") == "It is 20".len()
+    assert continues_at("So", "Now I go") == 3
     // A revision early in a long dictation.
     let words = std.text.join(Vec.filled<str>(200, "word"), " ")
     assert continues_at("one $words", "one, $words more") == words.len() + 5
     let s = Settled { count: 2, text: "only" }
-    assert s.extend("Only, there are", 10) == 10 && s.text == "only, ther"
+    assert s.extend("Only, there are", 11) == 11 && s.text == "only, there"
     assert s.extend("Only, there are", 15) == 15 && s.text == "only, there are"
 }
 
