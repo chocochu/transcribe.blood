@@ -1,13 +1,13 @@
 namespace home
 
 @derive(Copy)
-struct Lane { canvas: u32, word: u32, wait: f64 }
-struct Live {
-    replay: Replay, strip: u32
-    lanes: Vec<Lane> = []
+priv struct Lane { canvas: u32, word: u32, wait: f64 }
+pub struct Live {
+    priv replay: Replay, priv strip: u32
+    priv lanes: Vec<Lane> = []
 }
 
-fn live() -> Live needs { Web } {
+priv fn live() -> Live needs { Web } {
     let gap = find(".gap")
     let l = Live { replay: Replay { area: gap, button: find(".replay") }, strip: Web.canvas() }
     for node in children(gap, ".lane") {
@@ -23,7 +23,7 @@ fn live() -> Live needs { Web } {
 }
 
 /// Both lanes replay the same audio. Only the wait after the last sample differs.
-fn Live.paint(l: Live, s: voice.Sound) needs { Web } {
+pub fn Live.paint(l: Live, s: voice.Sound) needs { Web } {
     let columns = (Web.width(l.lanes[0].canvas).to_u64() + 3) / 4
     if columns == 0 { return }
     Web.size(l.strip, columns.to_u32(), s.height.to_u32(), 1.0)
@@ -38,7 +38,7 @@ fn Live.paint(l: Live, s: voice.Sound) needs { Web } {
     l.draw()
 }
 
-fn Live.draw(l: Live) needs { Web } {
+pub fn Live.draw(l: Live) needs { Web } {
     let hidden = (1.0 - l.replay.elapsed / voice.SPOKEN).max(0.0) * 100.0
     for lane in l.lanes {
         Web.style(lane.canvas, "clip-path", "inset(0 ${std.text.fmt_f64_fixed(hidden, 3)}% 0 0)")
@@ -48,14 +48,14 @@ fn Live.draw(l: Live) needs { Web } {
 }
 
 @derive(Copy)
-struct Ring {
-    box: u32, canvas: u32, mask: u32, slices: u32
-    size: Size, height: f32
-    start: Option<f64> = .None
-    visible: bool = false
+pub struct Ring {
+    priv box: u32, priv canvas: u32, priv mask: u32, priv slices: u32
+    priv size: Size, priv height: f32
+    priv start: Option<f64> = .None
+    priv visible: bool = false
 }
 
-fn ring() -> Ring needs { Web } {
+priv fn ring() -> Ring needs { Web } {
     let canvas = find(".none canvas")
     let r = Ring {
         box: find(".none"), canvas, mask: Web.canvas(), slices: Web.canvas()
@@ -65,7 +65,7 @@ fn ring() -> Ring needs { Web } {
     r
 }
 
-fn Ring.paint(mut r: Ring, sound: voice.Sound) needs { Web } {
+pub fn Ring.paint(mut r: Ring, sound: voice.Sound) needs { Web } {
     if r.height == 0.0 {
         r.height = sound.height.to_f32()
         Web.size(r.slices, voice.SLICES.to_u32(), sound.height.to_u32(), 1.0)
@@ -104,7 +104,7 @@ priv fn Ring.draw(r: Ring, elapsed: f32) needs { Web } {
     Web.composite(r.canvas, "source-over")
 }
 
-fn Ring.tick(mut r: Ring, now: f64) -> bool needs { Web } {
+pub fn Ring.tick(mut r: Ring, now: f64) -> bool needs { Web } {
     if !r.visible { return false }
     if r.start is .None { r.start = .Some(now) }
     r.draw((now - (r.start ?? now)).to_f32())

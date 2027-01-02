@@ -9,7 +9,7 @@ test "the recording has one interval per word, all inside the clip" {
 }
 
 test "playback follows the audio clock and the lens settles even after the sweep stops" {
-    let m = Motion {}
+    let m = Motion.new()
     m.start(10.0)
     assert m.step(11.0, 0.0)
     assert (m.time - 3.74).abs() < 0.001

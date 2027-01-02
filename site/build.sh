@@ -16,7 +16,7 @@ fi
 results=../bench/results
 # Compile the table and the race transcript into their respective modules.
 embed() {
-    printf '/// Written by build.sh from %s.\nnamespace %s\n\nconst %s: str = r#"' "$3" "$1" "$2"
+    printf '/// Written by build.sh from %s.\nnamespace %s\n\npriv const %s: str = r#"' "$3" "$1" "$2"
     cat "$3"
     echo '"#'
 }

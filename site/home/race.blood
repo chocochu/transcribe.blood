@@ -2,15 +2,15 @@
 namespace home
 
 @derive(Copy)
-struct Reader { row: u32, rule: u32, clock: u32, finish: f64, stop: f32 = 0.0 }
-struct Race {
-    canvas: u32, replay: Replay
-    text: u32, red: u32, sound: u32
-    readers: Vec<Reader> = []
-    size: Size, step: f32 = 0.0
+priv struct Reader { row: u32, rule: u32, clock: u32, finish: f64, stop: f32 = 0.0 }
+pub struct Race {
+    priv canvas: u32, priv replay: Replay
+    priv text: u32, priv red: u32, priv sound: u32
+    priv readers: Vec<Reader> = []
+    priv size: Size, priv step: f32 = 0.0
 }
 
-fn race(reduced: bool) -> Race needs { Web } {
+priv fn race(reduced: bool) -> Race needs { Web } {
     let wall = find(".wall")
     let canvas = find(".wall canvas")
     Web.toggle(wall, "ready", true)
@@ -60,7 +60,7 @@ priv fn wrap(canvas: u32, width: f32, size: f32, words: [str], mut layout: Vec<W
 }
 
 /// Cache three layers. Each frame only copies strips between the readers' positions.
-fn Race.layout(mut r: Race) needs { Web } {
+pub fn Race.layout(mut r: Race) needs { Web } {
     let s = size_of(r.canvas)
     if s.width == 0 || s.height == 0 { return }
     r.size = s
@@ -108,7 +108,7 @@ priv fn Race.strip(r: Race, layer: u32, top: f32, bottom: f32, alpha: f32) needs
     Web.blit(r.canvas, layer, 0.0, top * d, r.size.w * d, height * d, 0.0, top, r.size.w, height, alpha)
 }
 
-fn Race.draw(r: Race, paint: bool) needs { Web } {
+pub fn Race.draw(r: Race, paint: bool) needs { Web } {
     let t = r.replay.elapsed
     let h = r.size.h
     let last = r.readers.len() - 1
@@ -144,7 +144,7 @@ fn Race.draw(r: Race, paint: bool) needs { Web } {
     if running { r.strip(r.text, top.max(front - r.step * 2.0), front, 1.0) }
 }
 
-fn Race.tick(mut r: Race, now: f64) -> bool needs { Web } {
+pub fn Race.tick(mut r: Race, now: f64) -> bool needs { Web } {
     let paint = r.replay.elapsed < r.readers[r.readers.len() - 1].finish
     if !r.replay.advance(now) { return false }
     r.draw(paint)

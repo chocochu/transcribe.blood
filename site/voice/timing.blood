@@ -9,17 +9,20 @@ pub const CLIP: f64 = 3.3
 pub const FLIGHT: f32 = 0.42
 
 @derive(Copy)
-enum Phase { Waiting, Sweep, Play, Land, Done }
+priv enum Phase { Waiting, Sweep, Play, Land, Done }
 
 @derive(Copy)
 pub struct Motion {
-    phase: Phase = .Waiting
-    from: f64 = 0.0, base: f64 = 0.0
-    last: f64 = 0.0
-    aim: f32 = 0.0, tx: f32 = 0.0, ty: f32 = 0.0
+    priv phase: Phase = .Waiting
+    priv from: f64 = 0.0, priv base: f64 = 0.0
+    priv last: f64 = 0.0
+    priv aim: f32 = 0.0, priv tx: f32 = 0.0, priv ty: f32 = 0.0
     pub time: f32 = 400.0
     pub lens: f32 = 0.0, pub x: f32 = 0.0, pub y: f32 = 0.0
 }
+
+/// At rest, before the sweep.
+pub fn Motion.new() -> Motion { Motion {} }
 
 pub fn Motion.start(mut m: Motion, now: f64) {
     if m.phase is .Waiting {

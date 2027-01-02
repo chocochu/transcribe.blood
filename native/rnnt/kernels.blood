@@ -83,7 +83,7 @@ priv fn project_four(p: Projection, frames: [f32], mut out: [f32]) requires fram
 }
 
 /// Below this many multiply-adds a product stays on its thread.
-const MIN_WORK: u64 = 1 << 19
+priv const MIN_WORK: u64 = 1 << 19
 
 // Rows in each thread's block, always even. A row's value never depends on its block.
 priv fn block(rows: u64, work: u64) -> u64 needs { std.tasks.Tasks } {

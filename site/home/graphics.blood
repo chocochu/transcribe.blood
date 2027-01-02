@@ -1,7 +1,7 @@
 /// WebGL2 draws one full-screen layer followed by instanced grains.
 namespace home
 
-extern service GL {
+priv extern service GL {
     fn open(canvas: u32) -> bool = "web_gl"
     fn program(vertex: [u8], fragment: [u8]) -> u32 = "web_program"
     fn texture(program: u32, slot: u32, sampler: [u8], linear: bool) = "web_texture"
@@ -39,13 +39,13 @@ priv const PAINT: str = """
 precision highp float; in vec4 v_color; out vec4 o_color; void main(){ o_color=v_color; }
 """
 
-struct Graphics {
-    still: u32 = 0, moving: u32 = 0
-    picture: Option<voice.Voice> = .None
-    slices: Vec<f32> = [], quads: Vec<f32> = []
+pub struct Graphics {
+    priv still: u32 = 0, priv moving: u32 = 0
+    priv picture: Option<voice.Voice> = .None
+    priv slices: Vec<f32> = [], priv quads: Vec<f32> = []
 }
 
-fn Graphics.open(mut g: Graphics, canvas: u32, sound: voice.Sound) -> bool needs { GL } {
+pub fn Graphics.open(mut g: Graphics, canvas: u32, sound: voice.Sound) -> bool needs { GL } {
     if !GL.open(canvas) { return false }
     g.still = GL.program(FULL, "$HEAD\n${voice.shader()}")
     g.moving = GL.program(GRAIN, PAINT)
@@ -60,7 +60,7 @@ fn Graphics.open(mut g: Graphics, canvas: u32, sound: voice.Sound) -> bool needs
     true
 }
 
-fn Graphics.prepare(mut g: Graphics, move pic: voice.Voice, mask: u32, s: Size) needs { GL } {
+pub fn Graphics.prepare(mut g: Graphics, move pic: voice.Voice, mask: u32, s: Size) needs { GL } {
     GL.size(s.width, s.height)
     GL.mask(1, mask)
     g.slices = Vec.filled<f32>(pic.columns * 16, 0.0)
@@ -68,7 +68,7 @@ fn Graphics.prepare(mut g: Graphics, move pic: voice.Voice, mask: u32, s: Size) 
     g.picture = .Some(move pic)
 }
 
-fn Graphics.draw(mut g: Graphics, s: Size, m: voice.Motion, steps: f32) needs { GL, Web } {
+pub fn Graphics.draw(mut g: Graphics, s: Size, m: voice.Motion, steps: f32) needs { GL, Web } {
     let .Some(pic) = g.picture else { return }
     let radius = (s.w * 0.2).min(190.0)
     let count = voice.frame(pic, m.time, voice.FLIGHT, m.lens, m.x, m.y, radius, steps, mut g.slices, mut g.quads)
