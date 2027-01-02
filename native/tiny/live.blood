@@ -52,6 +52,23 @@ priv fn refresh_at(voice: u64, n: u64, decoded: u64, final: bool) -> Option<u64>
     .Some(end)
 }
 
+// Keep memory steady in a long recording. Completed sentences are never read
+// again, and a long silence is read only near its ends. Forget at least 30
+// seconds at a time, so the rest is rarely copied.
+priv fn Live.trim(mut live: Live) {
+    let c = live.recording.cursor
+    let past = c.open - std.num.min(c.open, c.before + SECOND)
+    if past >= TURN {
+        live.recording.drop(0, past)
+        live.recording.cursor.open -= past
+        live.recording.cursor.last_end -= (past * FRAME).to_f64() / RATE.to_f64()
+        live.voice -= past
+        live.decoded -= past
+    }
+    let n = live.recording.voiced.len()
+    if n >= live.voice + 3 * TURN { live.recording.drop(live.voice + TURN, n - TURN) }
+}
+
 /// Accept each sample once. Keep the raw decode for release even
 /// when the last displayed update omitted unconfirmed words.
 pub fn Engine.feed(e: Engine, mut live: Live, pcm: [f32], final: bool, abort: () -> bool)
@@ -75,6 +92,7 @@ pub fn Engine.feed(e: Engine, mut live: Live, pcm: [f32], final: bool, abort: ()
     } else if !final && before < settled && n >= settled {
         tiny.text.preview("", live.raw, mut live.shown, true, lang)
     }
+    if !final { live.trim() }
     let text = if final { live.raw.clone() } else { live.shown.clone() }
     transcribe.Transcript { text, language: lang.code.clone() }
 }

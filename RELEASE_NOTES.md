@@ -6,6 +6,7 @@
 
 - **Qwen3-ASR and TinyASR** work with the same `transcribe_stream_*` calls as Parakeet Unified, including from the transcribe.cpp Python package. TinyASR runs on the CPU, so this also brings live text to machines without a GPU.
 - **Each update separates finished text from text that can still change**, so an app can show the rest in gray. TinyASR finishes a sentence at a time, Qwen a few words at a time.
+- **Long TinyASR dictations use a steady amount of memory**, in Blood sessions too. The decoder used to keep the whole recording, about 230 MB an hour.
 
 In a 40-second dictation on an Apple M4 Pro:
 

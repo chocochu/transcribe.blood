@@ -14,6 +14,8 @@ const LONGEST: u64 = 20 * SECOND
 const SILENCE: u64 = 75
 /// Frames of silence after which to ask whether the speaker has finished.
 const PAUSE: u64 = 6
+/// Frames the turn detector listens back over.
+const TURN: u64 = 750
 /// Texts the search keeps at once, as the authors set it.
 const BEAM: u64 = 4
 /// Below this peak, bring up quiet live speech by at most 32 times.
@@ -54,6 +56,8 @@ pub struct Recording {
     cursor: Cursor = Cursor {}
     live: bool = false
     peak: f32 = 0.0
+    /// Frames a live recording has forgotten.
+    dropped: u64 = 0
 }
 
 // Live decoding can revisit an unfinished sentence while keeping the
@@ -109,7 +113,7 @@ fn Recording.label(mut s: Recording, r: Recognizer, mut detector: silero.Stream,
     let next: u64 = 0
     let last: u64 = 0
     for f in start..end {
-        while next < data.probs.len() && (data.first_frame + next + 1) * silero.FRAME <= (f + 1) * FRAME {
+        while next < data.probs.len() && (data.first_frame + next + 1) * silero.FRAME <= (s.dropped + f + 1) * FRAME {
             let p = data.probs[next]
             on = p > r.model.vad_on || (on && p > r.model.vad_off)
             next += 1
@@ -118,6 +122,17 @@ fn Recording.label(mut s: Recording, r: Recognizer, mut detector: silero.Stream,
         if on { last = f + 1 }
     }
     last
+}
+
+/// Forget frames `a..b`.
+fn Recording.drop(mut s: Recording, a: u64, b: u64) {
+    let pcm = s.pcm[..a * FRAME].to_vec()
+    tiny.num.append(mut pcm, s.pcm[b * FRAME..])
+    let voiced = s.voiced[..a].to_vec()
+    for on in s.voiced[b..] { voiced.push(on) }
+    s.pcm = move pcm
+    s.voiced = move voiced
+    s.dropped += b - a
 }
 
 /// Seconds of the recording that are done.
@@ -197,7 +212,7 @@ fn Recognizer.piece(r: Recognizer, s: Recording, first: u64) -> Piece needs { st
         for i in b..still { if s.voiced[i] { again = true } }
         if again { continue }
         if s.cursor.before > 0 {
-            let from = std.num.max(s.cursor.open, if b > 750 { b - 750 } else { 0 })
+            let from = std.num.max(s.cursor.open, if b > TURN { b - TURN } else { 0 })
             if (r.model.finished(s.pcm[from * FRAME..b * FRAME], s.lang) ?? 0.0) > 0.5 {
                 return Piece { end: still, done: true, quiet }
             }
@@ -265,7 +280,7 @@ pub fn Recognizer.next(r: Recognizer, mut s: Recording) -> Option<Vec<Word>> nee
             let score = if s.live {
                 r.model.finished_after(p.rows, p.n, toks)
             } else {
-                let turn = s.pcm[std.num.max(s.cursor.open, if b > 750 { b - 750 } else { 0 }) * FRAME..b * FRAME].to_vec()
+                let turn = s.pcm[std.num.max(s.cursor.open, if b > TURN { b - TURN } else { 0 }) * FRAME..b * FRAME].to_vec()
                 for _ in 0..(PAUSE - std.num.min(p.quiet, PAUSE)) * FRAME { turn.push(0.0) }
                 r.model.finished(turn, s.lang)
             }
