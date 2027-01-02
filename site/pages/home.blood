@@ -1,9 +1,21 @@
 namespace pages
 
+priv fn ratio_count(wins: u64, all: u64) -> str {
+    if wins == all { "all $all" } else { "$wins of $all" }
+}
+
 /// Measured figures that pages name. They come from `benchmarks.tsv`.
 priv fn site_vars(rows: [Benchmark]) -> Vec<bloody.Attr> {
-    let (wins, all) = speed_wins(rows)
-    let vars: Vec<bloody.Attr> = [bloody.Attr { name: "speed_wins", value: if wins == all { "all $all" } else { "$wins of $all" } }]
+    let (s_wins, s_all) = speed_wins(rows)
+    let (l_wins, l_all) = latency_wins(rows)
+    let (w_wins, w_all) = wait_wins(rows)
+    let (a_wins, a_all) = accuracy_best(rows)
+    let vars: Vec<bloody.Attr> = [
+        bloody.Attr { name: "speed_wins", value: ratio_count(s_wins, s_all) }
+        bloody.Attr { name: "latency_wins", value: ratio_count(l_wins, l_all) }
+        bloody.Attr { name: "wait_wins", value: ratio_count(w_wins, w_all) }
+        bloody.Attr { name: "accuracy_best", value: ratio_count(a_wins, a_all) }
+    ]
     for name in ["LibriSpeech", "FLEURS", "whisperedAudio", "Common Voice", "MCE", "VoxPopuli", "AMI", "Earnings22"] {
         vars.push(bloody.Attr { name: name.clone(), value: corpus_url(name) })
     }

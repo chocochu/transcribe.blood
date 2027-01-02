@@ -1,84 +1,281 @@
-/// Visual benchmark highlights: overview comparison bars (`::best`) and family KPI cards (`::stats`).
+/// Visual benchmark highlights: overview comparison bars (`::best`) and KPI cards (`::stats`).
 namespace pages
 
-/// Which result stands for a family: the test and model, and what the page says about them.
+@derive(Copy, Eq)
+priv enum Kind { Speed, Wait, Latency, Error, Ram }
+
+/// One comparison card pulled from `benchmarks.tsv`.
 priv struct Highlight {
-    family: str
+    key: str
+    kind: Kind
     sample_id: str
     model: str
+    title: str
     sample: str
+    skip_blood_stt: bool = false
+}
+
+priv struct BarEntry {
+    engine: str
+    value: str
+    num: f64
+    version: str
+}
+
+priv fn kind_code(k: Kind) -> str {
+    match k {
+        .Speed => "speed"
+        .Wait => "wait"
+        .Latency => "latency"
+        .Error => "error"
+        .Ram => "ram"
+    }
+}
+
+priv fn parse_kind(code: str) -> Kind {
+    match code {
+        "wait" => .Wait
+        "latency" => .Latency
+        "error" => .Error
+        "ram" => .Ram
+        _ => .Speed
+    }
+}
+
+priv fn lower_is_better(k: Kind) -> bool { !(k is .Speed) }
+
+priv fn unit_suffix(k: Kind) -> str {
+    match k {
+        .Speed => "×"
+        .Wait | .Latency => " ms"
+        .Error => "%"
+        .Ram => " MiB"
+    }
 }
 
 priv fn highlights() -> Vec<Highlight> {
     [
-        Highlight { family: "whisper", sample_id: "files3", model: "Whisper base.en", sample: "23 min 52 s of English · LibriSpeech" }
-        Highlight { family: "tinyasr", sample_id: "files3", model: "TinyASR en-es-it-pt", sample: "Same 23 min 52 s · CPU only" }
-        Highlight { family: "cohere", sample_id: "en55", model: "Cohere 2 Nano", sample: "55 English FLEURS clips · Metal" }
-        Highlight { family: "parakeet", sample_id: "en55", model: "Parakeet v2", sample: "55 English FLEURS clips · Metal" }
-        Highlight { family: "qwen", sample_id: "short-live", model: "Qwen3-ASR 1.7B", sample: "35 English dictations · Metal" }
+        // Speed (× real time, higher is faster)
+        Highlight { key: "speed-whisper", kind: .Speed, sample_id: "files3", model: "Whisper base.en", title: "Whisper base.en", sample: "23 min 52 s of English · LibriSpeech · cold runs" }
+        Highlight { key: "speed-tinyasr", kind: .Speed, sample_id: "files5", model: "TinyASR en-es-it-pt", title: "TinyASR en-es-it-pt", sample: "39 min 42 s of English · LibriSpeech · CPU only" }
+        Highlight { key: "speed-cohere", kind: .Speed, sample_id: "en55", model: "Cohere 2 Nano", title: "Cohere 2 Nano", sample: "55 English FLEURS clips · loaded · Metal", skip_blood_stt: true }
+        Highlight { key: "speed-parakeet", kind: .Speed, sample_id: "en55", model: "Parakeet v2", title: "Parakeet v2", sample: "55 English FLEURS clips · loaded · Metal" }
+        Highlight { key: "speed-qwen", kind: .Speed, sample_id: "earnings", model: "Qwen3-ASR 1.7B", title: "Qwen3-ASR 1.7B", sample: "18 English Earnings22 excerpts · loaded · Metal" }
+
+        // Latency (ms, lower is faster)
+        Highlight { key: "latency-qwen", kind: .Wait, sample_id: "short-live", model: "Qwen3-ASR 1.7B", title: "Qwen3-ASR 1.7B", sample: "35 English live dictations · last sound to final text · Metal" }
+        Highlight { key: "latency-tinyasr", kind: .Wait, sample_id: "release", model: "TinyASR fr-de", title: "TinyASR fr-de", sample: "4 French FLEURS clips cut at last sound · CPU only" }
+        Highlight { key: "latency-parakeet", kind: .Wait, sample_id: "short-live", model: "Parakeet Unified EN 0.6B", title: "Parakeet Unified EN 0.6B", sample: "35 English live dictations · p95 87 vs 147 ms · Metal" }
+        Highlight { key: "latency-whisper", kind: .Latency, sample_id: "read", model: "Whisper base.en", title: "Whisper base.en", sample: "164 read sentences · whisperedAudio · loaded · Metal" }
+        Highlight { key: "latency-cohere", kind: .Latency, sample_id: "en55", model: "Cohere 2 Nano", title: "Cohere 2 Nano", sample: "55 English FLEURS clips · loaded · Metal", skip_blood_stt: true }
+
+        // Accuracy (% error rate, lower is better)
+        Highlight { key: "accuracy-whisper", kind: .Error, sample_id: "files5", model: "Whisper small.en", title: "Whisper small.en", sample: "39 min 42 s · 6,825 words · LibriSpeech · Metal" }
+        Highlight { key: "accuracy-parakeet", kind: .Error, sample_id: "en55", model: "Parakeet v2", title: "Parakeet v2", sample: "55 English FLEURS clips · 1,210 words · Metal" }
+        Highlight { key: "accuracy-tinyasr", kind: .Error, sample_id: "en55", model: "TinyASR en-es-it-pt", title: "TinyASR en-es-it-pt", sample: "55 English FLEURS clips · 1,210 words · CPU only" }
+        Highlight { key: "accuracy-cohere", kind: .Error, sample_id: "es40", model: "Cohere 2 Nano", title: "Cohere 2 Nano", sample: "40 Spanish FLEURS clips · 996 words · identical on Metal", skip_blood_stt: true }
+        Highlight { key: "accuracy-qwen", kind: .Error, sample_id: "cantonese", model: "Qwen3-ASR 1.7B · Koelony HK", title: "Qwen3-ASR 1.7B · Koelony HK", sample: "17,400 Cantonese Common Voice files · 167,397 chars · identical output" }
+
+        // Long-file RAM usage (MiB, lower is better)
+        Highlight { key: "ram-base-files", kind: .Ram, sample_id: "files5", model: "Whisper base.en", title: "Whisper base.en · long files", sample: "39 min 42 s · LibriSpeech · parallel batch decoding (transcribe.cpp runs serially)" }
+        Highlight { key: "ram-small-files", kind: .Ram, sample_id: "files5", model: "Whisper small.en", title: "Whisper small.en · long files", sample: "39 min 42 s · LibriSpeech · parallel batch decoding (transcribe.cpp runs serially)" }
+        Highlight { key: "ram-tinyasr-files", kind: .Ram, sample_id: "files5", model: "TinyASR en-es-it-pt", title: "TinyASR en-es-it-pt · long files", sample: "39 min 42 s · LibriSpeech · multi-worker CPU" }
     ]
 }
 
-/// The result of each engine, a line each, as `::best[family]` is given it.
+priv fn benchmark_field(r: Benchmark, k: Kind) -> str {
+    match k {
+        .Speed => r.speed.clone()
+        .Wait => r.wait.clone()
+        .Latency => r.median.clone()
+        .Error => r.error_rate.clone()
+        .Ram => r.peak.clone()
+    }
+}
+
+priv fn default_value_label(k: Kind, unit: str) -> str {
+    match k {
+        .Speed => "real time"
+        .Wait => "wait for final text"
+        .Latency => "median per clip"
+        .Error => if unit.is_empty() { "WER" } else { unit.clone() }
+        .Ram => "peak RAM"
+    }
+}
+
+priv fn comes_before(a: BarEntry, b: BarEntry, lower: bool) -> bool {
+    if lower {
+        if a.num < b.num - 0.00001 { return true }
+        if a.num > b.num + 0.00001 { return false }
+    } else {
+        if a.num > b.num + 0.00001 { return true }
+        if a.num < b.num - 0.00001 { return false }
+    }
+    a.engine == "transcribe.blood" && b.engine != "transcribe.blood"
+}
+
+priv fn sort_entries(entries: [BarEntry], lower: bool) -> Vec<BarEntry> {
+    let out: Vec<BarEntry> = []
+    for e in entries { out.push(e.clone()) }
+    let i: u64 = 1
+    while i < out.len() {
+        let cur = out[i].clone()
+        let j = i
+        while j > 0 && comes_before(cur, out[j - 1], lower) {
+            out[j] = out[j - 1].clone()
+            j -= 1
+        }
+        out[j] = cur
+        i += 1
+    }
+    out
+}
+
+priv fn pack_highlight(title: str, sample: str, k: Kind, label: str, entries: [BarEntry]) -> str {
+    let sorted = sort_entries(entries, lower_is_better(k))
+    let text = "$title\t$sample\t${kind_code(k)}\t$label"
+    for e in sorted {
+        text.push("\n${e.engine}\t${e.value}\t${e.version}")
+    }
+    text
+}
+
+priv fn serving_ram_attr(rows: [Benchmark], key: str, title: str, sample: str, items: [ServingRow]) -> bloody.Attr {
+    let entries: Vec<BarEntry> = []
+    for item in items {
+        entries.push(BarEntry {
+            engine: item.engine.clone()
+            value: item.peak_mib.clone()
+            num: parse_num(item.peak_mib)
+            version: engine_version(rows, item.engine)
+        })
+    }
+    bloody.Attr { name: key.clone(), value: pack_highlight(title, sample, .Ram, "peak RAM", entries) }
+}
+
+/// The result of each engine, a line each, as `::best[key]` is given it.
 priv fn highlight_data(rows: [Benchmark]) -> Vec<bloody.Attr> {
     let out: Vec<bloody.Attr> = []
     for h in highlights() {
-        let text = ""
+        let entries: Vec<BarEntry> = []
+        let unit = ""
         for r in rows {
             if r.sample_id != h.sample_id || r.model != h.model { continue }
-            if h.family == "cohere" && r.engine == "blood-stt" { continue }
-            let live = !r.wait.is_empty()
-            if text.is_empty() {
-                assert r.engine == "transcribe.blood"
-                text = "${h.model}\t${h.sample}\t${if live { "wait" } else { "speed" }}"
-            }
-            text.push("\n${r.engine}\t${if live { r.wait } else { r.speed }}\t${r.version}")
+            if h.skip_blood_stt && r.engine == "blood-stt" { continue }
+            let val = benchmark_field(r, h.kind)
+            if val.is_empty() { continue }
+            if unit.is_empty() { unit = r.unit.clone() }
+            entries.push(BarEntry { engine: r.engine.clone(), value: val.clone(), num: parse_num(val), version: r.version.clone() })
         }
-        assert !text.is_empty()
-        out.push(bloody.Attr { name: h.family.clone(), value: text })
+        assert entries.len() > 1
+        out.push(bloody.Attr {
+            name: h.key.clone()
+            value: pack_highlight(h.title, h.sample, h.kind, default_value_label(h.kind, unit), entries)
+        })
     }
+    out.push(serving_ram_attr(rows, "ram-small-loaded", "Whisper small.en · loaded", "40 repeated requests on 11 s clip · Metal", serving_small()))
+    out.push(serving_ram_attr(rows, "ram-base-loaded", "Whisper base.en · loaded", "201 repeated requests on 11 s clip · Metal", serving_base()))
     out
 }
 
 priv fn bar_value(line: str) -> f64 { std.num.parse_f64(line.split("\t")[1]) catch { _ => 0.0 } }
 
-/// transcribe.blood next to the best of the others, in words.
-priv fn lead(lines: [str], live: bool) -> str {
-    let ours = bar_value(lines[1])
-    let (rival, best) = ("", 0.0f64)
-    for line in lines[2..] {
-        let value = bar_value(line)
-        if rival.is_empty() || (if live { value < best } else { value > best }) { rival = line.split("\t")[0].clone(); best = value }
+/// transcribe.blood next to competing engines, in words, plus whether it leads or ties #1.
+priv fn lead(lines: [str], k: Kind) -> (str, bool) {
+    let lower = lower_is_better(k)
+    let ours = 0.0
+    let found_ours = false
+    for line in lines[1..] {
+        if line.split("\t")[0] == "transcribe.blood" {
+            ours = bar_value(line)
+            found_ours = true
+            break
+        }
     }
-    if live { return "${std.text.fmt_f64_fixed(best / ours, 1)}× faster than $rival" }
-    "${std.text.fmt_f64_fixed(ours / best, 1)}× as fast as $rival"
+    assert found_ours
+
+    let (best_rival, best_val, best_raw) = ("", 0.0f64, "")
+    let (next_worse, next_worse_val) = ("", 0.0f64)
+    for line in lines[1..] {
+        let cells = line.split("\t")
+        if cells[0] == "transcribe.blood" { continue }
+        let value = bar_value(line)
+        let is_better = if lower { value < best_val } else { value > best_val }
+        if best_rival.is_empty() || is_better {
+            best_rival = cells[0].clone()
+            best_val = value
+            best_raw = cells[1].clone()
+        }
+        if lower && value > ours + 0.00001 {
+            if next_worse.is_empty() || value < next_worse_val {
+                next_worse = cells[0].clone()
+                next_worse_val = value
+            }
+        }
+    }
+
+    match k {
+        .Speed => ("${std.text.fmt_f64_fixed(ours / best_val, 1)}× as fast as $best_rival", ours >= best_val)
+        .Wait | .Latency => ("${std.text.fmt_f64_fixed(best_val / ours, 1)}× faster than $best_rival", ours <= best_val)
+        .Error => {
+            let diff = best_val - ours
+            if diff > 0.0001 {
+                ("${std.text.fmt_f64_fixed(diff, 2)} pp lower than $best_rival", true)
+            } else if diff >= -0.0001 {
+                ("Matches $best_rival", true)
+            } else {
+                ("+${std.text.fmt_f64_fixed(0.0 - diff, 2)} pp vs $best_rival", false)
+            }
+        }
+        .Ram => {
+            if ours < best_val - 0.0001 {
+                let pct = std.text.fmt_f64_fixed((best_val - ours) / best_val * 100.0, 0)
+                ("$pct% less than $best_rival", true)
+            } else if !next_worse.is_empty() {
+                let pct = std.text.fmt_f64_fixed((next_worse_val - ours) / next_worse_val * 100.0, 0)
+                ("$pct% less than $next_worse · $best_rival uses $best_raw MiB", false)
+            } else {
+                ("+${std.text.fmt_f64_fixed(ours - best_val, 0)} MiB vs $best_rival", false)
+            }
+        }
+    }
 }
 
 pub fn best_result(p: bloody.Props) -> str {
     let lines = p.source.split("\n")
     let about = lines[0].split("\t")
-    let live = about[2] == "wait"
-    let unit = if live { " ms" } else { "×" }
+    let k = parse_kind(about[2])
+    let value_label = about[3]
+    let lower = lower_is_better(k)
+    let unit = unit_suffix(k)
     let longest = 0.0
-    for line in lines[1..] { longest = std.num.max(longest, bar_value(line)) }
+    let ours_display = ""
+    for line in lines[1..] {
+        let val = bar_value(line)
+        longest = std.num.max(longest, val)
+        let cells = line.split("\t")
+        if cells[0] == "transcribe.blood" { ours_display = cells[1].clone() }
+    }
     let bars = ""
     for i in 1..lines.len() {
         let cells = lines[i].split("\t")
         let width = std.text.fmt_f64_fixed(bar_value(lines[i]) / longest * 100.0, 1)
-        bars.push("<li${if i == 1 { " class=\"ours\"" } else { "" }}><span>${cells[0]} <small>${cells[2]}</small></span><span class=\"track\"><i style=\"width:$width%\"></i></span><b>${cells[1]}$unit</b></li>")
+        let ours = if cells[0] == "transcribe.blood" { " class=\"ours\"" } else { "" }
+        bars.push("<li$ours><span>${cells[0]} <small>${cells[2]}</small></span><span class=\"track\"><i style=\"width:$width%\"></i></span><b>${cells[1]}$unit</b></li>")
     }
-    let first = lines[1].split("\t")[1]
+    let (lead_text, wins) = lead(lines, k)
+    let lead_cls = if wins { "best-lead" } else { "best-lead best-lead-muted" }
     let heading = if p.target.is_empty() { about[0].clone() } else { "<a href=\"${bloody.html.escape(p.target)}\">${about[0]}</a>" }
     """
 <section class="best">
   <div>
     <h3>$heading</h3>
-    <p class="best-value"><strong>$first$unit</strong> ${if live { "wait for final text" } else { "real time" }}</p>
-    <p class="best-lead">${lead(lines, live)}</p>
+    <p class="best-value"><strong>$ours_display$unit</strong> $value_label</p>
+    <p class="$lead_cls">$lead_text</p>
   </div>
   <div>
     <ul>$bars</ul>
-    <p>${about[1]}${if live { " · Lower is better" } else { "" }}</p>
+    <p>${about[1]}${if lower { " · Lower is better" } else { "" }}</p>
   </div>
 </section>
 """
@@ -88,12 +285,15 @@ pub fn best_result(p: bloody.Props) -> str {
 pub fn best_text(p: bloody.Props) -> str {
     let lines = p.source.split("\n")
     let about = lines[0].split("\t")
-    let live = about[2] == "wait"
+    let k = parse_kind(about[2])
+    let value_label = about[3]
+    let unit = unit_suffix(k)
     let title = if p.target.is_empty() { "**${about[0]}**" } else { "**[${about[0]}](${p.target})**" }
-    let out = "$title · ${about[1]} · ${if live { "wait for final text" } else { "speed vs real time" }}\n"
+    let (lead_text, _) = lead(lines, k)
+    let out = "$title · ${about[1]} · $value_label ($lead_text)\n"
     for line in lines[1..] {
         let cells = line.split("\t")
-        out.push("\n- ${cells[0]} ${cells[2]} · ${cells[1]}${if live { " ms" } else { "×" }}")
+        out.push("\n- ${cells[0]} ${cells[2]} · ${cells[1]}$unit")
     }
     out
 }
@@ -114,10 +314,12 @@ priv fn lookup(rows: [Benchmark], sample_id: str, model: str, engine: str) -> Be
     rows[0].clone()
 }
 
-/// Three headline cards per model family, computed from `benchmarks.tsv`.
+/// Headline KPI cards for the overview and each model family, computed from `benchmarks.tsv`.
 priv fn stats_data(rows: [Benchmark]) -> Vec<bloody.Attr> {
+    let (s_wins, s_all) = speed_wins(rows)
     let w_base = lookup(rows, "files3", "Whisper base.en", "transcribe.blood")
     let w_small = lookup(rows, "files3", "Whisper small.en", "transcribe.blood")
+    let w_small5 = lookup(rows, "files5", "Whisper small.en", "transcribe.blood")
     let w_base_rival = lookup(rows, "files3", "Whisper base.en", "blood-stt")
 
     let p_v2 = lookup(rows, "en55", "Parakeet v2", "transcribe.blood")
@@ -142,7 +344,13 @@ priv fn stats_data(rows: [Benchmark]) -> Vec<bloody.Attr> {
     let q_hk = lookup(rows, "cantonese", "Qwen3-ASR 1.7B · Koelony HK", "transcribe.blood")
     let q_hk_cpp = lookup(rows, "cantonese", "Qwen3-ASR 1.7B · Koelony HK", "transcribe.cpp")
 
+    let ram_base = serving_base()[0].peak_mib
+
     [
+        bloody.Attr {
+            name: "overview"
+            value: "Speed\t${w_base.speed}×\tWhisper base.en · fastest in ${ratio_count(s_wins, s_all)}\t#speed\nLatency\t${q_live.wait} ms\tQwen3-ASR live · ${stat_ratio(q_live_cpp.wait, q_live.wait)} faster than C++\t#latency\nAccuracy\t${w_small5.error_rate}%\tWhisper small.en WER · lowest of 5 engines\t#accuracy\nRAM usage\t$ram_base MiB\tWhisper base.en loaded · lowest of 5 engines\t#ram"
+        }
         bloody.Attr {
             name: "whisper"
             value: "Peak speed\t${w_base.speed}×\tbase.en · ${w_base.elapsed} s for 23m 52s (${stat_ratio(w_base.speed, w_base_rival.speed)} vs blood-stt)\nSmall model\t${w_small.speed}×\tsmall.en · ${w_small.error_rate}% WER on 3 files\nAll speed tests\tFastest\tTop speed across all 5 engines · Metal"
@@ -170,7 +378,12 @@ pub fn stat_strip(p: bloody.Props) -> str {
     let cards = ""
     for line in p.source.split("\n") {
         let cells = line.split("\t")
-        cards.push("<div class=\"stat\"><p class=\"stat-label\">${cells[0]}</p><p class=\"stat-value\">${cells[1]}</p><p class=\"stat-note\">${cells[2]}</p></div>")
+        let inner = "<p class=\"stat-label\">${cells[0]}</p><p class=\"stat-value\">${cells[1]}</p><p class=\"stat-note\">${cells[2]}</p>"
+        if cells.len() >= 4 && !cells[3].is_empty() {
+            cards.push("<a class=\"stat stat-link\" href=\"${bloody.html.escape(cells[3])}\">$inner</a>")
+        } else {
+            cards.push("<div class=\"stat\">$inner</div>")
+        }
     }
     "<section class=\"stats\">$cards</section>\n"
 }

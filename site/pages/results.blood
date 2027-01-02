@@ -260,12 +260,23 @@ ${multi_engine_table(rows, "read", pair_models, eng5, false, false, false)}
 ${multi_engine_table(rows, "en100", en_models, eng5, false, true, false)}
 :::
 
+## Loaded serving · 11 s clip [#test-serving]
+
+Repeated requests to one loaded model over pipes (includes WAV read, inference & reply) · Metal · physical footprint includes GPU memory
+
+:::tabs
+::tab[base.en · 201 requests]
+${serving_table(rows, serving_base())}
+::tab[small.en · 40 requests]
+${serving_table(rows, serving_small())}
+:::
+
 :::details[Test method & datasets]
 - **LibriSpeech (`files3` / `files5`):** 331 utterances joined into 5 files (6,825 words; 3-file subset has 4,010 words). Median of 3 rounds (5 for stock `base.en` on 3 files). Peak RAM is single-process footprint including Metal. [LibriSpeech]($LIBRISPEECH) · [Joining script]($join)
 - **FLEURS (`en55` / `fr43` / `es40` / `en100`):** First clips in each test split. Recognition call only (excludes load and WAV reads). `en100` reports WER only because `whisper.blood` timed WAV reads. FUTO trained ACFT on English FLEURS. [English]($fleurs/parquet-data/en_us) · [French]($fleurs/parquet-data/fr_fr) · [Spanish]($fleurs/parquet-data/es_419)
 - **whisperedAudio:** 143 Expresso + 21 EARS sentences (1,944 words each), single pass after two warm-ups. Empty transcripts count toward WER. [Dataset revision]($wa)
 - **Modes:** `whisper.blood` used `--chunks` (stock), `--trim` (ACFT) and `serve` (paired); `whisper.cpp` used `-p 4` (stock long files) and `greedy` elsewhere.
-- **Full numbers:** Per-clip medians, p95 and error counts are in [Compare engines](/benchmarks/compare/?model=Whisper) and [benchmarks.tsv](/data/benchmarks.tsv).
+- **Full numbers:** Per-clip medians, p95 and error counts are in [Compare engines](/benchmarks/compare/?model=Whisper) and [benchmarks.tsv](/data/benchmarks.tsv). Serving trials are in [offline-sprint.md](https://github.com/chocochu/transcribe.blood/blob/v0.4.0/bench/results/offline-sprint.md#startup-and-serving).
 :::
 """
 }
@@ -564,6 +575,58 @@ $file_tbl
 """
 }
 
+/// One engine's loaded-model serving measurement from `bench/results/offline-sprint.md#startup-and-serving`.
+priv struct ServingRow {
+    engine: str
+    mode: str
+    median_ms: str
+    p95_ms: str
+    first_mib: str
+    last_mib: str
+    peak_mib: str
+}
+
+priv fn serving_base() -> Vec<ServingRow> {
+    [
+        ServingRow { engine: "transcribe.blood", mode: "", median_ms: "33.6", p95_ms: "35.0", first_mib: "147", last_mib: "153", peak_mib: "153" }
+        ServingRow { engine: "transcribe.cpp", mode: "", median_ms: "71.6", p95_ms: "74.3", first_mib: "168", last_mib: "183", peak_mib: "183" }
+        ServingRow { engine: "blood-stt", mode: "", median_ms: "52.8", p95_ms: "56.5", first_mib: "304", last_mib: "306", peak_mib: "306" }
+        ServingRow { engine: "whisper.cpp", mode: "greedy", median_ms: "71.2", p95_ms: "72.5", first_mib: "370", last_mib: "369", peak_mib: "370" }
+        ServingRow { engine: "whisper.blood", mode: "--chunks", median_ms: "56.0", p95_ms: "57.1", first_mib: "419", last_mib: "419", peak_mib: "419" }
+    ]
+}
+
+priv fn serving_small() -> Vec<ServingRow> {
+    [
+        ServingRow { engine: "transcribe.blood", mode: "", median_ms: "86.3", p95_ms: "88.3", first_mib: "172", last_mib: "173", peak_mib: "173" }
+        ServingRow { engine: "transcribe.cpp", mode: "", median_ms: "180.1", p95_ms: "182.5", first_mib: "215", last_mib: "229", peak_mib: "229" }
+        ServingRow { engine: "blood-stt", mode: "", median_ms: "135.8", p95_ms: "140.2", first_mib: "670", last_mib: "671", peak_mib: "671" }
+        ServingRow { engine: "whisper.cpp", mode: "greedy", median_ms: "183.2", p95_ms: "185.9", first_mib: "772", last_mib: "772", peak_mib: "772" }
+        ServingRow { engine: "whisper.blood", mode: "--chunks", median_ms: "157.9", p95_ms: "160.2", first_mib: "1007", last_mib: "1007", peak_mib: "1007" }
+    ]
+}
+
+priv fn serving_table(rows: [Benchmark], items: [ServingRow]) -> str {
+    let best_ms = 1.0e12
+    let best_ram = 1.0e12
+    for item in items {
+        best_ms = std.num.min(best_ms, parse_num(item.median_ms))
+        best_ram = std.num.min(best_ram, parse_num(item.peak_mib))
+    }
+    let out = "| Engine | Median / p95 | Footprint (first / last) |\n| --- | --- | --- |\n"
+    for item in items {
+        let ver = engine_version(rows, item.engine)
+        let suffix = if item.mode.is_empty() { ver } else { "$ver `${item.mode}`" }
+        let name = if item.engine == "transcribe.blood" { "<span class=\"ours-col\">${item.engine} $suffix</span>" } else { "${item.engine} $suffix" }
+        let ms_win = parse_num(item.median_ms) - best_ms <= 0.0001
+        let ram_win = parse_num(item.peak_mib) - best_ram <= 0.0001
+        let ms_cell = "${win_mark("${item.median_ms} ms", ms_win)}<small>p95 ${item.p95_ms} ms</small>"
+        let ram_cell = "${win_mark("${item.peak_mib} MiB", ram_win)}<small>${item.first_mib} → ${item.last_mib} MiB</small>"
+        out.push("| $name | $ms_cell | $ram_cell |\n")
+    }
+    out
+}
+
 /// How many speed comparisons there are, and in how many transcribe.blood was the fastest.
 priv fn speed_wins(rows: [Benchmark]) -> (u64, u64) {
     let (wins, all) = (0u64, 0u64)
@@ -585,6 +648,72 @@ priv fn speed_wins(rows: [Benchmark]) -> (u64, u64) {
         i = end
     }
     (wins, all)
+}
+
+/// How many per-clip median latency comparisons there are, and in how many transcribe.blood was fastest.
+priv fn latency_wins(rows: [Benchmark]) -> (u64, u64) {
+    let (wins, all) = (0u64, 0u64)
+    let i: u64 = 0
+    while i < rows.len() {
+        let end = i + 1
+        while end < rows.len() && rows[end].sample_id == rows[i].sample_id && rows[end].model == rows[i].model { end += 1 }
+        if rows[i].sample_id != "files3" && !rows[i].median.is_empty() {
+            let rival = 1.0e12
+            for r in rows[i + 1..end] {
+                if !r.median.is_empty() { rival = std.num.min(rival, parse_num(r.median)) }
+            }
+            if rival < 1.0e11 {
+                all += 1
+                if parse_num(rows[i].median) < rival { wins += 1 }
+            }
+        }
+        i = end
+    }
+    (wins, all)
+}
+
+/// How many live wait comparisons there are, and in how many transcribe.blood was fastest (within 1 ms ties).
+priv fn wait_wins(rows: [Benchmark]) -> (u64, u64) {
+    let (wins, all) = (0u64, 0u64)
+    let i: u64 = 0
+    while i < rows.len() {
+        let end = i + 1
+        while end < rows.len() && rows[end].sample_id == rows[i].sample_id && rows[end].model == rows[i].model { end += 1 }
+        if !rows[i].wait.is_empty() {
+            let rival = 1.0e12
+            for r in rows[i + 1..end] {
+                if !r.wait.is_empty() { rival = std.num.min(rival, parse_num(r.wait)) }
+            }
+            if rival < 1.0e11 {
+                all += 1
+                if parse_num(rows[i].wait) <= rival + 1.0 { wins += 1 }
+            }
+        }
+        i = end
+    }
+    (wins, all)
+}
+
+/// How many accuracy comparisons there are, and in how many transcribe.blood had equal or lowest error rate.
+priv fn accuracy_best(rows: [Benchmark]) -> (u64, u64) {
+    let (best, all) = (0u64, 0u64)
+    let i: u64 = 0
+    while i < rows.len() {
+        let end = i + 1
+        while end < rows.len() && rows[end].sample_id == rows[i].sample_id && rows[end].model == rows[i].model { end += 1 }
+        if rows[i].sample_id != "files3" && !rows[i].error_rate.is_empty() {
+            let rival = 1.0e12
+            for r in rows[i + 1..end] {
+                if !r.error_rate.is_empty() { rival = std.num.min(rival, parse_num(r.error_rate)) }
+            }
+            if rival < 1.0e11 {
+                all += 1
+                if parse_num(rows[i].error_rate) <= rival + 0.0001 { best += 1 }
+            }
+        }
+        i = end
+    }
+    (best, all)
 }
 
 /// Writes the parts that pages include.
