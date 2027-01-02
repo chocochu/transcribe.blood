@@ -17,19 +17,23 @@ import update_manifest
 REPO = "chocochu/transcribe.blood"
 
 
-def pull_request(branch="0.4.0", repo=REPO, base="main", action="closed", merged=True, draft=False):
-    return {"action": action, "pull_request": {
+def pull_request(branch="0.4.0", repo=REPO, base="main", state="open", draft=False):
+    return {"pull_request": {
         "head": {"ref": branch, "repo": {"full_name": repo}}, "base": {"ref": base},
-        "merged": merged, "draft": draft, "merge_commit_sha": "a" * 40,
+        "state": state, "draft": draft,
     }}
+
+
+def merged_pull(branch="0.4.0", commit="a" * 40, merged_at="2027-01-01T00:00:00Z", **kwargs):
+    return dict(pull_request(branch, state="closed", **kwargs)["pull_request"],
+                number=7, merged_at=merged_at, merge_commit_sha=commit)
 
 
 class ReleaseTests(unittest.TestCase):
     def test_release_events(self):
-        for event in [pull_request(), pull_request(action="opened", merged=False)]:
-            self.assertEqual(release.release_tag("pull_request", event, REPO), "v0.4.0")
+        self.assertEqual(release.release_tag("pull_request", pull_request(), REPO), "v0.4.0")
         for event in [
-            pull_request(repo="other/fork"), pull_request(base="other"), pull_request(merged=False),
+            pull_request(repo="other/fork"), pull_request(base="other"), pull_request(state="closed"),
             pull_request(draft=True), pull_request("v0.4.0"), pull_request("00.4.0"),
             pull_request("release/0.4.0"), pull_request("0.4.0-rc.1"), pull_request("0.4.0\nextra=x"),
         ]:
@@ -44,18 +48,34 @@ class ReleaseTests(unittest.TestCase):
         tag = "v0.4.0"
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "event.json"
-            env = {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_EVENT_PATH": str(path),
+            path.write_text(json.dumps({"ref": "refs/heads/main", "after": "a" * 40}))
+            out = Path(tmp) / "output"
+            env = {"GITHUB_EVENT_NAME": "push", "GITHUB_EVENT_PATH": str(path), "GITHUB_OUTPUT": str(out),
                    "GITHUB_REPOSITORY": REPO, "RELEASE_TAG": tag}
             with (patch.dict(os.environ, env), patch("sys.argv", ["release.py", "--publish"]),
                   patch.object(release, "check_version"), patch.object(release, "publish") as publish,
-                  patch.object(release, "output", side_effect=["b" * 40, "a" * 40, "v0.3.0"])):
-                for event in [pull_request(action="opened", merged=False), pull_request(merged=False), pull_request()]:
-                    path.write_text(json.dumps(event))
+                  patch.object(release, "output") as get):
+                good = json.dumps([merged_pull("0.5.0", "c" * 40), merged_pull()])
+                for pulls in [[], [merged_pull(merged_at=None)], [merged_pull(commit="c" * 40)],
+                              [merged_pull("fix/release")], [merged_pull(repo="other/fork")], [merged_pull("0.5.0")]]:
+                    get.side_effect = [json.dumps(pulls)]
                     with self.assertRaises(SystemExit):
                         release.main()
+                get.side_effect = [good, "b" * 40]
+                with self.assertRaises(SystemExit):
+                    release.main()
                 publish.assert_not_called()
+                get.side_effect = [good, "a" * 40, "v0.3.0"]
                 release.main()
                 publish.assert_called_once_with(REPO, tag, "a" * 40)
+
+                with patch("sys.argv", ["release.py"]):
+                    get.side_effect = [good, "a" * 40, "v0.3.0"]
+                    release.main()
+                    self.assertEqual(out.read_text(), f"tag={tag}\ncommit={'a' * 40}\nmerged_pr=7\n")
+                    get.side_effect = ["[]"]
+                    release.main()
+                    self.assertEqual(out.read_text().count("tag="), 1)
 
     def test_existing_versions_do_not_move_backwards(self):
         release.check_new_tag("v0.10.0", ["v0.9.0", "unrelated"])

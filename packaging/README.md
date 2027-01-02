@@ -11,7 +11,7 @@
 
 Follow the [private Mac runner setup](https://github.com/chocochu/transcribe-blood-mac#readme) for `chocochu/transcribe-blood-mac`. Register the signing Mac only in that private repository. Its workflow accepts a merged version PR number and commit SHA, checks both against this public repository and uses the Mac’s login Keychain. Keep the Mac awake and signed in for releases. PR previews, manual dry runs and direct tag pushes use GitHub-hosted runners.
 
-Create a GitHub Actions [environment](https://github.com/chocochu/transcribe.blood/settings/environments) named `release` here. Restrict deployment branches to `main`. Add two fine-grained GitHub tokens, each restricted to one repository.
+Create a GitHub Actions [environment](https://github.com/chocochu/transcribe.blood/settings/environments) named `release` here. Restrict deployment branches to `main`. The release runs on the push to `main` that merging creates, because GitHub treats a pull request event as `refs/pull/N/merge` and would block it. Add two fine-grained GitHub tokens, each restricted to one repository.
 
 | Secret | Repository | Permission |
 | --- | --- | --- |

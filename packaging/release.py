@@ -9,6 +9,19 @@ from pathlib import Path
 from package import RELEASE_TAG, ROOT, TARGETS, output, require, verify_checksum_file
 
 
+def version_tag(pr, repo):
+    if pr["base"]["ref"] != "main" or pr["draft"] or (pr["head"]["repo"] or {}).get("full_name") != repo:
+        return None
+    tag = "v" + pr["head"]["ref"]
+    return tag if RELEASE_TAG.fullmatch(tag) else None
+
+
+def merged_pull(repo, commit):
+    pulls = json.loads(output(
+        "gh", "api", f"repos/{repo}/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=100"))
+    return next((pr for pr in pulls if pr["merged_at"] and pr["merge_commit_sha"] == commit), None)
+
+
 def release_tag(event, payload, repo):
     if event == "workflow_dispatch":
         tag = payload["inputs"]["dry_run_tag"]
@@ -18,13 +31,7 @@ def release_tag(event, payload, repo):
         tag = payload["ref"].removeprefix("refs/tags/")
     elif event == "pull_request":
         pr = payload["pull_request"]
-        if (pr["base"]["ref"] != "main" or pr["draft"] or
-                (pr["head"]["repo"] or {}).get("full_name") != repo or
-                (payload["action"] == "closed" and not pr["merged"])):
-            return None
-        tag = "v" + pr["head"]["ref"]
-        if not RELEASE_TAG.fullmatch(tag):
-            return None
+        return version_tag(pr, repo) if pr["state"] == "open" else None
     else:
         return None
     require(RELEASE_TAG.fullmatch(tag), f"Expected vMAJOR.MINOR.PATCH, got {tag!r}")
@@ -83,18 +90,22 @@ def main():
     event = os.environ["GITHUB_EVENT_NAME"]
     payload = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
     repo = os.environ["GITHUB_REPOSITORY"]
-    tag = release_tag(event, payload, repo)
+    merged = None
+    if event == "push" and payload["ref"] == "refs/heads/main":
+        merged = merged_pull(repo, payload["after"])
+        tag = version_tag(merged, repo) if merged else None
+    else:
+        tag = release_tag(event, payload, repo)
     publishing = sys.argv[1:] == ["--publish"]
     if publishing:
-        require(event == "pull_request" and payload["action"] == "closed" and tag and
-                tag == os.environ["RELEASE_TAG"], "Only a merged release PR can publish")
+        require(merged and tag and tag == os.environ["RELEASE_TAG"], "Only a merged release PR can publish")
     if not tag:
         print("No release requested.")
         return
     commit = output("git", "rev-parse", "HEAD")
-    if event == "pull_request":
-        if payload["action"] == "closed":
-            require(commit == payload["pull_request"]["merge_commit_sha"], "Checkout differs from merged PR")
+    if merged:
+        require(commit == merged["merge_commit_sha"], "Checkout differs from merged PR")
+    if merged or event == "pull_request":
         check_version(tag)
         check_new_tag(tag, output("git", "tag", "--list", "v*").splitlines())
     if publishing:
@@ -102,7 +113,7 @@ def main():
         return
     print(f"Building {tag} at {commit}")
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
-        print(f"tag={tag}\ncommit={commit}", file=out)
+        print(f"tag={tag}\ncommit={commit}\nmerged_pr={merged['number'] if merged else ''}", file=out)
 
 
 if __name__ == "__main__":
