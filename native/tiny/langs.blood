@@ -39,9 +39,9 @@ pub fn load(w: tiny.tensors.Tensors, n: u64) -> Vec<Lang> fails { tiny.tensors.W
 }
 
 /// A text of the file; empty: not there.
-fn rule(w: tiny.tensors.Tensors, key: str) -> str { w.text.lookup_str(key) ?? "" }
+priv fn rule(w: tiny.tensors.Tensors, key: str) -> str { w.text.lookup_str(key) ?? "" }
 
-fn from_file(w: tiny.tensors.Tensors, k: u64) -> Lang fails { tiny.tensors.Wrong } {
+priv fn from_file(w: tiny.tensors.Tensors, k: u64) -> Lang fails { tiny.tensors.Wrong } {
     let code = rule(w, "lang.$k")
     if code.len() == 0 { fail tiny.tensors.Wrong { why: "model file: a language has no code" } }
     let l = Lang.new(code)
@@ -66,7 +66,7 @@ fn from_file(w: tiny.tensors.Tensors, k: u64) -> Lang fails { tiny.tensors.Wrong
     l
 }
 
-fn oldest(w: tiny.tensors.Tensors, k: u64, n: u64) -> Lang fails { tiny.tensors.Wrong } {
+priv fn oldest(w: tiny.tensors.Tensors, k: u64, n: u64) -> Lang fails { tiny.tensors.Wrong } {
     let codes = ["en", "ru", "uk", "es", "it", "pt", "uz", "fa", "km"]
     let i = k
     if w.maybe("lang.0") is .Some(_) {

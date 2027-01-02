@@ -16,12 +16,12 @@ pub enum Encoder {
 }
 
 /// What one language can write.
-struct Output {
+priv struct Output {
     l: tiny.linear.Linear,
     ids: Vec<u32>,
 }
 
-struct Lstm {
+priv struct Lstm {
     ih: tiny.linear.Linear,
     hh: tiny.linear.Linear,
     proj: tiny.linear.Linear,
@@ -30,7 +30,7 @@ struct Lstm {
 }
 
 /// A second convolution over the last tokens (Zapformer files).
-struct Conv2 {
+priv struct Conv2 {
     k2: u64,
     dw_w: Vec<f32>,
     dw_b: Vec<f32>,
@@ -40,7 +40,7 @@ struct Conv2 {
 }
 
 /// Says whether the speaker has finished, from the last `HEAD` frames and the text.
-struct Head {
+priv struct Head {
     e: tiny.linear.Linear,
     pos: Vec<f32>,
     att: tiny.linear.Linear,
@@ -49,28 +49,28 @@ struct Head {
     out2: tiny.linear.Linear,
 }
 
-const HEAD: u64 = 50
+priv const HEAD: u64 = 50
 
 pub struct Model {
     pub enc: Encoder,
-    head: Option<Head>,
-    lang_vec: Vec<Vec<f32>>,
-    lang_dec: Vec<Vec<f32>>,
+    priv head: Option<Head>,
+    priv lang_vec: Vec<Vec<f32>>,
+    priv lang_dec: Vec<Vec<f32>>,
     /// The tokens' vectors: bytes and a scale each, or floats.
-    emb_q: Vec<i8>,
-    emb_s: Vec<f32>,
-    emb: Vec<f32>,
-    conv: Vec<f32>,
-    conv2: Option<Conv2>,
-    dec_dim: u64,
-    context: u64,
-    j_enc: tiny.linear.Linear,
-    j_dec: tiny.linear.Linear,
-    outs: Vec<Output>,
-    lstm: Option<Lstm>,
+    priv emb_q: Vec<i8>,
+    priv emb_s: Vec<f32>,
+    priv emb: Vec<f32>,
+    priv conv: Vec<f32>,
+    priv conv2: Option<Conv2>,
+    priv dec_dim: u64,
+    priv context: u64,
+    priv j_enc: tiny.linear.Linear,
+    priv j_dec: tiny.linear.Linear,
+    priv outs: Vec<Output>,
+    priv lstm: Option<Lstm>,
     /// How many frames a token lasts, for the models that say so.
-    dur: Option<tiny.linear.Linear>,
-    fb: tiny.fbank.Fbank,
+    priv dur: Option<tiny.linear.Linear>,
+    priv fb: tiny.fbank.Fbank,
     pub pieces: Vec<str>,
     pub langs: Vec<tiny.langs.Lang>,
     /// Speech starts above `vad_on` and ends at or below `vad_off`.
@@ -79,25 +79,25 @@ pub struct Model {
 }
 
 /// Most tokens on one frame.
-const MOST: u64 = 3
+priv const MOST: u64 = 3
 /// A text this much less likely than the best one (a factor e^FAR) is given up: it never came back.
-const FAR: f32 = 8.0
+priv const FAR: f32 = 8.0
 /// Above this (99.9 %), a text writes nothing at a frame.
-const NOTHING: f32 = -0.001
+priv const NOTHING: f32 = -0.001
 /// Frames ahead of one where a text can already be.
-const LONGEST: u64 = 16
+priv const LONGEST: u64 = 16
 /// Most tokens in a row that last nothing, before the search moves on.
-const MOST_STILL: u64 = 5
+priv const MOST_STILL: u64 = 5
 
 // ---- the text so far
 
 /// The decoder after some tokens.
 pub struct Memory {
-    ctx: Vec<u32>,
-    out: Vec<f32>,
-    h: Vec<f32>,
-    c: Vec<f32>,
-    lang: u64,
+    priv ctx: Vec<u32>,
+    priv out: Vec<f32>,
+    priv h: Vec<f32>,
+    priv c: Vec<f32>,
+    priv lang: u64,
 }
 
 pub fn Model.memory(m: Model, lang: u64) -> Memory {
@@ -110,7 +110,7 @@ pub fn Model.memory(m: Model, lang: u64) -> Memory {
 }
 
 /// Token `id`'s vector.
-fn Model.token(m: Model, id: u32) -> Vec<f32> {
+priv fn Model.token(m: Model, id: u32) -> Vec<f32> {
     let d = m.dec_dim
     let at = id.to_u64() * d
     if m.emb.len() > 0 { return m.emb[at..at + d].to_vec() }
@@ -120,14 +120,14 @@ fn Model.token(m: Model, id: u32) -> Vec<f32> {
     v
 }
 
-fn Lstm.step(l: Lstm, x: [f32], mut h: Vec<f32>, mut c: Vec<f32>) {
+priv fn Lstm.step(l: Lstm, x: [f32], mut h: Vec<f32>, mut c: Vec<f32>) {
     let g = l.ih.here(x, 1)
     tiny.num.add(mut g, l.hh.here(h, 1))
     lstm(mut g, mut h, mut c)
 }
 
 /// One step of an LSTM whose four gates are already added up in `g`.
-fn lstm(mut g: [f32], mut h: [f32], mut c: [f32]) {
+priv fn lstm(mut g: [f32], mut h: [f32], mut c: [f32]) {
     let n = h.len()
     tiny.num.sigmoids(mut g[0..2 * n])
     tiny.num.tanhs(mut g[2 * n..3 * n])
@@ -141,7 +141,7 @@ fn lstm(mut g: [f32], mut h: [f32], mut c: [f32]) {
 }
 
 /// The decoder's output for the last tokens of `ctx`, before the LSTM and the joiner.
-fn Model.decoder_y(m: Model, ctx: [u32]) -> Vec<f32> {
+priv fn Model.decoder_y(m: Model, ctx: [u32]) -> Vec<f32> {
     let d = m.dec_dim
     let c = m.context
     let rows = Vec.with_capacity<f32>(c * d)
@@ -170,14 +170,14 @@ fn Model.decoder_y(m: Model, ctx: [u32]) -> Vec<f32> {
 
 /// The weights of `grouped`, stored channel by channel, put four channels side by side: they read
 /// the same four inputs.
-fn by_four(w: [f32], d: u64, k: u64) -> Vec<f32> {
+priv fn by_four(w: [f32], d: u64, k: u64) -> Vec<f32> {
     let out = Vec.filled<f32>(d * 4 * k, 0.0)
     for o in 0..d { for x in 0..4 * k { out[o / 4 * 16 * k + x * 4 + o % 4] = w[o * 4 * k + x] } }
     out
 }
 
 /// A convolution over k rows of d channels in groups of 4, negative results cut to 0.
-fn grouped(w: [f32], rows: [f32], d: u64, k: u64) -> Vec<f32> {
+priv fn grouped(w: [f32], rows: [f32], d: u64, k: u64) -> Vec<f32> {
     let y = Vec.filled<f32>(d, 0.0)
     for g in 0..d / 4 {
         let mine = w[g * 16 * k..(g + 1) * 16 * k]
@@ -190,7 +190,7 @@ fn grouped(w: [f32], rows: [f32], d: u64, k: u64) -> Vec<f32> {
     y
 }
 
-fn Model.decoder_out(m: Model, ctx: [u32], h: [f32], lang: u64) -> Vec<f32> {
+priv fn Model.decoder_out(m: Model, ctx: [u32], h: [f32], lang: u64) -> Vec<f32> {
     let y = m.decoder_y(ctx)
     if m.lstm is .Some(l) { tiny.num.axpy1(mut y, l.gate, l.proj.here(h, 1)) }
     if lang < m.lang_dec.len() { tiny.num.add(mut y, m.lang_dec[lang]) }
@@ -198,26 +198,26 @@ fn Model.decoder_out(m: Model, ctx: [u32], h: [f32], lang: u64) -> Vec<f32> {
 }
 
 /// Token `id` has been written.
-fn Model.advance(m: Model, mut s: Memory, id: u32) {
+priv fn Model.advance(m: Model, mut s: Memory, id: u32) {
     s.push(id)
     if m.lstm is .Some(l) { l.step(m.token(id), mut s.h, mut s.c) }
     s.out = m.decoder_out(s.ctx, s.h, s.lang)
 }
 
 /// Only the last tokens count: the oldest goes.
-fn Memory.push(mut s: Memory, id: u32) {
+priv fn Memory.push(mut s: Memory, id: u32) {
     s.ctx.push(id)
     s.ctx.drop_front(1)
 }
 
 /// The first LSTM product of the tokens a search has met lately.
-struct Seen {
+priv struct Seen {
     ids: Vec<u32>,
     rows: Vec<Vec<f32>>,
 }
 
 /// `advance` for the hypotheses that wait for it, all at once.
-fn Model.advance_all(m: Model, mut hyps: Vec<Hyp>, mut seen: Seen) {
+priv fn Model.advance_all(m: Model, mut hyps: Vec<Hyp>, mut seen: Seen) {
     let who = Vec.new<u64>()
     for i in 0..hyps.len() { if hyps[i].waits { who.push(i) } }
     let n = who.len()
@@ -254,7 +254,7 @@ fn Model.advance_all(m: Model, mut hyps: Vec<Hyp>, mut seen: Seen) {
     for b in 0..n { hyps[who[b]].mem.out = o[b * jd..(b + 1) * jd].to_vec() }
 }
 
-fn Seen.row(mut s: Seen, m: Model, l: Lstm, id: u32) -> Vec<f32> {
+priv fn Seen.row(mut s: Seen, m: Model, l: Lstm, id: u32) -> Vec<f32> {
     for i in 0..s.ids.len() { if s.ids[i] == id { return s.rows[i].clone() } }
     if s.ids.len() == 64 {
         s.ids.drop_front(1)
@@ -269,7 +269,7 @@ fn Seen.row(mut s: Seen, m: Model, l: Lstm, id: u32) -> Vec<f32> {
 // ---- the searches
 
 /// One way to read the sound.
-struct Hyp {
+priv struct Hyp {
     mem: Memory,
     logp: f32,
     toks: Vec<Token>,
@@ -278,7 +278,7 @@ struct Hyp {
 }
 
 /// What the joiner sees: tanh(sound + text), a row for each hypothesis.
-fn joint(e: [f32], hyps: [Hyp]) -> Vec<f32> {
+priv fn joint(e: [f32], hyps: [Hyp]) -> Vec<f32> {
     let h = Vec.with_capacity<f32>(e.len() * hyps.len())
     for y in hyps {
         let at = h.len()
@@ -290,7 +290,7 @@ fn joint(e: [f32], hyps: [Hyp]) -> Vec<f32> {
 }
 
 /// The place of the first largest value from `from` on.
-fn best_of(v: [f32], from: u64) -> u64 {
+priv fn best_of(v: [f32], from: u64) -> u64 {
     let a = from
     for j in from..v.len() { if v[j] > v[a] { a = j } }
     a
@@ -338,7 +338,7 @@ pub fn Model.greedy(m: Model, enc: [f32], t: u64, lang: u64) -> Vec<Token> needs
 
 /// A choice: score, hypothesis, output, the token's own log-probability.
 @derive(Copy)
-struct Choice {
+priv struct Choice {
     score: f32,
     hyp: u64,
     k: u64,
@@ -346,7 +346,7 @@ struct Choice {
 }
 
 /// Puts `h` in `list`; two hypotheses with the same text become one.
-fn put(mut list: Vec<Hyp>, move h: Hyp) {
+priv fn put(mut list: Vec<Hyp>, move h: Hyp) {
     for i in 0..list.len() {
         if same(list[i].toks, h.toks) {
             let a = list[i].logp.max(h.logp)
@@ -358,13 +358,13 @@ fn put(mut list: Vec<Hyp>, move h: Hyp) {
     list.push(h)
 }
 
-fn same(a: [Token], b: [Token]) -> bool {
+priv fn same(a: [Token], b: [Token]) -> bool {
     if a.len() != b.len() { return false }
     for i in 0..a.len() { if a[i].id != b[i].id { return false } }
     true
 }
 
-fn Hyp.with(h: Hyp, c: Choice, id: u32, frame: u64) -> Hyp {
+priv fn Hyp.with(h: Hyp, c: Choice, id: u32, frame: u64) -> Hyp {
     let n = Hyp { mem: h.mem.clone(), logp: c.score, toks: h.toks.clone(), waits: h.waits }
     if id != 0 {
         n.toks.push(Token { id, frame, logp: c.lp })
@@ -374,7 +374,7 @@ fn Hyp.with(h: Hyp, c: Choice, id: u32, frame: u64) -> Hyp {
 }
 
 /// Keeps the `most` best choices, best first.
-fn keep(mut best: Vec<Choice>, c: Choice, most: u64) {
+priv fn keep(mut best: Vec<Choice>, c: Choice, most: u64) {
     if best.len() == most {
         if !(c.score > best[most - 1].score) { return }
         best.truncate(most - 1)
@@ -389,13 +389,13 @@ fn keep(mut best: Vec<Choice>, c: Choice, most: u64) {
 }
 
 /// Where an output says that nothing is written.
-fn best_blank(ids: [u32]) -> u64 {
+priv fn best_blank(ids: [u32]) -> u64 {
     for k in 0..ids.len() { if ids[k] == 0 { return k } }
     0
 }
 
 /// `keep` for all the outputs of a hypothesis, eight at a time as long as none of them is good enough.
-fn choose(mut best: Vec<Choice>, logit: [f32], sum: f32, logp: f32, hyp: u64, most: u64) {
+priv fn choose(mut best: Vec<Choice>, logit: [f32], sum: f32, logp: f32, hyp: u64, most: u64) {
     let k: u64 = 0
     while k < logit.len() {
         let end = std.num.min(k + 32, logit.len())
@@ -409,7 +409,7 @@ fn choose(mut best: Vec<Choice>, logit: [f32], sum: f32, logp: f32, hyp: u64, mo
 }
 
 /// Keeps the `beam` best texts at every frame, one more token at most each time.
-fn Model.beam_frames(m: Model, enc: [f32], t: u64, lang: u64, beam: u64) -> Vec<Token> needs { std.tasks.Tasks } {
+priv fn Model.beam_frames(m: Model, enc: [f32], t: u64, lang: u64, beam: u64) -> Vec<Token> needs { std.tasks.Tasks } {
     let ep = m.j_enc.apply(enc, t)
     let jd = m.j_enc.n()
     let hyps = Vec.new<Hyp>()
@@ -443,7 +443,7 @@ fn Model.beam_frames(m: Model, enc: [f32], t: u64, lang: u64, beam: u64) -> Vec<
     best_text(hyps)
 }
 
-fn best_text(hyps: [Hyp]) -> Vec<Token> {
+priv fn best_text(hyps: [Hyp]) -> Vec<Token> {
     if hyps.len() == 0 { return Vec.new() }
     let b: u64 = 0
     for i in 1..hyps.len() { if hyps[i].logp >= hyps[b].logp { b = i } }
@@ -451,7 +451,7 @@ fn best_text(hyps: [Hyp]) -> Vec<Token> {
 }
 
 /// Log-probabilities.
-fn log_shares(v: [f32]) -> Vec<f32> {
+priv fn log_shares(v: [f32]) -> Vec<f32> {
     let lse = tiny.num.log_sum_exp(v, tiny.num.largest(v))
     let o = Vec.with_capacity<f32>(v.len())
     for x in v { o.push(x - lse) }
@@ -460,7 +460,7 @@ fn log_shares(v: [f32]) -> Vec<f32> {
 
 /// The same for models that also say how long each token lasts: a hypothesis goes on from where its
 /// last token ends.
-fn Model.beam_spans(m: Model, dur: tiny.linear.Linear, enc: [f32], t: u64, lang: u64, beam: u64) -> Vec<Token> needs { std.tasks.Tasks } {
+priv fn Model.beam_spans(m: Model, dur: tiny.linear.Linear, enc: [f32], t: u64, lang: u64, beam: u64) -> Vec<Token> needs { std.tasks.Tasks } {
     if t == 0 { return Vec.new() }
     let ep = m.j_enc.apply(enc, t)
     let jd = m.j_enc.n()
@@ -597,7 +597,7 @@ pub fn Model.finished_after(m: Model, enc: [f32], te: u64, toks: [Token]) -> Opt
 }
 
 /// `enc`: the last n frames; `dec`: the decoder's output after the text.
-fn Head.prob(p: Head, enc: [f32], n: u64, dec: [f32]) -> f32 {
+priv fn Head.prob(p: Head, enc: [f32], n: u64, dec: [f32]) -> f32 {
     let h = p.e.here(enc, n)
     tiny.num.gelu(mut h)
     let hd = h.len() / n
@@ -619,7 +619,7 @@ fn Head.prob(p: Head, enc: [f32], n: u64, dec: [f32]) -> f32 {
 
 // ---- reading it from the file
 
-fn Head.load(w: tiny.tensors.Tensors, enc_dim: u64, dec_dim: u64) -> Option<Head> fails { tiny.tensors.Wrong } {
+priv fn Head.load(w: tiny.tensors.Tensors, enc_dim: u64, dec_dim: u64) -> Option<Head> fails { tiny.tensors.Wrong } {
     if !w.has("eou_head.e.0.weight") { return .None }
     let e = w.linear("eou_head.e.0", true, 0, enc_dim)?
     let hd = e.n()
@@ -635,7 +635,7 @@ fn Head.load(w: tiny.tensors.Tensors, enc_dim: u64, dec_dim: u64) -> Option<Head
     })
 }
 
-fn Lstm.load(w: tiny.tensors.Tensors, d: u64) -> Option<Lstm> fails { tiny.tensors.Wrong } {
+priv fn Lstm.load(w: tiny.tensors.Tensors, d: u64) -> Option<Lstm> fails { tiny.tensors.Wrong } {
     if !w.has("decoder.lstm.weight_ih_l0") { return .None }
     let b = w.vec_in("decoder.lstm.bias_hh_l0", 4, 1 << 16)?
     let hidden = b.len() / 4
@@ -652,7 +652,7 @@ fn Lstm.load(w: tiny.tensors.Tensors, d: u64) -> Option<Lstm> fails { tiny.tenso
     })
 }
 
-fn Conv2.load(w: tiny.tensors.Tensors, k2: u64, d: u64) -> Option<Conv2> fails { tiny.tensors.Wrong } {
+priv fn Conv2.load(w: tiny.tensors.Tensors, k2: u64, d: u64) -> Option<Conv2> fails { tiny.tensors.Wrong } {
     if k2 < 2 { return .None }
     .Some(Conv2 {
         k2,
@@ -666,7 +666,7 @@ fn Conv2.load(w: tiny.tensors.Tensors, k2: u64, d: u64) -> Option<Conv2> fails {
 
 /// The tokens language k can write: the shared ones, English, its own, less those with a letter that
 /// only another language writes.
-fn allowed(langs: [tiny.langs.Lang], pieces: [str], k: u64, shared: u64, size: u64, first_all: bool) -> Vec<u32> {
+priv fn allowed(langs: [tiny.langs.Lang], pieces: [str], k: u64, shared: u64, size: u64, first_all: bool) -> Vec<u32> {
     let theirs = Vec.new<u32>()
     for l in langs {
         for c: u32 in l.own.chars() {
@@ -689,7 +689,7 @@ fn allowed(langs: [tiny.langs.Lang], pieces: [str], k: u64, shared: u64, size: u
 }
 
 /// A probability among the file's texts.
-fn prob(w: tiny.tensors.Tensors, k: str) -> Option<f32> fails { tiny.tensors.Wrong } {
+priv fn prob(w: tiny.tensors.Tensors, k: str) -> Option<f32> fails { tiny.tensors.Wrong } {
     let .Some(s) = w.text.lookup_str(k) else { return .None }
     let v = std.num.parse_f64(s) catch { _ => fail tiny.tensors.Wrong { why: "model file: a threshold is not a number" } }
     if !(v >= 0.0 && v <= 1.0) { fail tiny.tensors.Wrong { why: "model file: a threshold is out of range" } }
@@ -697,7 +697,7 @@ fn prob(w: tiny.tensors.Tensors, k: str) -> Option<f32> fails { tiny.tensors.Wro
 }
 
 /// Row k of a table of vectors, for each language.
-fn rows_of(w: tiny.tensors.Tensors, k: str, n: u64, d: u64) -> Vec<Vec<f32>> fails { tiny.tensors.Wrong } {
+priv fn rows_of(w: tiny.tensors.Tensors, k: str, n: u64, d: u64) -> Vec<Vec<f32>> fails { tiny.tensors.Wrong } {
     let all = w.all(k)?
     if all.len() < n * d { fail tiny.tensors.shape() }
     let out = Vec.new<Vec<f32>>()

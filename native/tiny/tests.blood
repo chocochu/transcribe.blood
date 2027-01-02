@@ -7,14 +7,14 @@ test "damaged packs are refused" {
     for pack in damaged { assert (try inspect(pack.clone())).is_err() }
 }
 
-fn w(text: str, join: bool) -> Word { Word { text: text.clone(), start: 0.0, end: 0.0, join } }
+priv fn w(text: str, join: bool) -> Word { Word { text: text.clone(), start: 0.0, end: 0.0, join } }
 
 test "words are joined the way their language writes them" {
     assert joined([w("Good", false), w("day.", false)]) == "Good day."
     assert joined([w("你", false), w("好", true), w("。", true)]) == "你好。"
 }
 
-fn weight(j: u64, p: u64) -> i32 { ((j * 7 + p * 5) % 15).to_i64().to_i32() - 7 }
+priv fn weight(j: u64, p: u64) -> i32 { ((j * 7 + p * 5) % 15).to_i64().to_i32() - 7 }
 
 test "a sentence of one unmatched quote has no words left" {
     let quote = [tiny.text.Word { w: "«", language: "", t: 0.0, te: 0.0, tw: 0.0, ts: [], join: false }]
