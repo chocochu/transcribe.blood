@@ -25,7 +25,7 @@ Live dictation and file transcription · transcribe.cpp v0.6.0 C API · Offline 
 </p>
 
 <p>
-  <a href="https://github.com/chocochu/transcribe.blood/releases/tag/v0.4.0"><b>transcribe.blood v0.4.0</b></a> · Apple Silicon macOS 15+ (Metal), Linux x86-64 (NVIDIA CUDA &amp; CPU), Windows x86-64 (CPU) · PRs welcome for <b>M1–M5 testing</b>, <b>new model families</b>, <b>quantizations</b>, and <b>Vulkan</b>.
+  <a href="https://github.com/chocochu/transcribe.blood/releases/tag/v0.4.1"><b>transcribe.blood v0.4.1</b></a> · Apple Silicon macOS 15+ (Metal), Linux x86-64 (NVIDIA CUDA &amp; CPU), Windows x86-64 (CPU) · PRs welcome for <b>M1–M5 testing</b>, <b>new model families</b>, <b>quantizations</b>, and <b>Vulkan</b>.
 </p>
 
 </div>
@@ -58,7 +58,7 @@ Or install the same CLI with [Homebrew](https://brew.sh/).
 brew install chocochu/tap/transcribe-blood
 ```
 
-On Windows (`x86_64`), download the [v0.4.0 CLI ZIP](https://github.com/chocochu/transcribe.blood/releases/download/v0.4.0/transcribe-blood-0.4.0-x86_64-windows.zip) or install with [Scoop](https://scoop.sh/).
+On Windows (`x86_64`), download the [v0.4.1 CLI ZIP](https://github.com/chocochu/transcribe.blood/releases/download/v0.4.1/transcribe-blood-0.4.1-x86_64-windows.zip) or install with [Scoop](https://scoop.sh/).
 
 ```powershell
 scoop bucket add transcribe-blood https://github.com/chocochu/transcribe.blood
@@ -68,27 +68,27 @@ scoop install transcribe-blood
 Transcribe an English recording (use `tinyasr-en-es-it-pt -l en` on CPU-only Linux or Windows):
 
 ```sh
-transcribe -m parakeet recording.wav
+transcribe -m parakeet-unified-en-0.6b recording.wav
 ```
 
 The first run downloads the selected model from Hugging Face and verifies its SHA-256 checksum. TinyASR also downloads Silero VAD (1 MB) to find pauses. Later runs work offline. Your audio stays on your machine.
 
 | Choose a model | Command | Download |
 | --- | --- | ---: |
-| English (files + live) · [Parakeet Unified EN][unified] | `transcribe -m parakeet recording.wav` | 731 MB |
-| English · Parakeet TDT v2 | `transcribe -m parakeet-tdt-v2 recording.wav` | 730 MB |
+| English (files + live) · [Parakeet Unified EN][unified] | `transcribe -m parakeet-unified-en-0.6b recording.wav` | 731 MB |
+| English · Parakeet TDT v2 | `transcribe -m parakeet-tdt-0.6b-v2 recording.wav` | 730 MB |
 | 25 European languages · [Parakeet Ultra][ultra] | `transcribe -m parakeet-ultra recording.wav` | 740 MB |
-| 25 European languages · [Parakeet TDT v3][tdt] | `transcribe -m parakeet-tdt recording.wav` | 740 MB |
-| Multilingual · [Qwen3-ASR 1.7B][qwen] (or `qwen-06b`, 850 MB) | `transcribe -m qwen recording.wav` | 2.19 GB |
-| Cantonese and English · [Koelony HK v2.1][qwen-hk] | `transcribe -m qwen-hk -l yue recording.wav` | 2.19 GB |
-| Whisper · [base][whisper] (`tiny`–`large-v3-turbo` + `-en`) | `transcribe -m whisper-base-en recording.wav` | 46 MB–1.67 GB |
-| 14 languages, fast · [Cohere Transcribe 2 Nano][cohere-nano] | `transcribe -m cohere-nano recording.wav` | 528 MB |
-| 14 languages · [Cohere Transcribe 2][cohere] | `transcribe -m cohere recording.wav` | 2.35 GB |
+| 25 European languages · [Parakeet TDT v3][tdt] | `transcribe -m parakeet-tdt-0.6b-v3 recording.wav` | 740 MB |
+| Multilingual · [Qwen3-ASR 1.7B][qwen] (or `qwen3-asr-0.6b`, 850 MB) | `transcribe -m qwen3-asr-1.7b recording.wav` | 2.19 GB |
+| Cantonese and English · [Koelony HK v2.1][qwen-hk] | `transcribe -m qwen3-asr-1.7b-cantonese-hk -l yue recording.wav` | 2.19 GB |
+| Whisper · [base][whisper] (`tiny`–`large-v3-turbo` + `.en`) | `transcribe -m whisper-base.en recording.wav` | 46 MB–1.67 GB |
+| 14 languages, fast · [Cohere Transcribe 2 Nano][cohere-nano] | `transcribe -m cohere-transcribe-2.0-nano recording.wav` | 528 MB |
+| 14 languages · [Cohere Transcribe 2][cohere] | `transcribe -m cohere-transcribe-2.0 recording.wav` | 2.35 GB |
 | Smallest, on the CPU · [TinyASR][tiny] (73 languages in 38 packs) | `transcribe -m tinyasr-en-es-it-pt -l en recording.wav` | 31–41 MB |
 
 Run `transcribe models list` to see all 60 catalog models (4 Parakeet, 3 Qwen3-ASR, 12 Whisper, 2 Cohere, 38 TinyASR CPU packs covering 73 languages, and Silero VAD), or browse the [model catalog](https://transcribe-blood.chocology.dev/models/), [quick start](https://transcribe-blood.chocology.dev/quick-start/) and [CLI reference](https://transcribe-blood.chocology.dev/cli/).
 
-### Decoding in v0.4.0
+### Decoding in v0.4.1
 
 **Offline files** use parallel decoding by default with TinyASR on CPU, Parakeet TDT and F16 or Q8_0 Whisper on Apple Silicon. Whisper uses less padding for short files and detects the language once per recording. The file decoders split near pauses, skip steady noise and raise quiet voices.
 
@@ -104,8 +104,8 @@ Run `transcribe models list` to see all 60 catalog models (4 Parakeet, 3 Qwen3-A
 ### Manage models
 
 - `transcribe models list` shows sizes, download status and the cache directory.
-- `transcribe models pull qwen` downloads Qwen ahead of time and prints its path.
-- `transcribe models remove qwen` frees the space used by that cached model.
+- `transcribe models pull qwen3-asr-1.7b` downloads Qwen ahead of time and prints its path.
+- `transcribe models remove qwen3-asr-1.7b` frees the space used by that cached model.
 
 To skip downloads entirely, pass a [compatible model file](#supported-models) directly, e.g. `transcribe -m ./model.gguf recording.wav`. A TinyASR pack needs `silero-vad.gguf` in the same folder. An existing local file takes precedence over a model name.
 
@@ -122,16 +122,16 @@ sh install.sh --version 0.0.28 && rm install.sh
 export PATH="$HOME/.blood/bin:$PATH"
 
 # 2. Clone & build (on Windows: blood --frozen build asr.main --release -o transcribe.exe)
-git clone --branch v0.4.0 https://github.com/chocochu/transcribe.blood && cd transcribe.blood
+git clone --branch v0.4.1 https://github.com/chocochu/transcribe.blood && cd transcribe.blood
 blood pkg fetch
 blood --frozen build asr.main --release -o ./transcribe
 
 # 3a. macOS demo (convert MP3 to 16 kHz mono WAV with afconvert, run Parakeet on Metal)
 afconvert -f WAVE -d LEI16@16000 -c 1 site/public/voices/english.mp3 english.wav
-./transcribe -m parakeet english.wav
-./transcribe -m parakeet --live english.wav
+./transcribe -m parakeet-unified-en-0.6b english.wav
+./transcribe -m parakeet-unified-en-0.6b --live english.wav
 
-# 3b. Linux / Windows CPU demo (convert with ffmpeg, run TinyASR on CPU; Linux CUDA can also run -m parakeet)
+# 3b. Linux / Windows CPU demo (convert with ffmpeg, run TinyASR on CPU; Linux CUDA can also run -m parakeet-unified-en-0.6b)
 ffmpeg -i site/public/voices/english.mp3 -ar 16000 -ac 1 -c:a pcm_s16le english.wav
 ./transcribe -m tinyasr-en-es-it-pt -l en english.wav
 ```
@@ -263,8 +263,9 @@ TRANSCRIBE_LIBRARY="$lib" python3 app.py
 | --- | --- |
 | **Compiled apps** | Create `ln -s libtranscribe.dylib lib/libtranscribe.0.6.dylib` and match `@rpath/libtranscribe.0.6.dylib` ([switch & rollback guide](packaging/INSTALL.md#switch-an-existing-v060-app-and-roll-back)); static clients need rebuilding |
 | **Bindings tested** | [C & Python](bench/tools/compatibility/swap/README.md), [Swift, TypeScript & Rust](bench/tools/compatibility/bindings/README.md) |
-| **Backend & threading** | Metal on Apple Silicon or CUDA on Linux for GPU checkpoints. Silero VAD and TinyASR run on the CPU without a GPU (macOS, Linux, Windows). The C API uses a width of four for TinyASR. The [CLI and Blood sessions](native/tiny/README.md) use up to eight per layer. Parakeet's predictor uses available CPU threads. Batches run serially. Qwen rejects `TRANSCRIBE_KV_TYPE_F32`. |
-| **Streaming & timestamps** | Buffered C API streaming on Unified only; Parakeet token times, TinyASR word times, Whisper & Cohere segment times in C API |
+| **Backend & threading** | Metal on Apple Silicon or CUDA on Linux for GPU checkpoints. Silero VAD and TinyASR run on the CPU without a GPU (macOS, Linux, Windows). The C API uses a width of four for TinyASR files. [Live text, the CLI and Blood sessions](native/tiny/README.md) use up to eight per layer. Parakeet's predictor uses available CPU threads. Batches run serially. Qwen rejects `TRANSCRIBE_KV_TYPE_F32`. |
+| **Live text** | Parakeet Unified, Qwen and TinyASR through `transcribe_stream_*` ([how to show it in an app](docs/LIVE_TEXT.md)) |
+| **Timestamps** | Live Qwen and TinyASR text has none. For files: Parakeet token times, TinyASR word times, Whisper & Cohere segment times in C API |
 
 ## Embed in Blood
 
@@ -318,6 +319,7 @@ Run `python3 -B bench/results/medians.py` (with `--upgrade`, `--whispers`, `--fl
 | --- | --- |
 | [bench](bench/README.md) · [bench/cuda](bench/cuda/README.md) | How to run each benchmark & Linux NVIDIA CUDA setup, parity and compatibility |
 | [bench/results/README.md](bench/results/README.md) · [accuracy.md](bench/results/accuracy.md) | Dictation latency, file speed, 41,260-file public parity, silence & VAD |
+| [docs/LIVE_TEXT.md](docs/LIVE_TEXT.md) | Show live text in an app with the C library |
 | [docs/PLAN.md](docs/PLAN.md) · [docs/OPTIMIZATIONS.md](docs/OPTIMIZATIONS.md) | Architecture roadmap (following [llama.blood](https://github.com/Heman10x-NGU/llama.blood/tree/43d65dd4480de96d230c98014667d6a70b69ea11)) & 33-technique optimization catalog |
 | [latency/dictation](bench/tools/latency/dictation/README.md) · [parity/qwen](bench/tools/parity/qwen/README.md) · [parity/unified](bench/tools/parity/unified/README.md) | Qwen verified preview reuse, Qwen3-ASR & Parakeet Unified benchmarks |
 | [parity/tdt](bench/tools/parity/tdt/README.md) · [parity/whisper](bench/tools/parity/whisper/README.md) | Parakeet TDT v3 token timing & Whisper multi-window decoding |

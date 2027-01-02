@@ -1,4 +1,4 @@
-# Install transcribe.blood 0.4.0
+# Install transcribe.blood 0.4.1
 
 Run speech recognition locally on:
 
@@ -23,7 +23,7 @@ The script installs `~/.local/bin/transcribe` without sudo or changes to your sh
 Use `--version` to pin a release or `--prefix` to choose an absolute install path. This example installs `$HOME/tools/bin/transcribe`.
 
 ```sh
-curl -fsSL https://transcribe-blood.chocology.dev/install.sh | sh -s -- --version 0.4.0 --prefix "$HOME/tools"
+curl -fsSL https://transcribe-blood.chocology.dev/install.sh | sh -s -- --version 0.4.1 --prefix "$HOME/tools"
 ```
 
 To uninstall, remove `~/.local/bin/transcribe` and `~/.local/share/doc/transcribe-blood` under the default prefix. [Cached models](#manage-downloaded-models) are separate.
@@ -36,7 +36,7 @@ brew install chocochu/tap/transcribe-blood
 
 **Windows**
 
-Download the [0.4.0 CLI ZIP](https://github.com/chocochu/transcribe.blood/releases/download/v0.4.0/transcribe-blood-0.4.0-x86_64-windows.zip) or install with [Scoop](https://scoop.sh/).
+Download the [0.4.1 CLI ZIP](https://github.com/chocochu/transcribe.blood/releases/download/v0.4.1/transcribe-blood-0.4.1-x86_64-windows.zip) or install with [Scoop](https://scoop.sh/).
 
 ```powershell
 scoop bucket add transcribe-blood https://github.com/chocochu/transcribe.blood
@@ -47,7 +47,7 @@ Transcribe a recording:
 
 ```sh
 # Apple Silicon Mac or Linux with an NVIDIA GPU (compute capability 7.5+)
-transcribe -m parakeet recording.wav
+transcribe -m parakeet-unified-en-0.6b recording.wav
 
 # CPU-only Linux or Windows (no GPU required)
 transcribe -m tinyasr-en-es-it-pt -l en recording.wav
@@ -109,31 +109,31 @@ Choose one command for your recording. On first use, the CLI downloads the selec
 
 | Speech | Command | Backend | Download |
 | --- | --- | --- | ---: |
-| English (files + live) | `transcribe -m parakeet recording.wav` | Metal / CUDA | 731 MB |
-| English (TDT v2) | `transcribe -m parakeet-tdt-v2 recording.wav` | Metal / CUDA | 730 MB |
+| English (files + live) | `transcribe -m parakeet-unified-en-0.6b recording.wav` | Metal / CUDA | 731 MB |
+| English (TDT v2) | `transcribe -m parakeet-tdt-0.6b-v2 recording.wav` | Metal / CUDA | 730 MB |
 | 25 European languages | `transcribe -m parakeet-ultra recording.wav` | Metal / CUDA | 740 MB |
-| 25 European languages (TDT v3) | `transcribe -m parakeet-tdt recording.wav` | Metal / CUDA | 740 MB |
-| Multilingual, automatic language detection | `transcribe -m qwen recording.wav` | Metal / CUDA | 2.19 GB |
-| Multilingual, smaller Qwen (0.6B) | `transcribe -m qwen-06b recording.wav` | Metal / CUDA | 850 MB |
-| Cantonese and English, Koelony HK v2.1 | `transcribe -m qwen-hk -l yue recording.wav` | Metal / CUDA | 2.19 GB |
-| Whisper (`tiny`–`large-v3-turbo` + `-en`) | `transcribe -m whisper-base-en recording.wav` | Metal / CUDA | 46 MB–1.67 GB |
-| 14 languages, fast | `transcribe -m cohere-nano recording.wav` | Metal / CUDA | 528 MB |
-| 14 languages | `transcribe -m cohere recording.wav` | Metal / CUDA | 2.35 GB |
+| 25 European languages (TDT v3) | `transcribe -m parakeet-tdt-0.6b-v3 recording.wav` | Metal / CUDA | 740 MB |
+| Multilingual, automatic language detection | `transcribe -m qwen3-asr-1.7b recording.wav` | Metal / CUDA | 2.19 GB |
+| Multilingual, smaller Qwen (0.6B) | `transcribe -m qwen3-asr-0.6b recording.wav` | Metal / CUDA | 850 MB |
+| Cantonese and English, Koelony HK v2.1 | `transcribe -m qwen3-asr-1.7b-cantonese-hk -l yue recording.wav` | Metal / CUDA | 2.19 GB |
+| Whisper (`tiny`–`large-v3-turbo` + `.en`) | `transcribe -m whisper-base.en recording.wav` | Metal / CUDA | 46 MB–1.67 GB |
+| 14 languages, fast | `transcribe -m cohere-transcribe-2.0-nano recording.wav` | Metal / CUDA | 528 MB |
+| 14 languages | `transcribe -m cohere-transcribe-2.0 recording.wav` | Metal / CUDA | 2.35 GB |
 | CPU-only (38 TinyASR language packs) | `transcribe -m tinyasr-en-es-it-pt -l en recording.wav` | CPU | 31–41 MB |
 
 Run `transcribe models list` to see all 60 catalog names (including all 12 Whisper variants and all 38 TinyASR CPU packs).
 
 Add `--live` to replay the file at speaking speed with Parakeet Unified, Qwen or TinyASR. Replaceable previews go to stderr and the final transcript goes to stdout. Silence can produce text.
 
-Version 0.4.0 enables faster decoding for eligible files and TinyASR dictation. Words and punctuation can change. For the previous behavior, add `--parity` to a file command or use `--live --parity` with TinyASR.
+Since version 0.4.0, the CLI uses faster decoding for eligible files and TinyASR dictation. Words and punctuation can change. For the previous behavior, add `--parity` to a file command or use `--live --parity` with TinyASR.
 
 To use your own GGUF without a download, run `transcribe -m ./model.gguf recording.wav`.
 
 ### Manage downloaded models
 
 - `transcribe models list` shows sizes, download status and the cache directory.
-- `transcribe models pull qwen` (or `silero-vad`, etc.) downloads a model ahead of time and prints its path.
-- `transcribe models remove qwen` frees the space used by that cached model.
+- `transcribe models pull qwen3-asr-1.7b` (or `silero-vad-v6.2`, etc.) downloads a model ahead of time and prints its path.
+- `transcribe models remove qwen3-asr-1.7b` frees the space used by that cached model.
 
 The model cache is separate from the archive:
 

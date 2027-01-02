@@ -2,9 +2,9 @@
 
 ## Ship a version
 
-1. Open a PR from a version branch such as `0.4.0` in this repository to `main`. Use `MAJOR.MINOR.PATCH` without a `v`. The [release workflow](../.github/workflows/release.yml) checks [release notes](../RELEASE_NOTES.md), [install instructions](INSTALL.md), the [README](../README.md), the [site version](../site/pages/main.blood) and [site downloads](../site/content/install.md). Leave [Scoop](../bucket/transcribe-blood.json) at the last published version.
+1. Open a PR from a version branch such as `0.4.1` in this repository to `main`. Use `MAJOR.MINOR.PATCH` without a `v`. The [release workflow](../.github/workflows/release.yml) checks [release notes](../RELEASE_NOTES.md), [install instructions](INSTALL.md), the [README](../README.md), the [site version](../site/pages/main.blood) and [site downloads](../site/content/install.md). Leave [Scoop](../bucket/transcribe-blood.json) at the last published version.
 2. Wait for **Verify release candidate** and CI. GitHub-hosted runners test the site and all three platforms. Download `release-candidate` from Actions to inspect the archives, checksums, changelog and package manifests. PR builds have no signing or publishing credentials.
-3. **Merge to release.** GitHub rebuilds Linux and Windows from the merged commit. The private Mac runner builds the same commit, signs the standalone macOS CLI and waits for Apple to accept it. GitHub verifies the Mac package, recalculates the checksums, tags that commit (`v0.4.0`) and publishes the GitHub release as latest. The SDK and full archives retain their reproducible binaries.
+3. **Merge to release.** GitHub rebuilds Linux and Windows from the merged commit. The private Mac runner builds the same commit, signs the standalone macOS CLI and waits for Apple to accept it. GitHub verifies the Mac package, recalculates the checksums, tags that commit (`v0.4.1`) and publishes the GitHub release as latest. The SDK and full archives retain their reproducible binaries.
 4. Actions downloads the published `SHA256SUMS`, verifies its digest and updates the [Homebrew formula](https://github.com/chocochu/homebrew-tap) and Scoop in that order. The Scoop commit on `main` lets [Vercel deploy the site](../site/README.md#deployment) with working download links.
 
 ## One-time setup
@@ -50,7 +50,7 @@ rc=$(mktemp -d "$PWD/.native/rc.XXXXXXXX")
 mkdir "$rc/bin"
 BLOOD_CPU=generic MACOSX_DEPLOYMENT_TARGET=15.0 blood --frozen build asr.main --release --offline -o "$rc/bin/transcribe"
 BLOOD_CPU=generic MACOSX_DEPLOYMENT_TARGET=15.0 TRANSCRIBE_ABI_TESTS=1 bash abi/build.sh "$rc/bin/libtranscribe.dylib"
-BLOOD_CPU=generic python3 -B packaging/package.py --release-tag v0.4.0 "$rc/bin" "$rc/dist"
+BLOOD_CPU=generic python3 -B packaging/package.py --release-tag v0.4.1 "$rc/bin" "$rc/dist"
 BLOOD_CPU=generic bash packaging/test.sh "$rc/bin" --verify-source
 ```
 
@@ -63,7 +63,7 @@ mkdir -p .native/bin
 BLOOD_CPU=generic blood --frozen build asr.main --release --offline -o .native/bin/transcribe
 BLOOD_CPU=generic TRANSCRIBE_ABI_TESTS=1 python3 -B abi/build.py .native/bin/libtranscribe.so
 BLOOD_CPU=generic bash packaging/test.sh .native/bin --verify-source
-BLOOD_CPU=generic python3 -B packaging/package.py --release-tag v0.4.0 .native/bin .native/dist-linux
+BLOOD_CPU=generic python3 -B packaging/package.py --release-tag v0.4.1 .native/bin .native/dist-linux
 ```
 
 ### Windows (`x86_64`, Git Bash)
@@ -72,7 +72,7 @@ BLOOD_CPU=generic python3 -B packaging/package.py --release-tag v0.4.0 .native/b
 mkdir -p .native/bin
 BLOOD_CPU=generic blood --frozen build asr.main --release --offline -o .native/bin/transcribe.exe
 BLOOD_CPU=generic TRANSCRIBE_ABI_TESTS=1 python -B abi/build.py .native/bin/transcribe.dll
-BLOOD_CPU=generic python -B packaging/package.py --release-tag v0.4.0 .native/bin .native/dist-windows
+BLOOD_CPU=generic python -B packaging/package.py --release-tag v0.4.1 .native/bin .native/dist-windows
 ```
 
 ## What verification covers

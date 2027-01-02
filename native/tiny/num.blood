@@ -2,8 +2,8 @@
 //! made of them. Each lane does the same steps as the scalar form, so both give the same bits.
 namespace tiny.num
 
-const LOG2_E: f32 = 1.4426950408889634
-const LN_2: f32 = 0.6931471805599453
+priv const LOG2_E: f32 = 1.4426950408889634
+priv const LN_2: f32 = 0.6931471805599453
 /// 1.5 * 2^23: adding it leaves a small number's nearest integer in the low bits.
 pub const MAGIC: f32 = 12582912.0
 
@@ -32,7 +32,7 @@ pub fn mad8(a: simd<f32, 8>, x: simd<f32, 8>, y: simd<f32, 8>) -> simd<f32, 8> {
 
 /// The polynomial of these coefficients, the constant one first.
 @inline(always)
-fn poly8(x: simd<f32, 8>, c: [f32; 8]) -> simd<f32, 8> {
+priv fn poly8(x: simd<f32, 8>, c: [f32; 8]) -> simd<f32, 8> {
     let p = all8(c[7])
     for i in 1..8 { p = mad8(all8(c[7 - i]), p, x) }
     p
@@ -94,7 +94,6 @@ pub fn softplus8(x: simd<f32, 8>) -> simd<f32, 8> {
 
 pub fn exp(x: f32) -> f32 { exp8(all8(x)).lane(0) }
 pub fn sigmoid(x: f32) -> f32 { sigmoid8(all8(x)).lane(0) }
-pub fn tanh(x: f32) -> f32 { tanh8(all8(x)).lane(0) }
 
 /// Every value of `x` through `f`, eight at a time (the last ones padded with zeros).
 @inline(always)
@@ -210,23 +209,6 @@ pub fn axpy1(mut y: [f32], a: f32, x: [f32]) {
         y[i] = std.f32.fma(a, x[i], y[i])
         i += 1
     }
-}
-
-/// The sum of x y.
-@inline(never)
-pub fn dot(x: [f32], y: [f32]) -> f32 {
-    let n = std.num.min(x.len(), y.len())
-    let a = all8(0.0)
-    let b = all8(0.0)
-    let i: u64 = 0
-    while i + 16 <= n {
-        a = mad8(a, std.simd.f32x8.load_slice(x, i), std.simd.f32x8.load_slice(y, i))
-        b = mad8(b, std.simd.f32x8.load_slice(x, i + 8), std.simd.f32x8.load_slice(y, i + 8))
-        i += 16
-    }
-    let s = (a + b).reduce_add()
-    for j in i..n { s += x[j] * y[j] }
-    s
 }
 
 /// The largest value (the lowest float for nothing).

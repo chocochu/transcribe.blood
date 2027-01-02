@@ -3,15 +3,15 @@
 namespace tiny.linear
 
 /// Outputs a panel holds side by side.
-const NR: u64 = 16
+priv const NR: u64 = 16
 /// Rows of activations turned into integers at a time.
-const BLOCK: u64 = 32
+priv const BLOCK: u64 = 32
 
 /// Float weights in panels of 16 outputs, one input after the other.
 pub struct Packed {
     pub n: u64
     pub k: u64
-    data: Vec<f32>
+    priv data: Vec<f32>
 }
 
 /// `b` holds n rows of k weights: row j makes output j.
@@ -39,13 +39,13 @@ pub fn Packed.from_cols_at(b: [f32], step: u64, from: u64, k: u64, n: u64) -> Pa
 }
 
 @inline(always)
-fn at8(x: [f32], i: u64) -> simd<f32, 8> { std.simd.f32x8.load_slice(x, i) }
+priv fn at8(x: [f32], i: u64) -> simd<f32, 8> { std.simd.f32x8.load_slice(x, i) }
 
 @inline(always)
-fn all8(x: f32) -> simd<f32, 8> { std.simd.f32x8.splat(x) }
+priv fn all8(x: f32) -> simd<f32, 8> { std.simd.f32x8.splat(x) }
 
 /// Four rows of `a` times one panel; `o` gets 4 x 16 values. @inline(never)
-fn tile4(a: [f32], k: u64, panel: [f32], init: [f32], mut o: [f32]) {
+priv fn tile4(a: [f32], k: u64, panel: [f32], init: [f32], mut o: [f32]) {
     let r0 = a[0..k]
     let r1 = a[k..2 * k]
     let r2 = a[2 * k..3 * k]
@@ -86,7 +86,7 @@ fn tile4(a: [f32], k: u64, panel: [f32], init: [f32], mut o: [f32]) {
 }
 
 @inline(never)
-fn tile1(a: [f32], k: u64, panel: [f32], init: [f32], mut o: [f32]) {
+priv fn tile1(a: [f32], k: u64, panel: [f32], init: [f32], mut o: [f32]) {
     let r0 = a[0..k]
     let w = panel[0..k * 16]
     let a0 = at8(init, 0)
@@ -102,14 +102,14 @@ fn tile1(a: [f32], k: u64, panel: [f32], init: [f32], mut o: [f32]) {
 
 /// The bias of a panel's 16 outputs (zeros where there is none).
 @inline(always)
-fn start(bias: [f32], j0: u64, cols: u64, mut init: [f32]) {
+priv fn start(bias: [f32], j0: u64, cols: u64, mut init: [f32]) {
     init.fill(0.0)
     if bias.len() > 0 { for c in 0..cols { init[c] = bias[j0 + c] } }
 }
 
 /// Copies `rows` rows of a 16 wide tile to columns j0.. of `out` (rows of n).
 @inline(always)
-fn place(t: [f32], rows: u64, cols: u64, mut out: [f32], i: u64, j0: u64, n: u64) {
+priv fn place(t: [f32], rows: u64, cols: u64, mut out: [f32], i: u64, j0: u64, n: u64) {
     for r in 0..rows {
         if cols == 16 {
             at8(t, r * 16).store_slice(mut out, (i + r) * n + j0)
@@ -121,7 +121,7 @@ fn place(t: [f32], rows: u64, cols: u64, mut out: [f32], i: u64, j0: u64, n: u64
 }
 
 /// Rows of `a` times one panel.
-fn panel_rows(a: [f32], m: u64, k: u64, panel: [f32], init: [f32], mut out: [f32], j0: u64, cols: u64, n: u64) {
+priv fn panel_rows(a: [f32], m: u64, k: u64, panel: [f32], init: [f32], mut out: [f32], j0: u64, cols: u64, n: u64) {
     let t: [f32; 64] = [0.0f32; 64]
     let i: u64 = 0
     while i + 4 <= m {
@@ -167,16 +167,16 @@ pub fn Packed.times(b: Packed, a: [f32], m: u64, bias: [f32]) -> Vec<f32> {
 pub struct Quant {
     pub n: u64
     pub k: u64
-    group: u64
-    small: bool
-    w: Vec<u8>
-    s: Vec<f32>
+    priv group: u64
+    priv small: bool
+    priv w: Vec<u8>
+    priv s: Vec<f32>
 }
 
 /// Which weight of a group is byte `c` of its word `w`. Activations are packed eight floats at a
 /// time, so inside each whole run of 32 the bytes of a word are 8 apart.
 @inline(always)
-fn place_of(w: u64, c: u64, group: u64) -> u64 {
+priv fn place_of(w: u64, c: u64, group: u64) -> u64 {
     let b = w / 8 * 32
     if b + 32 <= group { b + c * 8 + w % 8 } else { w * 4 + c }
 }
@@ -237,7 +237,7 @@ pub fn Quant.from_rows(n: u64, k: u64, group: u64, small: bool, rows: [u8], scal
 
 /// 16 bytes of `x`, those 4 apart side by side, to four steps of `w`.
 @inline(always)
-fn turn16(x: [u8], at: u64, mut w: [u8], to: u64) {
+priv fn turn16(x: [u8], at: u64, mut w: [u8], to: u64) {
     let by4 = std.simd.u8x16.from_array([0u8, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14, 3, 7, 11, 15])
     let t: [u8; 16] = [0u8; 16]
     std.simd.u8x16.swizzle(std.simd.u8x16.load(x, at), by4).store(mut t, 0)
@@ -246,7 +246,7 @@ fn turn16(x: [u8], at: u64, mut w: [u8], to: u64) {
 
 /// 32 bytes, those 8 apart side by side, plus 128, to eight steps.
 @inline(always)
-fn turn32(x: [u8], at: u64, mut w: [u8], to: u64) {
+priv fn turn32(x: [u8], at: u64, mut w: [u8], to: u64) {
     let by8 = std.simd.u8x16.from_array([0u8, 8, 1, 9, 2, 10, 3, 11, 4, 12, 5, 13, 6, 14, 7, 15])
     let more = std.simd.u8x16.splat(128)
     let a: [u8; 16] = [0u8; 16]
@@ -257,14 +257,14 @@ fn turn32(x: [u8], at: u64, mut w: [u8], to: u64) {
 }
 
 /// Rows of activations as bytes in -127..=127, four to a word, with each group's scale and sum.
-struct Act {
+priv struct Act {
     q: Vec<i32>
     s: Vec<f32>
     sum: Vec<i32>
 }
 
 /// Bytes from floats, by the largest value of each group: row j starts at x[j * step + from].
-fn Quant.from_floats(x: [f32], step: u64, from: u64, n: u64, k: u64, group: u64) -> Quant {
+priv fn Quant.from_floats(x: [f32], step: u64, from: u64, n: u64, k: u64, group: u64) -> Quant {
     let ng = k / group
     let np = (n + NR - 1) / NR
     let w = Vec.filled<u8>(np * k * NR, 0x80)
@@ -285,7 +285,7 @@ fn Quant.from_floats(x: [f32], step: u64, from: u64, n: u64, k: u64, group: u64)
 }
 
 /// From this many frames on, attention is computed with integers.
-const LONG: u64 = 128
+priv const LONG: u64 = 128
 
 /// Queries (t x d) times keys, of which key j starts at keys[j * step + from]: t x t.
 pub fn scores(q: [f32], keys: [f32], step: u64, from: u64, t: u64, d: u64, mut out: [f32]) {
@@ -310,7 +310,7 @@ pub fn mixed(att: [f32], v: [f32], step: u64, from: u64, t: u64, d: u64, mut out
 /// Eight floats times `inv`, rounded to the nearest integer, halves away from zero.
 @inline(always)
 @overflow(wrap)
-fn round8(x: simd<f32, 8>, inv: simd<f32, 8>) -> simd<i32, 8> {
+priv fn round8(x: simd<f32, 8>, inv: simd<f32, 8>) -> simd<i32, 8> {
     let r = tiny.num.bits8(x * inv)
     let y = tiny.num.floats8(r & std.simd.i32x8.splat(0x7fff_ffff)) + all8(0.5)
     let n = (y + all8(tiny.num.MAGIC)) - all8(tiny.num.MAGIC)
@@ -323,7 +323,7 @@ fn round8(x: simd<f32, 8>, inv: simd<f32, 8>) -> simd<i32, 8> {
 /// The activations of one group.
 @inline(always)
 @overflow(wrap)
-fn pack_group(x: [f32], mut q: [i32]) -> (f32, i32) {
+priv fn pack_group(x: [f32], mut q: [i32]) -> (f32, i32) {
     let g = x.len()
     let mx = all8(0.0)
     let i: u64 = 0
@@ -361,11 +361,11 @@ fn pack_group(x: [f32], mut q: [i32]) -> (f32, i32) {
 }
 
 /// The largest activation of 16 bits: 127 * 255 + 127, two digits of base 255.
-const WIDEST: f32 = 32512.0
+priv const WIDEST: f32 = 32512.0
 
 /// The high and the low digit of eight activations.
 @inline(always)
-fn digits(x: simd<f32, 8>, inv: simd<f32, 8>) -> (simd<i32, 8>, simd<i32, 8>) {
+priv fn digits(x: simd<f32, 8>, inv: simd<f32, 8>) -> (simd<i32, 8>, simd<i32, 8>) {
     let v = x * inv
     let hi = round8(v, all8(1.0 / 255.0))
     let rest = tiny.num.mad8(v, all8(-255.0), hi.to_f32())
@@ -375,7 +375,7 @@ fn digits(x: simd<f32, 8>, inv: simd<f32, 8>) -> (simd<i32, 8>, simd<i32, 8>) {
 /// The bytes of 32 activations in the order of `place_of`.
 @inline(always)
 @overflow(wrap)
-fn words(c0: simd<i32, 8>, c1: simd<i32, 8>, c2: simd<i32, 8>, c3: simd<i32, 8>) -> simd<i32, 8> {
+priv fn words(c0: simd<i32, 8>, c1: simd<i32, 8>, c2: simd<i32, 8>, c3: simd<i32, 8>) -> simd<i32, 8> {
     let low = std.simd.i32x8.splat(255)
     (c0 & low) | ((c1 & low) << std.simd.i32x8.splat(8)) | ((c2 & low) << std.simd.i32x8.splat(16)) | (c3 << std.simd.i32x8.splat(24))
 }
@@ -383,7 +383,7 @@ fn words(c0: simd<i32, 8>, c1: simd<i32, 8>, c2: simd<i32, 8>, c3: simd<i32, 8>)
 /// As `pack_group`, to 16 bits: x is about (255 hi + lo) times the result.
 @inline(always)
 @overflow(wrap)
-fn pack_wide(x: [f32], mut hi: [i32], mut lo: [i32]) -> f32 {
+priv fn pack_wide(x: [f32], mut hi: [i32], mut lo: [i32]) -> f32 {
     let g = x.len()
     let most = tiny.num.widest(x)
     let v = all8(if most > 0.0 { WIDEST / most } else { 0.0 })
@@ -413,7 +413,7 @@ fn pack_wide(x: [f32], mut hi: [i32], mut lo: [i32]) -> f32 {
 
 /// `fill` with 16 bits: row r becomes the rows 2r (high digits) and 2r + 1 (low). For byte weights
 /// only, which need no sums.
-fn Act.fill_wide(mut act: Act, a: [f32], m: u64, k: u64, g: u64) {
+priv fn Act.fill_wide(mut act: Act, a: [f32], m: u64, k: u64, g: u64) {
     let ng = k / g
     let hi = Vec.filled<i32>(g / 4, 0)
     for r in 0..m {
@@ -429,7 +429,7 @@ fn Act.fill_wide(mut act: Act, a: [f32], m: u64, k: u64, g: u64) {
 }
 
 @inline(never)
-fn Act.fill(mut act: Act, a: [f32], m: u64, k: u64, g: u64) {
+priv fn Act.fill(mut act: Act, a: [f32], m: u64, k: u64, g: u64) {
     let ng = k / g
     for r in 0..m {
         for c in 0..ng {
@@ -443,7 +443,7 @@ fn Act.fill(mut act: Act, a: [f32], m: u64, k: u64, g: u64) {
 
 /// The four bytes of word `i` of `u`, in each of 4 lanes: SDOT takes them straight from `u`.
 @inline(always)
-fn lane4(u: simd<i32, 4>, i: u64) -> simd<i8, 16> {
+priv fn lane4(u: simd<i32, 4>, i: u64) -> simd<i8, 16> {
     let tmp: [u8; 16] = [0u8; 16]
     std.simd.i32x4.splat(std.simd.i32x4.lane(u, i)).store(mut tmp, 0)
     std.simd.i8x16.load(tmp, 0)
@@ -451,19 +451,19 @@ fn lane4(u: simd<i32, 4>, i: u64) -> simd<i8, 16> {
 
 /// Sixteen weights of 4 bits, or bytes back in their signed form, by one word of activations each.
 @inline(always)
-fn add_nibbles(sum: simd<i32, 4>, x: simd<i8, 16>, u: simd<i32, 4>, at: u64) -> simd<i32, 4> {
+priv fn add_nibbles(sum: simd<i32, 4>, x: simd<i8, 16>, u: simd<i32, 4>, at: u64) -> simd<i32, 4> {
     let mask = std.simd.i8x16.splat(15)
     let lows = std.simd.i8x16.sdot(sum, x & mask, lane4(u, at))
     std.simd.i8x16.sdot(lows, (x >> std.simd.i8x16.splat(4)) & mask, lane4(u, at + 1))
 }
 
 @inline(always)
-fn add_bytes(sum: simd<i32, 4>, x: simd<i8, 16>, u: simd<i32, 4>, at: u64) -> simd<i32, 4> {
+priv fn add_bytes(sum: simd<i32, 4>, x: simd<i8, 16>, u: simd<i32, 4>, at: u64) -> simd<i32, 4> {
     std.simd.i8x16.sdot(sum, x ^ std.simd.i8x16.splat(-128), lane4(u, at))
 }
 
 @inline(always)
-fn both(a: simd<i32, 4>, b: simd<i32, 4>) -> simd<i32, 8> {
+priv fn both(a: simd<i32, 4>, b: simd<i32, 4>) -> simd<i32, 8> {
     let tmp: [u8; 32] = [0u8; 32]
     a.store(mut tmp, 0)
     b.store(mut tmp, 16)
@@ -474,7 +474,7 @@ fn both(a: simd<i32, 4>, b: simd<i32, 4>) -> simd<i32, 8> {
 /// still hold the 8 added to each.
 @inline(always)
 @overflow(wrap)
-fn dots(w: [u8], q0: [i32], q1: [i32], q2: [i32], q3: [i32], small: bool) -> [simd<i32, 8>; 8] {
+priv fn dots(w: [u8], q0: [i32], q1: [i32], q2: [i32], q3: [i32], small: bool) -> [simd<i32, 8>; 8] {
     let n = q0.len() / 4
     let v = w[0..n * if small { 128 } else { 256 }]
     let r0 = q0[0..n * 4]
@@ -559,7 +559,7 @@ fn dots(w: [u8], q0: [i32], q1: [i32], q2: [i32], q3: [i32], small: bool) -> [si
 /// The same for one row and four panels, `step` bytes apart: two results a panel.
 @inline(always)
 @overflow(wrap)
-fn dots4(w: [u8], step: u64, q: [i32], small: bool) -> [simd<i32, 8>; 8] {
+priv fn dots4(w: [u8], step: u64, q: [i32], small: bool) -> [simd<i32, 8>; 8] {
     let n = q.len() / 4
     let r0 = q[0..n * 4]
     let w0 = w[0 * step..0 * step + n * if small { 128 } else { 256 }]
@@ -633,7 +633,7 @@ fn dots4(w: [u8], step: u64, q: [i32], small: bool) -> [simd<i32, 8>; 8] {
 /// f + (d - off) as floats * sa * sw, for 8 outputs.
 @inline(always)
 @overflow(wrap)
-fn step8(f: simd<f32, 8>, d: simd<i32, 8>, off: i32, sa: f32, sw: simd<f32, 8>) -> simd<f32, 8> {
+priv fn step8(f: simd<f32, 8>, d: simd<i32, 8>, off: i32, sa: f32, sw: simd<f32, 8>) -> simd<f32, 8> {
     let v = (d - std.simd.i32x8.splat(off)).to_f32()
     tiny.num.mad8(f, v, all8(sa) * sw)
 }
@@ -641,7 +641,7 @@ fn step8(f: simd<f32, 8>, d: simd<i32, 8>, off: i32, sa: f32, sw: simd<f32, 8>) 
 /// Four rows x one panel into `t` (4 x 16 values, no bias yet). `r`: the four rows' places in `act`.
 @inline(never)
 @overflow(wrap)
-fn Quant.tile(b: Quant, act: Act, r: [u64; 4], jp: u64, mut t: [f32]) {
+priv fn Quant.tile(b: Quant, act: Act, r: [u64; 4], jp: u64, mut t: [f32]) {
     let k = b.k
     let g = b.group
     let ng = k / g
@@ -702,7 +702,7 @@ fn Quant.tile(b: Quant, act: Act, r: [u64; 4], jp: u64, mut t: [f32]) {
 /// Row `r` of `act` x the four panels from `jp` on, into `t`.
 @inline(never)
 @overflow(wrap)
-fn Quant.across(b: Quant, act: Act, r: u64, jp: u64, mut t: [f32]) {
+priv fn Quant.across(b: Quant, act: Act, r: u64, jp: u64, mut t: [f32]) {
     let pb = b.k / (if b.small { 8 } else { 4 }) * 64
     let ps = b.k / b.group * NR
     let panels = b.w[jp * pb..(jp + 4) * pb]
@@ -737,7 +737,7 @@ pub fn Quant.run_wide(b: Quant, a: [f32], m: u64, bias: [f32], mut out: [f32]) {
 }
 
 /// `m` counts rows of integers: with `wide`, `a` has half as many.
-fn Quant.product(b: Quant, a: [f32], m: u64, wide: bool, bias: [f32], mut out: [f32]) {
+priv fn Quant.product(b: Quant, a: [f32], m: u64, wide: bool, bias: [f32], mut out: [f32]) {
     let n = b.n
     let k = b.k
     let np = (n + NR - 1) / NR
@@ -789,7 +789,7 @@ fn Quant.product(b: Quant, a: [f32], m: u64, wide: bool, bias: [f32], mut out: [
 
 /// t += init, for 16 outputs.
 @inline(always)
-fn shifted(mut t: [f32], init: [f32]) {
+priv fn shifted(mut t: [f32], init: [f32]) {
     (at8(t, 0) + at8(init, 0)).store_slice(mut t, 0)
     (at8(t, 8) + at8(init, 8)).store_slice(mut t, 8)
 }

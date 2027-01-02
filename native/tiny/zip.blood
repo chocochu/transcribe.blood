@@ -4,12 +4,12 @@
 namespace tiny.zip
 
 /// Three blocks: rows spread at once, then an output layer.
-struct FeedForward {
+priv struct FeedForward {
     inp: tiny.linear.Linear,
     out: tiny.linear.Linear,
 }
 
-struct Attention {
+priv struct Attention {
     inp: tiny.linear.Linear,
     pos: tiny.linear.Linear,
     heads: u64,
@@ -18,20 +18,20 @@ struct Attention {
     pd: u64,
 }
 
-struct SelfAttn {
+priv struct SelfAttn {
     inp: tiny.linear.Linear,
     out: tiny.linear.Linear,
     heads: u64,
 }
 
-struct Nonlin {
+priv struct Nonlin {
     inp: tiny.linear.Linear,
     out: tiny.linear.Linear,
     hid: u64,
 }
 
 /// Weights go tap by tap, a row of `dim` channels each.
-struct Conv {
+priv struct Conv {
     inp: tiny.linear.Linear,
     causal_w: Vec<f32>,
     causal_b: Vec<f32>,
@@ -45,11 +45,11 @@ struct Conv {
 }
 
 pub struct BiasNorm {
-    bias: Vec<f32>,
-    scale: f32,
+    priv bias: Vec<f32>,
+    priv scale: f32,
 }
 
-struct Layer {
+priv struct Layer {
     attn: Attention,
     ff1: FeedForward,
     ff2: FeedForward,
@@ -64,7 +64,7 @@ struct Layer {
     bypass_mid: Vec<f32>,
 }
 
-struct Stack {
+priv struct Stack {
     layers: Vec<Layer>,
     dim: u64,
     /// How many frames it sees as one, and how much each counts.
@@ -75,29 +75,29 @@ struct Stack {
 
 /// The convolutions in front (of the Zapformer too): images of time x 80 bands, channels last.
 pub struct Embed {
-    c0: tiny.linear.Linear,
-    c1: tiny.linear.Linear,
-    c2: tiny.linear.Linear,
-    dw_w: Vec<f32>,
-    dw_b: Vec<f32>,
-    pw1: tiny.linear.Linear,
-    pw2: tiny.linear.Linear,
-    out: tiny.linear.Linear,
+    priv c0: tiny.linear.Linear,
+    priv c1: tiny.linear.Linear,
+    priv c2: tiny.linear.Linear,
+    priv dw_w: Vec<f32>,
+    priv dw_b: Vec<f32>,
+    priv pw1: tiny.linear.Linear,
+    priv pw2: tiny.linear.Linear,
+    priv out: tiny.linear.Linear,
     /// The curve after each product: swash (Zapformer), or swoosh.
-    swash: bool,
+    priv swash: bool,
 }
 
 pub struct Zip {
-    embed: Embed,
-    embed_norm: BiasNorm,
-    stacks: Vec<Stack>,
-    out_down: Vec<f32>,
-    pos_dim: u64,
+    priv embed: Embed,
+    priv embed_norm: BiasNorm,
+    priv stacks: Vec<Stack>,
+    priv out_down: Vec<f32>,
+    priv pos_dim: u64,
 }
 
 /// Bands left after the convolutions, and channels.
-const FW: u64 = 19
-const C3: u64 = 128
+priv const FW: u64 = 19
+priv const C3: u64 = 128
 
 // ---- the pieces
 
@@ -107,7 +107,7 @@ pub fn BiasNorm.apply(b: BiasNorm, mut x: [f32]) {
     for r in 0..x.len() / d { norm_row(b.bias, b.scale, mut x[r * d..(r + 1) * d]) }
 }
 
-fn norm_row(all: [f32], scale: f32, mut row: [f32]) {
+priv fn norm_row(all: [f32], scale: f32, mut row: [f32]) {
     let d = row.len()
     let bias = all[0..d]
     let ms: f32 = 0.0
@@ -124,7 +124,7 @@ pub fn bypass(orig: [f32], mut x: [f32], scale: [f32]) {
     for r in 0..x.len() / d { bypass_row(orig[r * d..(r + 1) * d], mut x[r * d..(r + 1) * d], scale) }
 }
 
-fn bypass_row(o: [f32], mut row: [f32], scale: [f32]) {
+priv fn bypass_row(o: [f32], mut row: [f32], scale: [f32]) {
     let d = scale.len()
     let c: u64 = 0
     while c + 8 <= d {
@@ -139,7 +139,7 @@ fn bypass_row(o: [f32], mut row: [f32], scale: [f32]) {
 }
 
 /// The encoding of relative position v.
-fn rel_pe(v: f32, mut out: [f32]) {
+priv fn rel_pe(v: f32, mut out: [f32]) {
     let dim = out.len()
     let cl = dim.to_f32().sqrt()
     let xc = cl * (if v < 0.0 { -1.0 } else { 1.0 }) * (tiny.num.log(v.abs() + cl) - tiny.num.log(cl))
@@ -187,7 +187,7 @@ pub fn taps(mut out: [f32], weights: [f32], rows: [f32], n: u64) {
 }
 
 /// The step that ends every block: rows of `h` through `l`, added to x.
-fn add_through(mut x: [f32], t: u64, h: [f32], l: tiny.linear.Linear) needs { std.tasks.Tasks } {
+priv fn add_through(mut x: [f32], t: u64, h: [f32], l: tiny.linear.Linear) needs { std.tasks.Tasks } {
     let d = x.len() / t
     let k = l.k()
     let b = tiny.par.block(t, t * k * d)
@@ -197,7 +197,7 @@ fn add_through(mut x: [f32], t: u64, h: [f32], l: tiny.linear.Linear) needs { st
     } })
 }
 
-fn FeedForward.add_to(f: FeedForward, mut x: [f32], t: u64) needs { std.tasks.Tasks } {
+priv fn FeedForward.add_to(f: FeedForward, mut x: [f32], t: u64) needs { std.tasks.Tasks } {
     let d = x.len() / t
     let b = tiny.par.block(t, 2 * t * d * f.inp.n())
     std.tasks.par_for_chunks_mut(mut x, b * d, { _: u64, mut o: [f32] => {
@@ -210,7 +210,7 @@ fn FeedForward.add_to(f: FeedForward, mut x: [f32], t: u64) needs { std.tasks.Ta
 
 /// How much each frame looks at each other: heads x t x t. `pe`: the encodings of the relative
 /// positions.
-fn Attention.apply(a: Attention, x: [f32], t: u64, pe: [f32]) -> Vec<f32> needs { std.tasks.Tasks } {
+priv fn Attention.apply(a: Attention, x: [f32], t: u64, pe: [f32]) -> Vec<f32> needs { std.tasks.Tasks } {
     let h = a.heads
     let qd = a.qd
     let pd = a.pd
@@ -233,7 +233,7 @@ fn Attention.apply(a: Attention, x: [f32], t: u64, pe: [f32]) -> Vec<f32> needs 
 
 /// Head `hh` of the attention: `y` holds queries, keys and position queries, `k` the keys, `p`
 /// the projected positions.
-fn one_head(y: [f32], w: u64, k: [f32], p: [f32], hh: u64, h: u64, t: u64, qd: u64, pd: u64, mut out: [f32]) {
+priv fn one_head(y: [f32], w: u64, k: [f32], p: [f32], hh: u64, h: u64, t: u64, qd: u64, pd: u64, mut out: [f32]) {
     let qdim = h * qd
     let np = p.len() / (h * pd)
     let q = Vec.with_capacity<f32>(t * qd)
@@ -250,7 +250,7 @@ fn one_head(y: [f32], w: u64, k: [f32], p: [f32], hh: u64, h: u64, t: u64, qd: u
 }
 
 /// Per head, the attention (t x t) times the values (t x heads * d): t x heads * d.
-fn weighted(wts: [f32], heads: u64, t: u64, v: [f32], d: u64) -> Vec<f32> needs { std.tasks.Tasks } {
+priv fn weighted(wts: [f32], heads: u64, t: u64, v: [f32], d: u64) -> Vec<f32> needs { std.tasks.Tasks } {
     let vd = v.len() / t
     let apart = Vec.filled<f32>(t * heads * d, 0.0)
     let b = tiny.par.block(heads, heads * t * t * d * 2)
@@ -266,13 +266,13 @@ fn weighted(wts: [f32], heads: u64, t: u64, v: [f32], d: u64) -> Vec<f32> needs 
     out
 }
 
-fn SelfAttn.add_to(s: SelfAttn, mut x: [f32], t: u64, wts: [f32]) needs { std.tasks.Tasks } {
+priv fn SelfAttn.add_to(s: SelfAttn, mut x: [f32], t: u64, wts: [f32]) needs { std.tasks.Tasks } {
     let o = weighted(wts, s.heads, t, s.inp.apply(x, t), s.inp.n() / s.heads)
     add_through(mut x, t, o, s.out)
 }
 
 /// Looks through the first head only.
-fn Nonlin.add_to(s: Nonlin, mut x: [f32], t: u64, wts: [f32]) needs { std.tasks.Tasks } {
+priv fn Nonlin.add_to(s: Nonlin, mut x: [f32], t: u64, wts: [f32]) needs { std.tasks.Tasks } {
     let hid = s.hid
     let z = s.inp.apply(x, t)
     let xs = Vec.with_capacity<f32>(t * hid)
@@ -284,7 +284,7 @@ fn Nonlin.add_to(s: Nonlin, mut x: [f32], t: u64, wts: [f32]) needs { std.tasks.
     add_through(mut x, t, o, s.out)
 }
 
-fn Conv.add_to(s: Conv, mut x: [f32], t: u64) needs { std.tasks.Tasks } {
+priv fn Conv.add_to(s: Conv, mut x: [f32], t: u64) needs { std.tasks.Tasks } {
     let d = s.dim
     let k = s.kernel
     let lp = k / 2
@@ -325,7 +325,7 @@ fn Conv.add_to(s: Conv, mut x: [f32], t: u64) needs { std.tasks.Tasks } {
 }
 
 /// a += b * (1 + left + right), either side being maybe empty.
-fn edges(mut a: [f32], b: [f32], le: [f32], re: [f32]) {
+priv fn edges(mut a: [f32], b: [f32], le: [f32], re: [f32]) {
     for c in 0..a.len() {
         let l: f32 = if le.len() > 0 { le[c] } else { 0.0 }
         let r: f32 = if re.len() > 0 { re[c] } else { 0.0 }
@@ -335,7 +335,7 @@ fn edges(mut a: [f32], b: [f32], le: [f32], re: [f32]) {
 
 // ---- layers and stacks
 
-fn Layer.forward(l: Layer, mut x: Vec<f32>, t: u64, pe: [f32]) needs { std.tasks.Tasks } {
+priv fn Layer.forward(l: Layer, mut x: Vec<f32>, t: u64, pe: [f32]) needs { std.tasks.Tasks } {
     let orig = x.clone()
     let w = l.attn.apply(x, t, pe)
     l.ff1.add_to(mut x, t)
@@ -365,7 +365,7 @@ pub fn downsample(x: [f32], t: u64, d: u64, w: [f32]) -> Vec<f32> {
     out
 }
 
-fn Stack.forward(s: Stack, mut x: Vec<f32>, t: u64, pos_dim: u64) needs { std.tasks.Tasks } {
+priv fn Stack.forward(s: Stack, mut x: Vec<f32>, t: u64, pos_dim: u64) needs { std.tasks.Tasks } {
     let dt = (t + s.ds - 1) / s.ds
     if s.ds == 1 {
         s.run(mut x, t, pos_dim)
@@ -380,7 +380,7 @@ fn Stack.forward(s: Stack, mut x: Vec<f32>, t: u64, pos_dim: u64) needs { std.ta
     x = up
 }
 
-fn Stack.run(s: Stack, mut x: Vec<f32>, t: u64, pos_dim: u64) needs { std.tasks.Tasks } {
+priv fn Stack.run(s: Stack, mut x: Vec<f32>, t: u64, pos_dim: u64) needs { std.tasks.Tasks } {
     // positions are the same for all the layers
     let np = 2 * t - 1
     let pe = Vec.filled<f32>(np * pos_dim, 0.0)
@@ -397,7 +397,7 @@ fn Stack.run(s: Stack, mut x: Vec<f32>, t: u64, pos_dim: u64) needs { std.tasks.
 
 /// A 3x3 convolution of an image of t x f x cin, `pf` empty bands on each side; returns it with
 /// `pad` empty rows before and after, its rows and its bands.
-fn conv3(swash: bool, x: [f32], t: u64, f: u64, cin: u64, lin: tiny.linear.Linear, st: u64, sf: u64, pf: u64, pad: u64) -> (Vec<f32>, u64, u64) needs { std.tasks.Tasks } {
+priv fn conv3(swash: bool, x: [f32], t: u64, f: u64, cin: u64, lin: tiny.linear.Linear, st: u64, sf: u64, pf: u64, pad: u64) -> (Vec<f32>, u64, u64) needs { std.tasks.Tasks } {
     let to = (t - 3) / st + 1
     let fo = (f + 2 * pf - 3) / sf + 1
     let n = lin.n()
@@ -544,20 +544,20 @@ pub fn BiasNorm.load(w: tiny.tensors.Tensors, k: str, dim: u64) -> BiasNorm fail
     BiasNorm { bias: w.vec("$k.bias", dim)?, scale: tiny.num.exp(w.scalar("$k.log_scale")?) }
 }
 
-fn FeedForward.load(w: tiny.tensors.Tensors, k: str, dim: u64) -> FeedForward fails { tiny.tensors.Wrong } {
+priv fn FeedForward.load(w: tiny.tensors.Tensors, k: str, dim: u64) -> FeedForward fails { tiny.tensors.Wrong } {
     let inp = w.linear("$k.in_proj", true, 0, dim)?
     let out = w.linear("$k.out_proj", true, dim, inp.n())?
     FeedForward { inp, out }
 }
 
-fn SelfAttn.load(w: tiny.tensors.Tensors, k: str, dim: u64, heads: u64) -> SelfAttn fails { tiny.tensors.Wrong } {
+priv fn SelfAttn.load(w: tiny.tensors.Tensors, k: str, dim: u64, heads: u64) -> SelfAttn fails { tiny.tensors.Wrong } {
     let inp = w.linear("$k.in_proj", true, 0, dim)?
     if inp.n() % heads != 0 { fail tiny.tensors.shape() }
     let out = w.linear("$k.out_proj", true, dim, inp.n())?
     SelfAttn { inp, out, heads }
 }
 
-fn Conv.load(w: tiny.tensors.Tensors, k: str, dim: u64, kernel: u64) -> Conv fails { tiny.tensors.Wrong } {
+priv fn Conv.load(w: tiny.tensors.Tensors, k: str, dim: u64, kernel: u64) -> Conv fails { tiny.tensors.Wrong } {
     let half = kernel / 2 + 1
     let c = "$k.depthwise_conv"
     let sides = w.vec("$c.chunkwise_conv_scale", 2 * dim * kernel)?
@@ -577,7 +577,7 @@ fn Conv.load(w: tiny.tensors.Tensors, k: str, dim: u64, kernel: u64) -> Conv fai
 }
 
 /// Layer `l` of stack `s`.
-fn Layer.load(w: tiny.tensors.Tensors, s: u64, l: u64, pos_dim: u64) -> Layer fails { tiny.tensors.Wrong } {
+priv fn Layer.load(w: tiny.tensors.Tensors, s: u64, l: u64, pos_dim: u64) -> Layer fails { tiny.tensors.Wrong } {
     let dim = w.setting("encoder_dim.$s", 4, 4096)?
     let ds = w.setting("downsampling_factor.$s", 1, 64)?
     let heads = w.setting("num_heads.$s", 1, 64)?
@@ -614,14 +614,14 @@ fn Layer.load(w: tiny.tensors.Tensors, s: u64, l: u64, pos_dim: u64) -> Layer fa
 }
 
 /// A layer, or why there is none.
-struct Found { layer: Vec<Layer>, wrong: str }
+priv struct Found { layer: Vec<Layer>, wrong: str }
 
-fn read_layer(w: tiny.tensors.Tensors, s: u64, l: u64, pos_dim: u64) -> Found {
+priv fn read_layer(w: tiny.tensors.Tensors, s: u64, l: u64, pos_dim: u64) -> Found {
     let layer = Layer.load(w, s, l, pos_dim) catch { e => return Found { layer: Vec.new(), wrong: e.why } }
     Found { layer: [layer], wrong: "" }
 }
 
-fn Stack.load(w: tiny.tensors.Tensors, s: u64, move layers: Vec<Layer>) -> Stack fails { tiny.tensors.Wrong } {
+priv fn Stack.load(w: tiny.tensors.Tensors, s: u64, move layers: Vec<Layer>) -> Stack fails { tiny.tensors.Wrong } {
     let dim = w.setting("encoder_dim.$s", 4, 4096)?
     let ds = w.setting("downsampling_factor.$s", 1, 64)?
     let down = Vec.new<f32>()

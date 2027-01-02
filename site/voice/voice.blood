@@ -3,25 +3,25 @@
 namespace voice
 
 /// How many grains carry one slice of sound into its letter.
-const GRAINS: u64 = 44
+priv const GRAINS: u64 = 44
 /// One step of the spectrogram, in seconds.
-const STEP: f32 = 0.0025
-const NEVER: f32 = 1000.0
+priv const STEP: f32 = 0.0025
+priv const NEVER: f32 = 1000.0
 /// Numbers per word, per line and per drawn grain, as the page lays them out.
-const WORD: u64 = 5
-const LINE: u64 = 4
+priv const WORD: u64 = 5
+priv const LINE: u64 = 4
 pub const QUAD: u64 = 6
 
 @derive(Copy)
-struct Grain { from0: f32, from1: f32, to0: f32, to1: f32, drift: f32, column: u32, line: u32 }
+priv struct Grain { from0: f32, from1: f32, to0: f32, to1: f32, drift: f32, column: u32, line: u32 }
 
 pub struct Voice {
     pub columns: u64
     pub pitch: f32
     pub lines: Vec<f32>
     /// When each slice of each line is spoken. `NEVER` for sound that runs on past the words.
-    times: Vec<f32>
-    grains: Vec<Grain>
+    priv times: Vec<f32>
+    priv grains: Vec<Grain>
 }
 
 priv fn scatter(a: f32, b: f32) -> f32 {

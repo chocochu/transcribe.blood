@@ -341,7 +341,8 @@ priv fn whisper_result(cb: Callbacks, out: u64, result: whisper.Output) needs { 
 priv fn milliseconds(s: f64) -> i64 { std.f64.round(s * 1000.0).to_i64() }
 
 priv fn tiny_result(cb: Callbacks, out: u64, result: tiny.Output) needs { Indirect } {
-    publish(cb, out, result.transcript, result.transcript.text)
+    // TinyASR can't detect the language.
+    Indirect.text(cb.text, out, result.transcript.text, result.transcript.text, "")
     let count: u64 = 0
     for p in result.pieces { count += p.len() }
     for i in 0..result.pieces.len() {
@@ -403,45 +404,6 @@ pub fn run(cb: Callbacks, handle: u64, request: u64, out: u64, pcm: [f32]) -> i3
             std.hot.with_box<engine.Checkpoint, i32>(handle) { model =>
                 std.hot.with_box<Request, i32>(request) { r =>
                     try { decode(cb, model, out, pcm, r)? } catch { err => report(cb, err, BACKEND) }
-                }
-            }
-        }
-    }
-}
-
-@export("tb_start")
-pub fn start(handle: u64, left: u32, chunk: u32, right: u32) -> u64 {
-    std.hot.with_box<engine.Checkpoint, u64>(handle) { model =>
-        if (try model.as_unified()) is .Ok(e) {
-            std.hot.box_new_shared(e.start(weights.Window { left, chunk, right }))
-        } else { 0 }
-    }
-}
-
-@export("tb_end")
-pub fn end(handle: u64) {
-    let _ = std.hot.box_into_inner<parakeet.Stream>(handle)
-}
-
-@export("tb_feed")
-pub fn feed(cb: Callbacks, handle: u64, stream: u64, out: u64, pcm: [f32], keep_tags: bool) -> i32 {
-    provide { std.Unsafe } {
-        provide { compute.Api, std.tasks.PoolTasks, Indirect } {
-            std.hot.with_box<engine.Checkpoint, i32>(handle) { model =>
-                std.hot.with_box_mut<parakeet.Stream, i32>(stream) { mut state =>
-                    if (try model.as_unified()) is .Ok(e) {
-                        let stop = std.sync.Atomic.new<u32>(0)
-                        let trace = weights.Trace {}
-                        let before = state.state.ids.len()
-                        try {
-                            let value = e.feed(mut state, pcm, pcm.is_empty(), stop, mut trace)?
-                            Indirect.timings(cb.timings, out, trace.mel_ns, trace.encode_ns, trace.decode_ns)
-                            if state.state.ids.len() != before {
-                                parakeet_result(cb, out, e.model, value, state.state.ids, state.state.emissions, keep_tags)?
-                            }
-                            0
-                        } catch { err => report(cb, err, BACKEND) }
-                    } else { BAD_ARG }
                 }
             }
         }

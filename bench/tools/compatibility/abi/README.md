@@ -39,3 +39,12 @@ the first. Keep the backend, inputs and headers fixed. Snapshots compare
 deterministic observations including text, timestamps, token IDs and stream
 revisions. Optional features are exercised when advertised. Timings are
 checked for API behavior only and excluded from comparisons.
+
+transcribe.cpp can't stream Qwen or TinyASR, so those have [their own test](../../../../abi/tests/live.c).
+Pass a model, a language (or `""`) and a 16 kHz mono PCM16 WAV. Linux builds already have the `.0.6` link.
+
+```sh
+ln -sf libtranscribe.dylib .native/bin/libtranscribe.0.6.dylib
+clang -std=gnu23 -I.bench/cpp/source/include abi/tests/live.c "$lib" -Wl,-rpath,"$(dirname "$lib")" -o .native/bin/live
+.native/bin/live .bench/models/hk17.gguf "" .bench/cpp/source/samples/jfk.wav
+```

@@ -3,19 +3,19 @@ namespace home
 priv const TRACK: f32 = -0.045
 
 @derive(Copy)
-enum Playback { Quiet, Phrase, Word(f64) }
+priv enum Playback { Quiet, Phrase, Word(f64) }
 
-struct Hero {
-    box: u32, opening: u32, canvas: u32, mask: u32, listen: u32, label: u32
-    buttons: Vec<u32>, size: Size
-    playback: Playback = .Quiet
-    motion: voice.Motion = voice.Motion {}
-    gpu: Graphics = Graphics {}
-    moving: bool = false
-    reduced: bool
+pub struct Hero {
+    priv box: u32, priv opening: u32, priv canvas: u32, priv mask: u32, priv listen: u32, priv label: u32
+    priv buttons: Vec<u32>, priv size: Size
+    priv playback: Playback = .Quiet
+    priv motion: voice.Motion = voice.Motion.new()
+    priv gpu: Graphics = Graphics {}
+    priv moving: bool = false
+    priv reduced: bool
 }
 
-fn hero(reduced: bool) -> Hero needs { Web } {
+priv fn hero(reduced: bool) -> Hero needs { Web } {
     let canvas = find(".speech canvas")
     let h = Hero {
         box: find(".speech"), opening: find(".opening"), canvas, mask: Web.canvas()
@@ -104,7 +104,7 @@ priv fn Hero.layout(mut h: Hero, sound: voice.Sound) needs { Web, GL } {
     Web.toggle(h.box, "ready", true)
 }
 
-fn Hero.load(mut h: Hero, sound: voice.Sound, now: f64) needs { Web, GL } {
+priv fn Hero.load(mut h: Hero, sound: voice.Sound, now: f64) needs { Web, GL } {
     if !h.gpu.open(h.canvas, sound) { h.gpu = Graphics {}; return }
     if !h.reduced {
         h.motion.start(now)
@@ -132,7 +132,7 @@ priv fn Hero.check_audio(mut h: Hero, now: f64) -> f64 needs { Web } {
     heard
 }
 
-fn Hero.handle(mut h: Hero, node: u32, action: str, x: f64, y: f64, now: f64, sound: Option<voice.Sound>) needs { Web, GL } {
+pub fn Hero.handle(mut h: Hero, node: u32, action: str, x: f64, y: f64, now: f64, sound: Option<voice.Sound>) needs { Web, GL } {
     if action == "click" && node == h.listen {
         if h.playback is .Phrase { h.stop(now, false); return }
         h.playback = .Phrase
@@ -167,7 +167,7 @@ fn Hero.handle(mut h: Hero, node: u32, action: str, x: f64, y: f64, now: f64, so
     }
 }
 
-fn Hero.tick(mut h: Hero, now: f64, sound: Option<voice.Sound>) -> bool needs { Web, GL } {
+pub fn Hero.tick(mut h: Hero, now: f64, sound: Option<voice.Sound>) -> bool needs { Web, GL } {
     let heard = h.check_audio(now)
     if h.moving {
         h.moving = h.motion.step(now, heard)

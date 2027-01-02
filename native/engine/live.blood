@@ -63,7 +63,7 @@ priv fn feed(mut r: Resident, d: transcribe.Decoder, pcm: [f32], language: str, 
         let session = if first { e.start_live(language)? } else {
             previous ?? fail transcribe.Error { message: "no active dictation" }
         }
-        let value = e.feed(mut session, pcm, flush, d.stop)?
+        let value = e.feed(mut session, pcm, flush) { d.stop.load(.Acquire) != 0 }?
         if !flush { r.tiny = .Some(move session) }
         return value
     }

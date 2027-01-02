@@ -6,7 +6,7 @@
 /// frame's own, and `frame.html` passes them.
 namespace preview
 
-struct State {
+priv struct State {
     model: Model
     surface: ui.web.Surface<Msg>
 }

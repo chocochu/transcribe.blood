@@ -3,11 +3,11 @@ namespace reference
 @repr(C)
 @derive(Copy)
 pub struct Info {
-    handle: u64 = 0
-    max_samples: u64 = 0
-    languages: u64 = 0
-    streaming: bool = false
-    detect: bool = false
+    priv handle: u64 = 0
+    priv max_samples: u64 = 0
+    priv languages: u64 = 0
+    priv streaming: bool = false
+    priv detect: bool = false
 }
 
 pub shareable extern service Api {

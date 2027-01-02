@@ -5,7 +5,7 @@ namespace tiny.text
 pub const END: u32 = 12
 
 /// How late the model writes a word after its sound (seconds), as the authors measured it.
-const LAG: f64 = 0.32
+priv const LAG: f64 = 0.32
 
 /// A word, or a part of one.
 pub struct Word {
@@ -23,7 +23,7 @@ pub struct Word {
     pub language: str,
 }
 
-fn alpha(c: u32) -> bool { std.text.is_alphabetic(std.text.Char(c)) }
+priv fn alpha(c: u32) -> bool { std.text.is_alphabetic(std.text.Char(c)) }
 pub fn alnum(c: u32) -> bool { std.text.is_alphanumeric(std.text.Char(c)) }
 
 /// Any character of `s` that `f` accepts?
@@ -33,7 +33,7 @@ pub fn any(s: str, f: u32 -> bool) -> bool {
 }
 
 /// Is `c` one of the characters of `s`?
-fn among(s: str, c: u32) -> bool { any(s, { x => x == c }) }
+priv fn among(s: str, c: u32) -> bool { any(s, { x => x == c }) }
 
 /// Words out of pieces: "▁" starts one. `t0`: when frame 0 was (seconds).
 pub fn words(pieces: [str], tokens: [tiny.model.Token], t0: f64) -> Vec<Word> {
@@ -56,7 +56,7 @@ pub fn words(pieces: [str], tokens: [tiny.model.Token], t0: f64) -> Vec<Word> {
 }
 
 /// Those with something in them.
-fn said(ws: [Word]) -> Vec<Word> {
+priv fn said(ws: [Word]) -> Vec<Word> {
     let out = Vec.new<Word>()
     for w in ws { if w.w.len() > 0 { out.push(w.clone()) } }
     out
@@ -82,14 +82,14 @@ pub fn scalars(s: str) -> Vec<u32> {
 }
 
 /// When byte `b` of the word was written.
-fn Word.when(w: Word, b: u64) -> f64 {
+priv fn Word.when(w: Word, b: u64) -> f64 {
     let t = w.t
     for (o, x) in w.ts { if o <= b { t = x } }
     t
 }
 
 /// The parts of `w` between the characters `cuts` (from, to), each timed by the tokens it falls in.
-fn parts(w: Word, ch: [u32], cuts: [(u64, u64)], mut out: Vec<Word>) {
+priv fn parts(w: Word, ch: [u32], cuts: [(u64, u64)], mut out: Vec<Word>) {
     let at = Vec.new<u64>()
     let n: u64 = 0
     for c in ch {
@@ -107,13 +107,13 @@ fn parts(w: Word, ch: [u32], cuts: [(u64, u64)], mut out: Vec<Word>) {
 }
 
 /// A letter of a script without spaces, one unit each (Chinese characters, kana and later blocks).
-fn wide(c: u32) -> bool { c >= 0x2E80 && alpha(c) }
+priv fn wide(c: u32) -> bool { c >= 0x2E80 && alpha(c) }
 
-fn run(c: u32) -> bool { alnum(c) && !wide(c) }
+priv fn run(c: u32) -> bool { alnum(c) && !wide(c) }
 
 /// Each character alone; other letters and digits by runs; marks stay with what is before them,
 /// opening ones go with what follows.
-fn characters(w: Word, mut out: Vec<Word>) {
+priv fn characters(w: Word, mut out: Vec<Word>) {
     let ch = scalars(w.w)
     let cuts = Vec.new<(u64, u64)>()
     let a: u64 = 0
@@ -129,25 +129,25 @@ fn characters(w: Word, mut out: Vec<Word>) {
     parts(w, ch, cuts, mut out)
 }
 
-fn khmer(c: u32) -> bool { c >= 0x1780 && c <= 0x17FF }
+priv fn khmer(c: u32) -> bool { c >= 0x1780 && c <= 0x17FF }
 
-fn latin(c: u32) -> bool { alnum(c) && !khmer(c) && (c < 128 || alpha(c)) }
+priv fn latin(c: u32) -> bool { alnum(c) && !khmer(c) && (c < 128 || alpha(c)) }
 
 /// One consonant, and only signs that are not vowels.
-fn bare(s: [u32]) -> bool {
+priv fn bare(s: [u32]) -> bool {
     if s[0] < 0x1780 || s[0] > 0x17A2 { return false }
     for c in s[1..] { if !((c >= 0x17C9 && c <= 0x17D1) || c == 0x17D3 || c == 0x17DD) { return false } }
     true
 }
 
-fn has(s: [u32], c: u32) -> bool {
+priv fn has(s: [u32], c: u32) -> bool {
     for d in s { if d == c { return true } }
     false
 }
 
 /// Khmer syllables: first clusters (a consonant or an independent vowel, with its signs and what is
 /// written under it), then, from the right, a bare consonant closes the syllable before it.
-fn syllables(w: Word, mut out: Vec<Word>) {
+priv fn syllables(w: Word, mut out: Vec<Word>) {
     let ch = scalars(w.w)
     let cl = Vec.new<(u64, u64)>()
     let a: u64 = 0
@@ -224,7 +224,7 @@ pub fn spans(ws: [Word], start: f64, voiced: i64 -> Option<bool>) -> Vec<(f64, f
 pub fn heard_until(mut w: Word, t: f64) { w.tw = std.f64.max(w.tw, t + LAG - 0.04) }
 
 /// `s` without its last characters that `f` accepts.
-fn without_last(s: str, f: u32 -> bool) -> str {
+priv fn without_last(s: str, f: u32 -> bool) -> str {
     let end: u64 = 0
     let at: u64 = 0
     for c: u32 in s.chars() {
@@ -259,10 +259,7 @@ pub fn preview(old: str, now: str, mut shown: str, pause: bool, l: tiny.langs.La
         if shown.is_empty() && k == 0 && b.len() > 1 { k = 1 }
         std.text.join(b[..k].to_vec(), " ")
     } else {
-        let n: u64 = 0
-        while n < old.len() && n < now.len() && old.byte(n) == now.byte(n) { n += 1 }
-        while n > 0 && n < now.len() && (now.byte(n) & 0xc0) == 0x80 { n -= 1 }
-        now[..n].clone()
+        now[..std.text.floor_char_boundary(now, std.bytes.common_prefix_len(old, now))].clone()
     }
     let candidate = without_last(value, { c => among(".,;:?!…。؟", c) || among(l.ends, c) || among(l.trim, c) })
     if candidate.len() > shown.len() { shown = candidate.clone() }
@@ -283,13 +280,6 @@ pub fn cap(w: str) -> str {
         at += s.len()
     }
     w.clone()
-}
-
-/// Lower case, letters and digits only: to compare words.
-pub fn norm(w: str) -> str {
-    let out = ""
-    for c: u32 in std.text.lower(w).chars() { if alnum(c) { out.push(std.text.from_scalar(c)) } }
-    out
 }
 
 /// Can what the end-of-turn head says still close this last word? With no mark, or a plain full

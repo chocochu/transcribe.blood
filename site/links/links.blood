@@ -31,7 +31,8 @@ priv fn destination(path: str, query: str, id: str, present: bool) -> (str, bool
     if path == "/install" || path == "/install/" {
         let url = match id {
             "transcribe" => "/quick-start/"
-            "model" | "checkpoints" | "downloads" | "local" | "qwen" | "cantonese" | "vad" => "/models/#$id"
+            "model" => "/models/#checkpoints"
+            "checkpoints" | "downloads" | "local" | "qwen" | "cantonese" | "vad" => "/models/#$id"
             _ => ""
         }
         return (url, false)

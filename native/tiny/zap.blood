@@ -3,26 +3,26 @@
 namespace tiny.zap
 
 @derive(Copy)
-struct RmsNorm {
+priv struct RmsNorm {
     scale: f32,
     eps2: f32,
 }
 
 /// Loudness over all the frames so far, the first ones being held by a ballast.
 @derive(Copy)
-struct SeqNorm {
+priv struct SeqNorm {
     scale: f32,
     offset: f32,
     frames: f32,
     sum: f32,
 }
 
-struct FeedForward {
+priv struct FeedForward {
     inp: tiny.linear.Linear,
     out: tiny.linear.Linear,
 }
 
-struct Conv {
+priv struct Conv {
     inp: tiny.linear.Linear,
     /// Tap by tap, a row of `dim` channels each.
     w: Vec<f32>,
@@ -32,7 +32,7 @@ struct Conv {
     kernel: u64,
 }
 
-struct Attention {
+priv struct Attention {
     norm: RmsNorm,
     qkp: tiny.linear.Linear,
     /// heads * pd rows of 128: how each head weighs the positions' frequencies.
@@ -47,7 +47,7 @@ struct Attention {
     vd: u64,
 }
 
-struct Layer {
+priv struct Layer {
     ff1: FeedForward,
     attn: Attention,
     conv: Option<Conv>,
@@ -55,7 +55,7 @@ struct Layer {
     norm: SeqNorm,
 }
 
-struct Stack {
+priv struct Stack {
     ds: u64,
     dim: u64,
     /// To the stack's width and back.
@@ -67,24 +67,24 @@ struct Stack {
 }
 
 pub struct Zap {
-    embed: tiny.zip.Embed,
-    stacks: Vec<Stack>,
-    norm: RmsNorm,
-    d0: u64,
-    ds_max: u64,
-    out_ds: u64,
+    priv embed: tiny.zip.Embed,
+    priv stacks: Vec<Stack>,
+    priv norm: RmsNorm,
+    priv d0: u64,
+    priv ds_max: u64,
+    priv out_ds: u64,
 }
 
 /// Frequencies in the encoding of a relative position.
-const FREQS: u64 = 64
+priv const FREQS: u64 = 64
 
-fn power(x: [f32]) -> f32 {
+priv fn power(x: [f32]) -> f32 {
     let s: f32 = 0.0
     for v in x { s += v * v }
     s
 }
 
-fn RmsNorm.apply(n: RmsNorm, mut x: [f32], d: u64) {
+priv fn RmsNorm.apply(n: RmsNorm, mut x: [f32], d: u64) {
     let inv: f32 = 1.0 / d.to_f32()
     for r in 0..x.len() / d {
         let s = power(x[r * d..(r + 1) * d])
@@ -92,7 +92,7 @@ fn RmsNorm.apply(n: RmsNorm, mut x: [f32], d: u64) {
     }
 }
 
-fn SeqNorm.apply(n: SeqNorm, mut x: [f32], d: u64) {
+priv fn SeqNorm.apply(n: SeqNorm, mut x: [f32], d: u64) {
     let inv: f32 = 1.0 / d.to_f32()
     let run = n.sum
     for r in 0..x.len() / d {
@@ -104,7 +104,7 @@ fn SeqNorm.apply(n: SeqNorm, mut x: [f32], d: u64) {
 
 /// The encodings of the relative positions -(t - 1) ..= t - 1: triangles of frequencies, 64 real
 /// parts then 64 imaginary ones.
-fn positions(t: u64) -> Vec<f32> needs { std.tasks.Tasks } {
+priv fn positions(t: u64) -> Vec<f32> needs { std.tasks.Tasks } {
     let low: f64 = 0.001
     let lo = low.ln()
     let hi = (1.0 + low).ln()
@@ -142,7 +142,7 @@ fn positions(t: u64) -> Vec<f32> needs { std.tasks.Tasks } {
 }
 
 /// x += FF(x).
-fn FeedForward.add_to(f: FeedForward, mut x: [f32], t: u64) needs { std.tasks.Tasks } {
+priv fn FeedForward.add_to(f: FeedForward, mut x: [f32], t: u64) needs { std.tasks.Tasks } {
     let d = x.len() / t
     let b = tiny.par.block(t, 2 * t * d * f.inp.n())
     std.tasks.par_for_chunks_mut(mut x, b * d, { _: u64, mut o: [f32] => {
@@ -154,7 +154,7 @@ fn FeedForward.add_to(f: FeedForward, mut x: [f32], t: u64) needs { std.tasks.Ta
 }
 
 /// Row r of the running mean of `x` (rows of d), each channel times its weight, added to row r of `y`.
-fn add_mean(mut y: [f32], x: [f32], w: [f32]) {
+priv fn add_mean(mut y: [f32], x: [f32], w: [f32]) {
     let d = w.len()
     let sum = Vec.filled<f32>(d, 0.0)
     for r in 0..x.len() / d {
@@ -165,7 +165,7 @@ fn add_mean(mut y: [f32], x: [f32], w: [f32]) {
 }
 
 /// x += Conv(x).
-fn Conv.add_to(s: Conv, mut x: [f32], t: u64) needs { std.tasks.Tasks } {
+priv fn Conv.add_to(s: Conv, mut x: [f32], t: u64) needs { std.tasks.Tasks } {
     let d = s.dim
     let k = s.kernel
     let louder = x.to_vec()
@@ -199,7 +199,7 @@ fn Conv.add_to(s: Conv, mut x: [f32], t: u64) needs { std.tasks.Tasks } {
 }
 
 /// x += Attention: `before` (x before the last block) asks and answers, x gives the values.
-fn Attention.add_to(a: Attention, before: [f32], mut x: [f32], t: u64, basis: [f32]) needs { std.tasks.Tasks } {
+priv fn Attention.add_to(a: Attention, before: [f32], mut x: [f32], t: u64, basis: [f32]) needs { std.tasks.Tasks } {
     let d = x.len() / t
     let h = a.heads
     let vdim = h * a.vd
@@ -233,7 +233,7 @@ fn Attention.add_to(a: Attention, before: [f32], mut x: [f32], t: u64, basis: [f
 }
 
 /// What head `hh` takes from the values: t x vd.
-fn Attention.one_head(a: Attention, hh: u64, qkp: [f32], rel: [f32], v: [f32], t: u64, mut out: [f32]) {
+priv fn Attention.one_head(a: Attention, hh: u64, qkp: [f32], rel: [f32], v: [f32], t: u64, mut out: [f32]) {
     let qd = a.qd
     let pd = a.pd
     let qdim = a.heads * qd
@@ -263,7 +263,7 @@ fn Attention.one_head(a: Attention, hh: u64, qkp: [f32], rel: [f32], v: [f32], t
     tiny.linear.mixed(s, v, a.heads * a.vd, hh * a.vd, t, a.vd, mut out)
 }
 
-fn Layer.forward(l: Layer, mut x: [f32], t: u64, basis: [f32]) needs { std.tasks.Tasks } {
+priv fn Layer.forward(l: Layer, mut x: [f32], t: u64, basis: [f32]) needs { std.tasks.Tasks } {
     let d = x.len() / t
     let orig = x.to_vec()
     l.ff1.add_to(mut x, t)
@@ -276,7 +276,7 @@ fn Layer.forward(l: Layer, mut x: [f32], t: u64, basis: [f32]) needs { std.tasks
 }
 
 /// `x`: `rows` rows at the encoder's rate; the stack sees `ds` of them as one.
-fn Stack.forward(s: Stack, mut x: [f32], rows: u64) needs { std.tasks.Tasks } {
+priv fn Stack.forward(s: Stack, mut x: [f32], rows: u64) needs { std.tasks.Tasks } {
     let t = rows / s.ds
     let y = s.proj.apply(x, t)
     let sum = y.clone()
@@ -315,24 +315,24 @@ pub fn Zap.encode(z: Zap, feats: [f32], t: u64, lang: [f32]) -> (Vec<f32>, u64) 
 
 // ---- reading it from the file
 
-fn RmsNorm.load(w: tiny.tensors.Tensors, k: str) -> RmsNorm fails { tiny.tensors.Wrong } {
+priv fn RmsNorm.load(w: tiny.tensors.Tensors, k: str) -> RmsNorm fails { tiny.tensors.Wrong } {
     let eps = w.scalar("$k.eps")?
     RmsNorm { scale: w.scalar("$k.scale")?, eps2: (eps * eps).max(0.000000000001) }
 }
 
-fn SeqNorm.load(w: tiny.tensors.Tensors, k: str) -> SeqNorm fails { tiny.tensors.Wrong } {
+priv fn SeqNorm.load(w: tiny.tensors.Tensors, k: str) -> SeqNorm fails { tiny.tensors.Wrong } {
     let rms = w.scalar("$k.ballast_rms")?
     let frames = 100.0 * w.scalar("$k.ballast_frames")?.abs()
     SeqNorm { scale: w.scalar("$k.scale")?, offset: w.scalar("$k.offset")?, frames, sum: frames * rms * rms }
 }
 
-fn FeedForward.load(w: tiny.tensors.Tensors, k: str, dim: u64) -> FeedForward fails { tiny.tensors.Wrong } {
+priv fn FeedForward.load(w: tiny.tensors.Tensors, k: str, dim: u64) -> FeedForward fails { tiny.tensors.Wrong } {
     let inp = w.linear("$k.in_proj", true, 0, dim)?
     let out = w.linear("$k.out_proj", true, dim, inp.n())?
     FeedForward { inp, out }
 }
 
-fn Stack.load(w: tiny.tensors.Tensors, s: u64, d0: u64) -> Stack fails { tiny.tensors.Wrong } {
+priv fn Stack.load(w: tiny.tensors.Tensors, s: u64, d0: u64) -> Stack fails { tiny.tensors.Wrong } {
     let dim = w.setting("encoder_dim.$s", 4, 4096)?
     let nl = w.setting("num_encoder_layers.$s", 1, 64)?
     let ds = w.setting("downsampling_factor.$s", 1, 64)?

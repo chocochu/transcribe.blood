@@ -1,27 +1,50 @@
-# transcribe.blood 0.4.0
+# transcribe.blood 0.4.1
 
-**Whisper `base.en` transcribed 23 min 52 s of English in 1.58 s on an Apple M4 Pro**, down from 6.88 s in 0.3.0. That’s 4.35× as fast, including startup and model loading. It made 18 fewer word errors across the same three files.
+**Apps that use the C library can now show live text with Qwen3-ASR and TinyASR.** In 0.4.0, only Parakeet Unified could.
 
 ## What changed
 
-- **Whisper on Apple Silicon** splits long recordings near pauses and decodes up to 24 windows together. Short files use less padding. Multilingual models detect the language once per recording.
-- **TinyASR on CPU** transcribes independent parts of a file in parallel. During live dictation it keeps completed sentences and prepares the final text during pauses. On four French clips cut at the last sound, median wait fell from 101.7 ms to 44.2 ms. On 12 full clips, the first preview appeared 31 ms later and edits per 100 characters fell by 94%.
-- **Parakeet TDT** reuses position calculations and prepares the next window while Metal processes the current one.
-- **Installation** now takes one command on macOS and Linux. Run it again to update.
+- **Qwen3-ASR and TinyASR** work with the same `transcribe_stream_*` calls as Parakeet Unified, including from the transcribe.cpp Python package. TinyASR runs on the CPU, so this also brings live text to machines without a GPU.
+- **Each update separates finished text from text that can still change**, so an app can show the rest in gray. TinyASR finishes a sentence at a time, Qwen a few words at a time.
+- **Model names now match [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp#readme)**, so `parakeet` is now `parakeet-unified-en-0.6b`. The full list is below.
+- **Long TinyASR dictations use a steady amount of memory**, in Blood sessions too. The decoder used to keep the whole recording, about 230 MB an hour.
 
-```sh
-curl -fsSL https://transcribe-blood.chocology.dev/install.sh | sh
-```
+In a 40-second dictation on an Apple M4 Pro:
 
-[Install on Windows or verify a download](packaging/INSTALL.md) · [Transcribe your first WAV](README.md#transcribe-a-wav) · [Choose a model](README.md#supported-models)
+| | TinyASR | Qwen3-ASR |
+| --- | --- | --- |
+| First words after recording starts | 1.1 s | 0.4 s |
+| Longest wait in one audio call | 0.09 s | 0.54 s |
+| Final text after stopping | 0.03 s | 0.55 s |
 
-## Upgrading from 0.3.0
+[Show live text in an app](docs/LIVE_TEXT.md) · [Install or verify a download](packaging/INSTALL.md) · [Choose a model](README.md#supported-models)
 
-The CLI and Blood sessions use faster decoding by default for eligible files and TinyASR dictation. Split points, words and punctuation can change. Parallel decoding also uses more memory. On five English files, peak memory for Whisper `base.en` rose from 280 to 373 MiB. Both English Whisper models made more errors on whispered speech.
+## Upgrading from 0.4.0
 
-To keep the previous behavior, use `--parity` for files or `--live --parity` for TinyASR dictation. In Blood, use `model.session(.None, true)`. The [C library](README.md#use-an-existing-transcribecpp-client) keeps the previous decoding behavior and all 171 symbols of the transcribe.cpp v0.6.0 ABI.
+- **The old short model names still work in this version and will be deprecated in 0.5.0.** Switch scripts to the new names below. Models you already downloaded are used as they are.
+- **Apps can switch to live text on their own.** `supports_streaming` is now true for Qwen and TinyASR, so an app that checks it may start streaming with them. Audio calls wait for the model, so make them on a background thread.
+- **Save the full text at the end.** Qwen rereads the recording and can correct a word or a comma it already marked as finished. `transcribe_full_text` has the corrections.
+- **Live Qwen and TinyASR text has no timestamps.** TinyASR still returns word times for files.
+- **`transcribe_detected_language` is now empty for TinyASR**, also for files. It used to repeat the language the app had set.
 
-[Compare 0.3.0 and 0.4.0](bench/results/0.4.0.md) · [Five-engine benchmarks and methods](bench/results/offline-sprint.md)
+File transcripts, Parakeet Unified streaming and the rest of the CLI work as they did in 0.4.0. The [C library](README.md#use-an-existing-transcribecpp-client) still exports all 171 symbols of the transcribe.cpp v0.6.0 ABI.
+
+### New model names
+
+| Old name | New name |
+| --- | --- |
+| `parakeet` | `parakeet-unified-en-0.6b` |
+| `parakeet-tdt` | `parakeet-tdt-0.6b-v3` |
+| `parakeet-tdt-v2` | `parakeet-tdt-0.6b-v2` |
+| `qwen` | `qwen3-asr-1.7b` |
+| `qwen-06b` | `qwen3-asr-0.6b` |
+| `qwen-hk` | `qwen3-asr-1.7b-cantonese-hk` |
+| `whisper-tiny-en`, `whisper-base-en`, `whisper-small-en`, `whisper-medium-en` | `whisper-tiny.en`, `whisper-base.en`, `whisper-small.en`, `whisper-medium.en` |
+| `cohere` | `cohere-transcribe-2.0` |
+| `cohere-nano` | `cohere-transcribe-2.0-nano` |
+| `silero-vad` | `silero-vad-v6.2` |
+
+Other names stay the same. transcribe.cpp does not list TinyASR or the Cantonese Qwen model, so those names are ours.
 
 ## Platforms and downloads
 

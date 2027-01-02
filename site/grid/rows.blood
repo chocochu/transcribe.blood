@@ -8,7 +8,7 @@ pub enum Metric { Speed, Error, Memory, Wait }
 pub const ENGINES: [str; 5] = ["transcribe.blood", "blood-stt", "whisper.blood", "whisper.cpp", "transcribe.cpp"]
 
 /// One measured engine.
-struct Run {
+priv struct Run {
     sample: str
     model: str
     engine: str
@@ -22,7 +22,7 @@ struct Run {
 }
 
 /// The plain tables also include the three-file subset of the five-file test.
-fn read_runs(text: str) -> Vec<Run> {
+priv fn read_runs(text: str) -> Vec<Run> {
     // The download groups tests for the plain tables. Keep each model's datasets
     // together here, preserving the order of tests and engines in the download.
     let models: Vec<Vec<Run>> = []
@@ -82,7 +82,7 @@ pub fn test_name(key: str) -> (str, str) {
 }
 
 /// What `metric` is for `run`, as it is written in the results. Empty where it was not measured.
-fn reading(run: Run, metric: Metric) -> str {
+priv fn reading(run: Run, metric: Metric) -> str {
     match metric {
         .Speed => run.speed.clone()
         .Error => run.error.clone()
@@ -91,9 +91,9 @@ fn reading(run: Run, metric: Metric) -> str {
     }
 }
 
-fn number(text: str) -> f64 { std.num.parse_f64(text) catch { _ => 0.0 } }
+priv fn number(text: str) -> f64 { std.num.parse_f64(text) catch { _ => 0.0 } }
 
-fn shown(metric: Metric, text: str, unit: str) -> str {
+priv fn shown(metric: Metric, text: str, unit: str) -> str {
     match metric {
         .Speed => "$text×"
         .Error => "$text% $unit"
@@ -103,7 +103,7 @@ fn shown(metric: Metric, text: str, unit: str) -> str {
 }
 
 /// The smaller line under a value: what else to know before picking the largest one.
-fn note(run: Run, metric: Metric) -> str {
+priv fn note(run: Run, metric: Metric) -> str {
     match metric {
         .Speed | .Memory | .Wait => if run.error.is_empty() { "" } else { "${run.error}% ${run.unit}" }
         .Error => "${run.errors} errors"
@@ -111,9 +111,9 @@ fn note(run: Run, metric: Metric) -> str {
 }
 
 /// Two waits closer than the clock can tell apart are equally good.
-fn close(metric: Metric) -> f64 { if metric is .Wait { 1.0 } else { 0.0 } }
+priv fn close(metric: Metric) -> f64 { if metric is .Wait { 1.0 } else { 0.0 } }
 
-fn best_of(runs: [Run], metric: Metric) -> (u64, f64) {
+priv fn best_of(runs: [Run], metric: Metric) -> (u64, f64) {
     let best = if metric is .Speed { 0.0 } else { 1.0e12 }
     let count: u64 = 0
     for run in runs {
@@ -126,7 +126,7 @@ fn best_of(runs: [Run], metric: Metric) -> (u64, f64) {
     (count, best)
 }
 
-fn cell(run: Run, metric: Metric, count: u64, best: f64) -> serumui.components.DataGridValue {
+priv fn cell(run: Run, metric: Metric, count: u64, best: f64) -> serumui.components.DataGridValue {
     let text = reading(run, metric)
     if text.is_empty() { return .Empty }
     let value = number(text)
@@ -134,7 +134,7 @@ fn cell(run: Run, metric: Metric, count: u64, best: f64) -> serumui.components.D
 }
 
 /// Wide: a column for each engine. Narrow: a row for each engine.
-fn grid_rows(runs: [Run], metric: Metric, narrow: bool) -> Vec<serumui.components.DataGridRow> {
+priv fn grid_rows(runs: [Run], metric: Metric, narrow: bool) -> Vec<serumui.components.DataGridRow> {
     let out: Vec<serumui.components.DataGridRow> = []
     let i: u64 = 0
     while i < runs.len() {

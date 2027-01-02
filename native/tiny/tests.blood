@@ -7,14 +7,14 @@ test "damaged packs are refused" {
     for pack in damaged { assert (try inspect(pack.clone())).is_err() }
 }
 
-fn w(text: str, join: bool) -> Word { Word { text: text.clone(), start: 0.0, end: 0.0, join } }
+priv fn w(text: str, join: bool) -> Word { Word { text: text.clone(), start: 0.0, end: 0.0, join } }
 
 test "words are joined the way their language writes them" {
     assert joined([w("Good", false), w("day.", false)]) == "Good day."
     assert joined([w("你", false), w("好", true), w("。", true)]) == "你好。"
 }
 
-fn weight(j: u64, p: u64) -> i32 { ((j * 7 + p * 5) % 15).to_i64().to_i32() - 7 }
+priv fn weight(j: u64, p: u64) -> i32 { ((j * 7 + p * 5) % 15).to_i64().to_i32() - 7 }
 
 test "a sentence of one unmatched quote has no words left" {
     let quote = [tiny.text.Word { w: "«", language: "", t: 0.0, te: 0.0, tw: 0.0, ts: [], join: false }]
@@ -165,25 +165,60 @@ test "TinyASR live keeps the final text across pauses, irregular packets and a p
         for i in 0..2 { file.items.copy_from_slice(i * stride, pcm, 0, pcm.len()) }
         let stop = std.sync.Atomic.new<u32>(0)
         let whole = e.start_live("en")?
-        let expected = e.feed(mut whole, file, true, stop)?
+        let expected = e.feed(mut whole, file, true) { stop.load(.Acquire) != 0 }?
         assert !expected.text.is_empty()
         let faint = [v / 500.0 for v in pcm]
         let soft = e.start_live("en")?
-        assert !e.feed(mut soft, faint, true, stop)?.text.is_empty()
+        assert !e.feed(mut soft, faint, true) { stop.load(.Acquire) != 0 }?.text.is_empty()
         assert soft.recording.pcm[..faint.len()].eq(faint)
         let s = e.start_live("en")?
         let start: u64 = 0
         for end in [37u64, FRAME + 17, stride + 73, file.len() - 37] {
-            let _ = e.feed(mut s, file[start..end], false, stop)?
+            let _ = e.feed(mut s, file[start..end], false) { stop.load(.Acquire) != 0 }?
             start = end
         }
-        let result = e.feed(mut s, file[start..], true, stop)?
+        let result = e.feed(mut s, file[start..], true) { stop.load(.Acquire) != 0 }?
         assert result.text == expected.text && result.language == "en"
         assert !s.prefix.is_empty() && s.recording.voiced.view_of().eq(whole.recording.voiced)
         let empty = e.start_live("en")?
-        assert e.feed(mut empty, file[pcm.len()..stride], true, stop)?.text.is_empty()
+        assert e.feed(mut empty, file[pcm.len()..stride], true) { stop.load(.Acquire) != 0 }?.text.is_empty()
         let cancelled = e.start_live("en")?
         stop.store(1, .Release)
-        assert (try e.feed(mut cancelled, pcm, false, stop)) is .Err(err) && err.kind == .Cancelled
+        assert (try e.feed(mut cancelled, pcm, false) { stop.load(.Acquire) != 0 }) is .Err(err) && err.kind == .Cancelled
+    }
+}
+
+@timeout(ms: 120_000)
+test "a long live recording forgets old audio without changing the text" {
+    let r = Recording { lang: 0, pcm: Vec.filled<f32>(3 * FRAME + 5, 0.5), voiced: [true, false, true] }
+    r.pcm[FRAME] = 0.0
+    forget(mut r, 1, 2)
+    assert r.pcm.view_of().eq(Vec.filled<f32>(2 * FRAME + 5, 0.5)) && r.voiced.view_of().eq([true, true]) && r.dropped == 1
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let .Some(pack) = std.sys.Env.var("TINYASR_PACK") else { return }
+        let .Some(vad) = std.sys.Env.var("SILERO_GGUF") else { return }
+        let path = ".bench/references/tdt/pcm/turn-complete-en.f32"
+        if !std.sys.Fs.exists(path)? { return }
+        let e = Engine.new(std.sys.Fs.read(pack)?, std.sys.Fs.read(vad)?)?
+        if !e.languages().contains("en") { return }
+        let bytes = std.sys.Fs.read(path)?
+        let pcm = [std.f32.from_bits(std.bytes.load_u32_le(bytes, 4 * i)) for i in 0..bytes.len() / 4]
+        let file: Vec<f32> = []
+        for gap in [100u64, 1, 1] {
+            tiny.num.append(mut file, pcm)
+            for _ in 0..gap * RATE { file.push(0.0) }
+        }
+        let whole = e.start_live("en")?
+        let expected = e.feed(mut whole, file, true) { false }?
+        let s = e.start_live("en")?
+        let step = RATE + 37
+        let start: u64 = 0
+        while start + step < file.len() {
+            let _ = e.feed(mut s, file[start..start + step], false) { false }?
+            assert s.recording.pcm.len() < 180 * RATE
+            start += step
+        }
+        assert e.feed(mut s, file[start..], true) { false }?.text == expected.text
+        assert !expected.text.is_empty() && s.recording.dropped > 60 * SECOND
     }
 }

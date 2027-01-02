@@ -55,25 +55,25 @@ priv fn families(site: bloody.Site) -> Vec<Family> {
             id: "parakeet", name: "Parakeet", suits: "Start here for English."
             about: "v3 and Ultra cover 25 European languages."
             facts: ["Models|4", "Download|730 to 740 MB", "Runs on|Mac Metal, or Linux NVIDIA", "M4 Pro speed|${measurement(site, "parakeet_speed")}× real time", "Word errors|${measurement(site, "parakeet_wer")}%"]
-            command: "transcribe -m parakeet recording.wav"
+            command: "transcribe -m parakeet-unified-en-0.6b recording.wav"
         }
         Family {
             id: "whisper", name: "Whisper", suits: "Every size, from tiny to large."
             about: "Trade download size for accuracy across 12 checkpoints."
             facts: ["Models|12", "Download|46 MB to 1.67 GB", "Runs on|Mac Metal, or Linux NVIDIA"]
-            command: "transcribe -m whisper-base-en recording.wav"
+            command: "transcribe -m whisper-base.en recording.wav"
         }
         Family {
             id: "qwen", name: "Qwen3", suits: "Automatic language detection."
             about: "Detects the language on the fly, including HK Cantonese–English."
             facts: ["Models|3", "Download|850 MB to 2.19 GB", "Runs on|Mac Metal, or Linux NVIDIA"]
-            command: "transcribe -m qwen recording.wav"
+            command: "transcribe -m qwen3-asr-1.7b recording.wav"
         }
         Family {
             id: "cohere", name: "Cohere", suits: "14 languages, fast."
             about: "Cohere Transcribe 2 full size and smaller Nano."
             facts: ["Models|2", "Download|528 MB to 2.35 GB", "Runs on|Mac Metal, or Linux NVIDIA", "Nano speed|${measurement(site, "nano_speed")}× real time"]
-            command: "transcribe -m cohere-nano recording.wav"
+            command: "transcribe -m cohere-transcribe-2.0-nano recording.wav"
         }
         Family {
             id: "tinyasr", name: "TinyASR", suits: "No GPU required."
@@ -228,7 +228,7 @@ pub fn home(site: bloody.Site, _: bloody.Source) -> str {
 
 <section class="use" aria-labelledby="use-title" data-tabs="use">
   <h2 id="use-title">Use it from <span role="tab" id="use-cli-tab" aria-controls="use-cli" aria-selected="true" tabindex="0">your terminal</span>, <span role="tab" id="use-app-tab" aria-controls="use-app" aria-selected="false" tabindex="-1">an app you already have</span> or <span role="tab" id="use-lib-tab" aria-controls="use-lib" aria-selected="false" tabindex="-1">your own Blood code</span>.</h2>
-  ${panel("use-cli", true, "<div><p>Pass a 16 kHz mono WAV and get text on stdout.</p><p><a href=\"/quick-start/#audio\">Convert other audio</a></p><a href=\"/cli/\">Every option</a></div><pre tabindex=\"0\">transcribe -m whisper-base-en sea.wav\n\n<span>Saturday, August 15th. The sea unbroken all round. No land in sight. The horizon seems extremely distant.</span></pre>")}
+  ${panel("use-cli", true, "<div><p>Pass a 16 kHz mono WAV and get text on stdout.</p><p><a href=\"/quick-start/#audio\">Convert other audio</a></p><a href=\"/cli/\">Every option</a></div><pre tabindex=\"0\">transcribe -m whisper-base.en sea.wav\n\n<span>Saturday, August 15th. The sea unbroken all round. No land in sight. The horizon seems extremely distant.</span></pre>")}
   ${panel("use-app", false, "<div><p>Drop-in replacement for transcribe.cpp v0.6.0. All 171 C symbols work from C, Python, Swift, TypeScript, or Rust.</p><a href=\"/install/#swap\">How to switch</a></div><pre tabindex=\"0\">TRANSCRIBE_LIBRARY=\"$$PWD/lib/libtranscribe.dylib\" \\\n  python3 app.py</pre>")}
   ${panel("use-lib", false, "<div><p>Open a model, pass PCM, get text—or keep a session open for live speech.</p><a href=\"/install/#embed\">Add it to a project</a></div><pre tabindex=\"0\">let model = transcribe.Model.open(path)?\nlet session = model.session()?\n\nlet result = session.transcribe(pcm, \"auto\")?\nstd.sys.Stdio.write_out(result.text)?</pre>")}
 </section>

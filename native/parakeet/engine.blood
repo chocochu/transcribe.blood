@@ -94,7 +94,7 @@ pub fn Engine.run(e: Engine, pcm: [f32], stop: std.sync.Atomic<u32>, mut trace: 
     }
 }
 
-fn Engine.encode(e: Engine, pcm: [f32], stop: std.sync.Atomic<u32>, mut trace: weights.Trace)
+priv fn Engine.encode(e: Engine, pcm: [f32], stop: std.sync.Atomic<u32>, mut trace: weights.Trace)
     -> Vec<f32> needs { compute.Api } fails { transcribe.Error } {
     let window = weights.Window { radius: e.model.att_radius }
     conformer.encode(e.gpu, e.file, e.model, e.tables, pcm, window, stop, mut trace)?

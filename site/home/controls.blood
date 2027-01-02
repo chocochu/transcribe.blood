@@ -1,10 +1,10 @@
 namespace home
 
 @derive(Copy)
-struct Tab { button: u32, panel: u32 }
+priv struct Tab { button: u32, panel: u32 }
 @derive(Copy)
-struct Command { button: u32, code: u32 }
-struct Controls { groups: Vec<Vec<Tab>> = [], commands: Vec<Command> = [] }
+priv struct Command { button: u32, code: u32 }
+pub struct Controls { priv groups: Vec<Vec<Tab>> = [], priv commands: Vec<Command> = [] }
 
 priv fn choose(tabs: [Tab], selected: u64, focus: bool) needs { Web } {
     for i in 0..tabs.len() {
@@ -17,7 +17,7 @@ priv fn choose(tabs: [Tab], selected: u64, focus: bool) needs { Web } {
     if focus { Web.focus(tabs[selected].button) }
 }
 
-fn controls(platform: str, agent: str) -> Controls needs { Web } {
+priv fn controls(platform: str, agent: str) -> Controls needs { Web } {
     let out = Controls {}
     for group in children(0, "[data-tabs]") {
         let tabs: Vec<Tab> = []
@@ -40,7 +40,7 @@ fn controls(platform: str, agent: str) -> Controls needs { Web } {
     out
 }
 
-fn Controls.handle(c: Controls, node: u32, action: str) -> bool needs { Web } {
+pub fn Controls.handle(c: Controls, node: u32, action: str) -> bool needs { Web } {
     for tabs in c.groups {
         for i in 0..tabs.len() {
             if node != tabs[i].button { continue }

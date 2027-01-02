@@ -14,10 +14,19 @@ test "model names are distinct from local paths and never match arbitrary URLs" 
         assert model_path("local.gguf")? == "local.gguf"
         assert model_path("./qwen")? == "./qwen"
         assert model_path("models\\qwen")? == "models\\qwen"
+        assert model_path("qwen3-asr-1.7b.gguf")? == "qwen3-asr-1.7b.gguf"
+        assert model_path("pack.tzf")? == "pack.tzf" && model_path("pack.tzf.gz")? == "pack.tzf.gz"
         std.sys.write_text("qwen", "local")?
         assert model_path("qwen")? == "qwen"
         let typo: Option<str> = try model_path("qwen-typo")
         assert typo is .None
+        let dotted = try { model_path("qwen3-asr-1.8b")? } catch {
+            transcribe.Error { message, .. } => message
+            _ => ?
+        }
+        assert dotted.starts_with("unknown model 'qwen3-asr-1.8b'")
+        std.sys.write_text("whisper-base.en", "local")?
+        assert model_path("whisper-base.en")? == "whisper-base.en"
         let no_home: Option<str> = try model_path("parakeet")
         assert no_home is .None
         std.sys.Env.Test.set("HOME", "/user")
@@ -29,10 +38,10 @@ test "model names are distinct from local paths and never match arbitrary URLs" 
         assert std.sys.Fs.read_text("qwen")? == "local"
         manage(.List)?
         let output = std.sys.Stdio.Capture.stdout_text()?
-        assert output.contains("parakeet") && output.contains("731 MB")
-        assert output.contains("parakeet-tdt") && output.contains("740 MB")
-        assert output.contains("whisper-base") && output.contains("85 MB")
-        assert output.contains("qwen-hk") && output.contains("2.19 GB")
+        assert output.contains("parakeet-unified-en-0.6b") && output.contains("731 MB")
+        assert output.contains("parakeet-tdt-0.6b-v3") && output.contains("740 MB")
+        assert output.contains("whisper-base.en") && output.contains("85 MB")
+        assert output.contains("qwen3-asr-1.7b-cantonese-hk") && output.contains("2.19 GB")
         assert output.contains("multilingual") && output.contains("Cantonese")
         assert !std.sys.Fs.exists(model_dir()?)?
     }
@@ -263,15 +272,38 @@ test "an interrupt is reported after restoring the signal handler" {
     }
 }
 
+test "short names from before 0.4.1 still work and find models already downloaded" {
+    let renamed = [
+        ("parakeet", "parakeet-unified-en-0.6b"), ("parakeet-tdt", "parakeet-tdt-0.6b-v3")
+        ("parakeet-tdt-v2", "parakeet-tdt-0.6b-v2"), ("qwen", "qwen3-asr-1.7b")
+        ("qwen-06b", "qwen3-asr-0.6b"), ("qwen-hk", "qwen3-asr-1.7b-cantonese-hk")
+        ("whisper-tiny-en", "whisper-tiny.en"), ("whisper-base-en", "whisper-base.en")
+        ("whisper-small-en", "whisper-small.en"), ("whisper-medium-en", "whisper-medium.en")
+        ("cohere-nano", "cohere-transcribe-2.0-nano"), ("cohere", "cohere-transcribe-2.0")
+        ("silero-vad", "silero-vad-v6.2")
+    ]
+    for (old, name) in renamed {
+        assert checkpoint(old)?.name == name
+        assert checkpoint_path_in(checkpoint(name)?, .Posix, "/m") == "/m/$old.gguf"
+    }
+    assert (try checkpoint("")) is .Err
+}
+
 test "every catalog entry has a unique path-safe name, pinned digest and HTTPS URL" {
     let seen: Vec<str> = []
     let items = catalog()
     assert items.len() == 60
     for item in items {
         assert !item.name.is_empty()
-        assert !item.name.contains("/") && !item.name.contains("\\") && !item.name.contains(".")
-        assert !seen.contains(item.name)
-        seen.push(item.name.clone())
+        assert !item.name.contains("/") && !item.name.contains("\\")
+        // model_path would take these for a local file
+        assert !item.name.ends_with(".gguf") && !item.name.ends_with(".tzf") && !item.name.ends_with(".tzf.gz")
+        for name in [item.name.clone(), item.old.clone()] {
+            if name.is_empty() { continue }
+            assert !seen.contains(name)
+            seen.push(name.clone())
+            assert checkpoint(name)?.url == item.url
+        }
         assert item.size > 0
         assert item.url.starts_with("https://huggingface.co/")
         assert item.sha256.len() == 64

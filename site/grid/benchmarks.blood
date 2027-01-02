@@ -1,12 +1,12 @@
 /// The benchmark table of the site. Frame code calls `draw` and `on`.
 namespace preview
 
-enum Msg {
+priv enum Msg {
     Show { metric: Metric }
     Grid { narrow: bool, action: serumui.components.DataGridAction }
 }
 
-struct Model {
+priv struct Model {
     theme: ui.tokens.Theme = .Dark
     metric: Metric = .Speed
     runs: Vec<Run> = []
@@ -16,8 +16,8 @@ struct Model {
 }
 
 /// Below this width each engine gets a row, not a column.
-const NARROW: f32 = 640.0
-const METRICS: [Metric; 4] = [.Speed, .Error, .Memory, .Wait]
+priv const NARROW: f32 = 640.0
+priv const METRICS: [Metric; 4] = [.Speed, .Error, .Memory, .Wait]
 
 priv fn filter_value(query: str, key: str) -> str {
     let value: Option<str> = try std.url.query_param(query, key)
@@ -26,7 +26,7 @@ priv fn filter_value(query: str, key: str) -> str {
 
 /// Resolve shared links from the table itself. For example, "Qwen3-ASR" selects a
 /// family, "Qwen3-ASR 1.7B" selects one model and "hk" selects the Cantonese FLEURS test.
-fn open_model(view: str) -> Model {
+priv fn open_model(view: str) -> Model {
     let fields = view.split("#")
     let memory = fields.len() == 2 && fields[1] == "memory"
     let metric = if memory { "memory" } else { filter_value(fields[0], "metric") }
@@ -71,12 +71,12 @@ fn open_model(view: str) -> Model {
     s
 }
 
-fn follow(mut m: Model, theme: ui.tokens.Theme) -> bool {
+priv fn follow(mut m: Model, theme: ui.tokens.Theme) -> bool {
     m.theme = theme
     true
 }
 
-fn metric_name(metric: Metric) -> str {
+priv fn metric_name(metric: Metric) -> str {
     match metric {
         .Speed => "Speed"
         .Error => "Error rate"
@@ -85,7 +85,7 @@ fn metric_name(metric: Metric) -> str {
     }
 }
 
-fn metric_hint(metric: Metric) -> str {
+priv fn metric_hint(metric: Metric) -> str {
     match metric {
         .Speed => "Audio length ÷ processing time. Higher is faster."
         .Error => "Errors per 100 reference units. Lower is better."
@@ -94,7 +94,7 @@ fn metric_hint(metric: Metric) -> str {
     }
 }
 
-fn columns(runs: [Run], metric: Metric, narrow: bool) -> Vec<serumui.components.DataGridColumn> {
+priv fn columns(runs: [Run], metric: Metric, narrow: bool) -> Vec<serumui.components.DataGridColumn> {
     if narrow {
         return [
             serumui.components.DataGridColumn { id: "model", label: "Model and test", width: 168.0, hideable: false, movable: false, resizable: false }
@@ -117,17 +117,17 @@ fn columns(runs: [Run], metric: Metric, narrow: bool) -> Vec<serumui.components.
     out
 }
 
-fn apply(s: Model, action: serumui.components.DataGridAction, narrow: bool) -> serumui.components.DataGridState {
+priv fn apply(s: Model, action: serumui.components.DataGridAction, narrow: bool) -> serumui.components.DataGridState {
     serumui.components.data_grid_apply(
         if narrow { s.narrow } else { s.grid }, action,
         grid_rows(s.runs, s.metric, narrow), columns(s.runs, s.metric, narrow),
     )
 }
 
-fn c(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
+priv fn c(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
 
 /// The site's own colors, so the table looks like part of the page.
-fn colors(theme: ui.tokens.Theme) -> serumui.Palette {
+priv fn colors(theme: ui.tokens.Theme) -> serumui.Palette {
     let base = serumui.palette(theme, .CrimsonNocturne)
     match theme {
         .Dark => serumui.Palette {

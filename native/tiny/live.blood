@@ -16,16 +16,19 @@ pub fn Engine.start_live(e: Engine, language: str) -> Live fails { transcribe.Er
     Live { recording: Recording { lang: resolve_language(e, language)?, pcm: [], voiced: [], live: true } }
 }
 
+/// The completed sentences. They never change, and the final text starts with them.
+pub fn Live.completed(live: Live) -> view str { live.prefix }
+
 // Read through the latest speech plus at most two quiet frames. If a
 // sentence is still open, keep its starting position for the next pass.
-priv fn Recording.refresh(mut s: Recording, r: Recognizer, end: u64, mut prefix: str, stop: std.sync.Atomic<u32>)
+priv fn Recording.refresh(mut s: Recording, r: Recognizer, end: u64, mut prefix: str, abort: () -> bool)
     -> str needs { std.tasks.Tasks } fails { transcribe.Error } {
     let n = s.voiced.len()
     s.voiced.truncate(end)
     let saved = s.cursor
     let text = prefix.clone()
     loop {
-        transcribe.check_cancelled(stop)?
+        if abort() { fail transcribe.Error { kind: .Cancelled, message: "cancelled" } }
         let words = r.next(mut s) ?? break
         if !text.is_empty() { text.push(" ") }
         text.push(joined(words))
@@ -49,29 +52,47 @@ priv fn refresh_at(voice: u64, n: u64, decoded: u64, final: bool) -> Option<u64>
     .Some(end)
 }
 
+// Keep memory steady in a long recording. Completed sentences are never read
+// again, and a long silence is read only near its ends. Forget at least 30
+// seconds at a time, so the rest is rarely copied.
+priv fn Live.trim(mut live: Live) {
+    let c = live.recording.cursor
+    let past = c.open - std.num.min(c.open, c.before + SECOND)
+    if past >= TURN {
+        forget(mut live.recording, 0, past)
+        live.recording.cursor.open -= past
+        live.recording.cursor.last_end -= (past * FRAME).to_f64() / RATE.to_f64()
+        live.voice -= past
+        live.decoded -= past
+    }
+    let n = live.recording.voiced.len()
+    if n >= live.voice + 3 * TURN { forget(mut live.recording, live.voice + TURN, n - TURN) }
+}
+
 /// Accept each sample once. Keep the raw decode for release even
 /// when the last displayed update omitted unconfirmed words.
-pub fn Engine.feed(e: Engine, mut live: Live, pcm: [f32], final: bool, stop: std.sync.Atomic<u32>)
+pub fn Engine.feed(e: Engine, mut live: Live, pcm: [f32], final: bool, abort: () -> bool)
     -> transcribe.Transcript needs { std.tasks.Tasks } fails { transcribe.Error } {
-    transcribe.check_cancelled(stop)?
+    if abort() { fail transcribe.Error { kind: .Cancelled, message: "cancelled" } }
     let r = e.recognizer
     let lang = r.model.langs[live.recording.lang]
     tiny.num.append(mut live.recording.pcm, pcm)
     let before = live.recording.voiced.len()
-    let voiced = live.recording.label(r, mut live.detector, final) { stop.load(.Acquire) != 0 }?
+    let voiced = live.recording.label(r, mut live.detector, final, abort)?
     if voiced > 0 { live.voice = voiced }
     let n = live.recording.voiced.len()
     // Prepare a reply early but give a short hesitation time to pass
     // before showing the final word. No extra recognition pass is needed.
     let settled = live.voice + PAUSE
     if refresh_at(live.voice, n, live.decoded, final) is .Some(end) {
-        let next = provide { tiny.par.Few(decode_width()) } { live.recording.refresh(r, end, mut live.prefix, stop)? }
+        let next = provide { tiny.par.Few(decode_width()) } { live.recording.refresh(r, end, mut live.prefix, abort)? }
         if !final { tiny.text.preview(live.raw, next, mut live.shown, n >= settled, lang) }
         live.raw = move next
         live.decoded = end
     } else if !final && before < settled && n >= settled {
         tiny.text.preview("", live.raw, mut live.shown, true, lang)
     }
+    if !final { live.trim() }
     let text = if final { live.raw.clone() } else { live.shown.clone() }
     transcribe.Transcript { text, language: lang.code.clone() }
 }

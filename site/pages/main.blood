@@ -1,7 +1,7 @@
 /// Bloody owns navigation, search, documentation, live views and static output.
 namespace pages
 
-priv const VERSION: str = "0.4.0"
+priv const VERSION: str = "0.4.1"
 priv const REPOSITORY: str = "https://github.com/chocochu/transcribe.blood"
 priv const ABOUT: str = "Transcribe recordings or stream dictation on your own machine. An open-source CLI and library for macOS, Linux and Windows."
 

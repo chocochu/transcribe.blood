@@ -3,6 +3,7 @@ namespace links
 test "moved and retired fragments leave existing anchors and unrelated pages alone" {
     assert destination("/install", "", "transcribe", false).0 == "/quick-start/"
     assert destination("/install/", "", "vad", false).0 == "/models/#vad"
+    assert destination("/install/", "", "model", false).0 == "/models/#checkpoints"
     assert destination("/benchmarks/", "", "english-files", false).0 == "/benchmarks/whisper/#test-files5"
     assert destination(COMPARE, "", "dictation", false).0 == "/benchmarks/qwen/"
     assert destination("/benchmarks/", "", "test-fr43", false).0 == "${COMPARE}?dataset=fr43"

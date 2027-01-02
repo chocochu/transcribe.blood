@@ -4,25 +4,25 @@
 namespace tiny.fbank
 
 pub const BINS: u64 = 80
-const LEN: u64 = 400
-const SHIFT: u64 = 160
-const FFT: u64 = 512
+priv const LEN: u64 = 400
+priv const SHIFT: u64 = 160
+priv const FFT: u64 = 512
 
-struct Mel {
+priv struct Mel {
     first: u64,
     w: Vec<f32>,
 }
 
 pub struct Fbank {
-    window: Vec<f32>,
-    mel: Vec<Mel>,
+    priv window: Vec<f32>,
+    priv mel: Vec<Mel>,
     /// cos and sin of -2 pi k / 512, one after the other.
-    turn: Vec<f32>,
+    priv turn: Vec<f32>,
 }
 
-const PI: f64 = 3.141592653589793
+priv const PI: f64 = 3.141592653589793
 
-fn mel_scale(f: f64) -> f64 { 1127.0 * (1.0 + f / 700.0).ln() }
+priv fn mel_scale(f: f64) -> f64 { 1127.0 * (1.0 + f / 700.0).ln() }
 
 pub fn Fbank.new() -> Fbank {
     let window = Vec.new<f32>()
@@ -68,7 +68,7 @@ pub fn num_frames(n: u64) -> u64 { (n + SHIFT / 2) / SHIFT }
 pub fn num_ready(n: u64) -> u64 { if n < 280 { 0 } else { (n - 280) / SHIFT + 1 } }
 
 /// Frame `i` of the sound whose samples from `off` on are `x`.
-fn Fbank.frame(fb: Fbank, x: [f32], off: u64, i: u64, mut out: [f32]) {
+priv fn Fbank.frame(fb: Fbank, x: [f32], off: u64, i: u64, mut out: [f32]) {
     let n = (off + x.len()).to_i64()
     let start = (i * SHIFT + SHIFT / 2).to_i64() - (LEN / 2).to_i64()
     let w: [f32; 400] = [0.0f32; 400]

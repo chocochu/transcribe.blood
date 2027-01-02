@@ -32,13 +32,13 @@ ffmpeg -i english.mp3 -ar 16000 -ac 1 -c:a pcm_s16le english.wav
 ### Transcribe it [#transcribe]
 
 ```sh tab="Mac Metal or NVIDIA" tab-group="hardware"
-transcribe -m parakeet english.wav
+transcribe -m parakeet-unified-en-0.6b english.wav
 ```
 ```sh tab="CPU only"
 transcribe -m tinyasr-en-es-it-pt -l en english.wav
 ```
 
-Downloads on first run (`parakeet` 731 MB, `tinyasr` 33 MB), then works offline.
+Downloads on first run (`parakeet-unified-en-0.6b` 731 MB, `tinyasr` 33 MB), then works offline.
 
 :::tip[Expected output]
 We’ll be quite comfortable here, I told Conseil.
@@ -49,7 +49,7 @@ We’ll be quite comfortable here, I told Conseil.
 Add `--live` to replay the WAV at speaking speed (never opens your microphone):
 
 ```sh tab="Mac Metal or NVIDIA" tab-group="hardware"
-transcribe -m parakeet --live english.wav
+transcribe -m parakeet-unified-en-0.6b --live english.wav
 ```
 ```sh tab="CPU only"
 transcribe -m tinyasr-en-es-it-pt -l en --live english.wav

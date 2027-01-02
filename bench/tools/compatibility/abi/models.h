@@ -29,14 +29,15 @@ static Caps describe(Model *m, const char *family) {
     c.struct_size++;
     c.max_audio_ms = -1;
     OK(model_get_capabilities(m, &c));
-    CHECK(c.max_audio_ms == -1 && c.native_sample_rate == 16000 && c.supports_streaming == unified);
+    CHECK(c.max_audio_ms == -1 && c.native_sample_rate == 16000 && (c.supports_streaming == unified || qwen));
     api.capabilities_init(&c);
     OK(model_get_capabilities(m, &c));
     CHECK(c.native_sample_rate == 16000 && c.n_languages > 0 && c.languages);
-    CHECK(c.supports_streaming == unified && !c.supports_spec_decode && (!c.supports_translate || whisper));
+    // Only transcribe.blood streams Qwen. abi/tests/live.c covers that.
+    CHECK((c.supports_streaming == unified || qwen) && !c.supports_spec_decode && (!c.supports_translate || whisper));
     CHECK(c.max_timestamp_kind == (qwen ? TRANSCRIBE_TIMESTAMPS_NONE :
                                   whisper ? TRANSCRIBE_TIMESTAMPS_SEGMENT : TRANSCRIBE_TIMESTAMPS_TOKEN));
-    printf("capabilities %d %d %d %" PRId64 "\n", c.max_timestamp_kind, c.supports_streaming,
+    printf("capabilities %d %d %d %" PRId64 "\n", c.max_timestamp_kind, unified,
            c.supports_language_detect, c.max_audio_ms);
     for (int i = 0; i < c.n_languages; ++i) {
         CHECK(c.languages[i] && *c.languages[i]);
@@ -690,7 +691,7 @@ static void model_tests(const char *family, const char *path, const char *backen
     CHECK(!api.n_words(s) && !api.n_tokens(s));
     rows(s);
     if (same(family, "whisper")) whisper_options(s, pcm, n[0], caps);
-    if (caps.supports_streaming) {
+    if (same(family, "unified")) {
         stream(s, pcm, n[0], TRANSCRIBE_STREAM_COMMIT_AUTO);
         stream(s, pcm, n[0], TRANSCRIBE_STREAM_COMMIT_STABLE_PREFIX);
         stream(s, pcm, n[0], TRANSCRIBE_STREAM_COMMIT_ON_FINALIZE);

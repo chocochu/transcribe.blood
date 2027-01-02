@@ -1,7 +1,7 @@
 /// Node handles are local to this mount. Zero denotes the root when querying, or no match.
 namespace home
 
-extern service Web {
+priv extern service Web {
     fn find(parent: u32, selector: [u8], index: u32) -> u32 = "web_find"
     fn controls(tab: u32) -> u32 = "web_controls"
     fn matches(node: u32, selector: [u8]) -> bool = "web_matches"
@@ -45,9 +45,9 @@ extern service Web {
     fn composite(node: u32, mode: [u8]) = "web_composite"
 }
 
-fn find(selector: str) -> u32 needs { Web } { Web.find(0, selector, 0) }
+priv fn find(selector: str) -> u32 needs { Web } { Web.find(0, selector, 0) }
 
-fn children(parent: u32, selector: str) -> Vec<u32> needs { Web } {
+priv fn children(parent: u32, selector: str) -> Vec<u32> needs { Web } {
     let nodes: Vec<u32> = []
     loop {
         let id = Web.find(parent, selector, nodes.len().to_u32())
@@ -58,20 +58,20 @@ fn children(parent: u32, selector: str) -> Vec<u32> needs { Web } {
 }
 
 // Keep CSS values to a fraction of a pixel, including the tracking of individual letters.
-fn px(value: f32) -> str { "${std.text.fmt_f32_fixed(value, 3)}px" }
+priv fn px(value: f32) -> str { "${std.text.fmt_f32_fixed(value, 3)}px" }
 
-fn font(canvas: u32, weight: u32, size: f32) needs { Web } {
+priv fn font(canvas: u32, weight: u32, size: f32) needs { Web } {
     Web.font(canvas, "$weight ${px(size)} \"Helvetica Neue\",Helvetica,\"Segoe UI\",system-ui,sans-serif")
 }
 
 @derive(Copy)
-struct Size { w: f32, h: f32, scale: f32, width: u32, height: u32 }
+pub struct Size { priv w: f32, priv h: f32, priv scale: f32, priv width: u32, priv height: u32 }
 
-fn size_of(canvas: u32) -> Size needs { Web } {
+priv fn size_of(canvas: u32) -> Size needs { Web } {
     let w = Web.width(canvas).to_f32()
     let h = Web.height(canvas).to_f32()
     let scale = Web.scale().min(2.0)
     Size { w, h, scale, width: (w * scale + 0.5).to_u32(), height: (h * scale + 0.5).to_u32() }
 }
 
-fn Size.fit(s: Size, node: u32) needs { Web } { Web.size(node, s.width, s.height, s.scale) }
+pub fn Size.fit(s: Size, node: u32) needs { Web } { Web.size(node, s.width, s.height, s.scale) }

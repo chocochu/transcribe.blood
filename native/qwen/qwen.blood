@@ -92,15 +92,23 @@ priv fn complete(move out: Output) -> Output fails { transcribe.Error } {
     out
 }
 
-pub fn Engine.run(e: Engine, pcm: [f32], language: str, stop: std.sync.Atomic<u32>, mut trace: weights.Trace,
-                  mut previous: Preview, is_final: bool = true)
+/// Read the recording so far, reusing work from the previous preview. Only a
+/// complete preview becomes the next draft.
+pub fn Engine.listen(e: Engine, pcm: [f32], language: str, stop: std.sync.Atomic<u32>, mut trace: weights.Trace,
+                     mut previous: Preview, is_final: bool, n_ctx: u32 = 0, prompt: str = "", vocabulary: [str] = [])
     -> Output needs { compute.Api } fails { transcribe.Error } {
     defer { if is_final { previous = Preview {} } }
     let audio = encoder.encode(e.gpu, e.file, e.model, pcm, stop, mut trace, mut previous.audio, is_final)?
-    let out = complete(generate(e, audio, language, stop, mut trace, mut previous, is_final)?)?
-    if !is_final {
+    let out = generate(e, audio, language, stop, mut trace, mut previous, is_final, n_ctx, prompt, vocabulary)?
+    if !is_final && out.partial is .None {
         previous.draft.clear()
         previous.draft.append_copy(out.generated)
     }
     out
+}
+
+pub fn Engine.run(e: Engine, pcm: [f32], language: str, stop: std.sync.Atomic<u32>, mut trace: weights.Trace,
+                  mut previous: Preview, is_final: bool = true)
+    -> Output needs { compute.Api } fails { transcribe.Error } {
+    complete(e.listen(pcm, language, stop, mut trace, mut previous, is_final)?)?
 }

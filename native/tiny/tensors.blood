@@ -6,16 +6,16 @@ namespace tiny.tensors
 pub struct Wrong { pub why: str }
 
 pub struct Tensors {
-    file: Vec<u8>,
-    cfg: Map<str, i32>,
+    priv file: Vec<u8>,
+    priv cfg: Map<str, i32>,
     /// Language codes and writing rules (TZF3 on).
     pub text: Map<str, str>,
-    t: Map<str, Tensor>,
+    priv t: Map<str, Tensor>,
     pub pieces: Vec<str>,
 }
 
 /// Where a weight's numbers are in the file.
-struct Tensor {
+priv struct Tensor {
     rows: u64,
     /// Weights in a row.
     cols: u64,
@@ -28,19 +28,19 @@ struct Tensor {
     scale: Vec<f32>,
 }
 
-const TRUNCATED: str = "model file: truncated"
-const BAD: str = "model file: corrupted tensor header"
-const MISSING: str = "model file: a tensor is missing (corrupted or wrong version?)"
-const SHAPE: str = "model file: a tensor has an unexpected shape (corrupted or wrong version?)"
-const SETTING: str = "model file: a setting is missing or out of range (corrupted or wrong version?)"
+priv const TRUNCATED: str = "model file: truncated"
+priv const BAD: str = "model file: corrupted tensor header"
+priv const MISSING: str = "model file: a tensor is missing (corrupted or wrong version?)"
+priv const SHAPE: str = "model file: a tensor has an unexpected shape (corrupted or wrong version?)"
+priv const SETTING: str = "model file: a setting is missing or out of range (corrupted or wrong version?)"
 /// More weights than any real file holds: keeps products of sizes far from overflowing.
-const MOST: u64 = 1 << 32
+priv const MOST: u64 = 1 << 32
 
 pub fn shape() -> Wrong { Wrong { why: SHAPE } }
 
 @derive(Copy)
 pub struct Reader {
-    at: u64
+    priv at: u64
 }
 
 /// Where the next `n` bytes start, once checked.
@@ -115,7 +115,7 @@ pub fn Tensors.parse(move file: Vec<u8>) -> Tensors fails { Wrong } {
     Tensors { file, cfg, text, t, pieces }
 }
 
-fn read_tensor(b: [u8], mut r: Reader, mixed: bool) -> Tensor fails { Wrong } {
+priv fn read_tensor(b: [u8], mut r: Reader, mixed: bool) -> Tensor fails { Wrong } {
     let whole = mixed && r.byte(b)? == 1
     let rows: u64 = 1
     let n: u64 = 1
@@ -156,7 +156,7 @@ fn read_tensor(b: [u8], mut r: Reader, mixed: bool) -> Tensor fails { Wrong } {
 
 /// Weight (r, c) as an integer, before its scale.
 @inline(always)
-fn code(t: Tensor, file: [u8], r: u64, c: u64) -> i32 {
+priv fn code(t: Tensor, file: [u8], r: u64, c: u64) -> i32 {
     let i = r * t.row + c
     if t.bits == 8 {
         let v = file[t.at + i].to_i32()
@@ -168,7 +168,7 @@ fn code(t: Tensor, file: [u8], r: u64, c: u64) -> i32 {
 }
 
 /// Weight (r, c).
-fn value(t: Tensor, file: [u8], r: u64, c: u64) -> f32 {
+priv fn value(t: Tensor, file: [u8], r: u64, c: u64) -> f32 {
     if t.bits == 0 { return f32_at(file, t.at + (r * t.cols + c) * 4) }
     code(t, file, r, c).to_f32() * t.scale[r * (t.row / t.group) + c / t.group]
 }
@@ -299,7 +299,7 @@ pub fn Tensors.conv(w: Tensors, k: str, cout: u64, cin: u64) -> tiny.linear.Line
 }
 
 /// 32 bits read as a signed number.
-fn signed(v: u64) -> i32 { (if v >= 0x8000_0000 { v.to_i64() - 0x1_0000_0000 } else { v.to_i64() }).to_i32() }
+priv fn signed(v: u64) -> i32 { (if v >= 0x8000_0000 { v.to_i64() - 0x1_0000_0000 } else { v.to_i64() }).to_i32() }
 
 /// Byte weights with one scale a row, as they are in the file: codes, scales. None: another kind.
 pub fn Tensors.bytes(w: Tensors, k: str) -> Option<(Vec<i8>, Vec<f32>)> {

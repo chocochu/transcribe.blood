@@ -2,21 +2,21 @@ namespace home
 
 /// A demo runs once on entering the viewport, then only when its button is pressed.
 @derive(Copy)
-struct Replay {
-    area: u32, button: u32
-    duration: f64 = 0.0
-    start: Option<f64> = .None
-    elapsed: f64 = 0.0
+pub struct Replay {
+    priv area: u32, priv button: u32
+    priv duration: f64 = 0.0
+    priv start: Option<f64> = .None
+    priv elapsed: f64 = 0.0
 }
 
-fn Replay.arm(mut r: Replay, reduced: bool, threshold: f64) needs { Web } {
+pub fn Replay.arm(mut r: Replay, reduced: bool, threshold: f64) needs { Web } {
     if reduced { r.elapsed = r.duration; return }
     Web.hidden(r.button, false)
     Web.listen(r.button, "click")
     Web.watch(r.area, threshold)
 }
 
-fn Replay.begin(mut r: Replay, node: u32, action: str, value: f64, now: f64) -> bool needs { Web } {
+pub fn Replay.begin(mut r: Replay, node: u32, action: str, value: f64, now: f64) -> bool needs { Web } {
     let first = action == "visible" && node == r.area && value > 0.0 && r.start is .None
     if !first && !(action == "click" && node == r.button) { return false }
     r.start = .Some(now)
@@ -25,14 +25,14 @@ fn Replay.begin(mut r: Replay, node: u32, action: str, value: f64, now: f64) -> 
     true
 }
 
-fn Replay.advance(mut r: Replay, now: f64) -> bool {
+pub fn Replay.advance(mut r: Replay, now: f64) -> bool {
     let .Some(start) = r.start else { return false }
     if r.elapsed >= r.duration { return false }
     r.elapsed = (now - start).max(0.0).min(r.duration)
     true
 }
 
-struct Page {
+priv struct Page {
     controls: Controls
     race: Race
     live: Live
