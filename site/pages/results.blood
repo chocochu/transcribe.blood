@@ -26,13 +26,16 @@ priv struct Benchmark {
     recordings: str
 }
 
+/// The release the results table was measured with. It can be older than `VERSION`.
+priv const MEASURED: str = "0.4.0"
+
 priv fn benchmark_data(input: str) -> Vec<Benchmark> {
     let rows: Vec<Benchmark> = []
     for line in input.split("\n") {
         if line.is_empty() || line.starts_with("test\t") { continue }
         let fields = line.split("\t")
         assert fields.len() == 19
-        if fields[2] == "transcribe.blood" { assert fields[3] == "v$VERSION" }
+        if fields[2] == "transcribe.blood" { assert fields[3] == "v$MEASURED" }
         rows.push(Benchmark {
             sample_id: fields[0].clone(), model: fields[1].clone(), engine: fields[2].clone()
             version: fields[3].clone(), mode: fields[4].clone(), speed: fields[5].clone()
