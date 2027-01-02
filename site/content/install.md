@@ -17,16 +17,16 @@ Intel Macs aren’t supported. [MIT licensed](/licenses/transcribe.blood-LICENSE
 
 ::include(parts/get-cli.md){cwd}
 
-The [curl installer](https://transcribe-blood.chocology.dev/install.sh) verifies checksums, installs to `~/.local/bin`, and updates in place when re-run. All platform packages and C SDKs are on the [v0.4.0 release](https://github.com/chocochu/transcribe.blood/releases/tag/v0.4.0).
+The [curl installer](https://transcribe-blood.chocology.dev/install.sh) verifies checksums, installs to `~/.local/bin`, and updates in place when re-run. All platform packages and C SDKs are on the [v0.4.1 release](https://github.com/chocochu/transcribe.blood/releases/tag/v0.4.1).
 
 Next: [Quick start](/quick-start/) · [Models](/models/)
 
 :::details[Windows ZIP]{#windows}
-Download the [Windows v0.4.0 ZIP](https://github.com/chocochu/transcribe.blood/releases/download/v0.4.0/transcribe-blood-0.4.0-x86_64-windows.zip) (runs TinyASR and Silero VAD on CPU).
+Download the [Windows v0.4.1 ZIP](https://github.com/chocochu/transcribe.blood/releases/download/v0.4.1/transcribe-blood-0.4.1-x86_64-windows.zip) (runs TinyASR and Silero VAD on CPU).
 :::
 
 :::details[Build from source]{#build}
-Requires [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28), Git, and Apple Clang (macOS) or Clang 18+ (Linux/Windows) from the [v0.4.0 source tree](https://github.com/chocochu/transcribe.blood/tree/v0.4.0). On Linux with NVIDIA CUDA 7.5+, build the CUDA kernels first ([CUDA guide](https://github.com/chocochu/transcribe.blood/blob/v0.4.0/bench/cuda/README.md)).
+Requires [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28), Git, and Apple Clang (macOS) or Clang 18+ (Linux/Windows) from the [v0.4.1 source tree](https://github.com/chocochu/transcribe.blood/tree/v0.4.1). On Linux with NVIDIA CUDA 7.5+, build the CUDA kernels first ([CUDA guide](https://github.com/chocochu/transcribe.blood/blob/v0.4.1/bench/cuda/README.md)).
 
 ```sh
 export PATH="$HOME/.blood/bin:$PATH"
@@ -94,7 +94,7 @@ otool -l /path/to/app | grep -A2 LC_RPATH
 | --- | --- |
 | Backends | <span class="tag tag-blue">Metal</span> (Apple Silicon) · <span class="tag tag-blue">CUDA</span> (Linux) · <span class="tag tag-amber">CPU</span> (TinyASR & Silero VAD) |
 | Threading | TinyASR: up to 4 threads/layer for C API files, 8 for live text and CLI/Blood. C API runs batches serially. |
-| Streaming & KV | Parakeet Unified, Qwen and TinyASR stream [live text](https://github.com/chocochu/transcribe.blood#show-live-text) via C API; Qwen requires default or F16 KV cache |
+| Streaming & KV | Parakeet Unified, Qwen and TinyASR stream [live text](https://github.com/chocochu/transcribe.blood/blob/main/docs/LIVE_TEXT.md) via C API; Qwen requires default or F16 KV cache |
 | Timestamps | Parakeet tokens · TinyASR words · Whisper & Cohere segments |
 | Test suite | <span class="tag tag-win">33/33</span> swap/rollback cases (C, Python, TS, Rust, Swift) · <span class="tag tag-win">187/212</span> upstream Python tests pass |
 

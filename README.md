@@ -25,7 +25,7 @@ Live dictation and file transcription · transcribe.cpp v0.6.0 C API · Offline 
 </p>
 
 <p>
-  <a href="https://github.com/chocochu/transcribe.blood/releases/tag/v0.4.0"><b>transcribe.blood v0.4.0</b></a> · Apple Silicon macOS 15+ (Metal), Linux x86-64 (NVIDIA CUDA &amp; CPU), Windows x86-64 (CPU) · PRs welcome for <b>M1–M5 testing</b>, <b>new model families</b>, <b>quantizations</b>, and <b>Vulkan</b>.
+  <a href="https://github.com/chocochu/transcribe.blood/releases/tag/v0.4.1"><b>transcribe.blood v0.4.1</b></a> · Apple Silicon macOS 15+ (Metal), Linux x86-64 (NVIDIA CUDA &amp; CPU), Windows x86-64 (CPU) · PRs welcome for <b>M1–M5 testing</b>, <b>new model families</b>, <b>quantizations</b>, and <b>Vulkan</b>.
 </p>
 
 </div>
@@ -58,7 +58,7 @@ Or install the same CLI with [Homebrew](https://brew.sh/).
 brew install chocochu/tap/transcribe-blood
 ```
 
-On Windows (`x86_64`), download the [v0.4.0 CLI ZIP](https://github.com/chocochu/transcribe.blood/releases/download/v0.4.0/transcribe-blood-0.4.0-x86_64-windows.zip) or install with [Scoop](https://scoop.sh/).
+On Windows (`x86_64`), download the [v0.4.1 CLI ZIP](https://github.com/chocochu/transcribe.blood/releases/download/v0.4.1/transcribe-blood-0.4.1-x86_64-windows.zip) or install with [Scoop](https://scoop.sh/).
 
 ```powershell
 scoop bucket add transcribe-blood https://github.com/chocochu/transcribe.blood
@@ -122,7 +122,7 @@ sh install.sh --version 0.0.28 && rm install.sh
 export PATH="$HOME/.blood/bin:$PATH"
 
 # 2. Clone & build (on Windows: blood --frozen build asr.main --release -o transcribe.exe)
-git clone --branch v0.4.0 https://github.com/chocochu/transcribe.blood && cd transcribe.blood
+git clone --branch v0.4.1 https://github.com/chocochu/transcribe.blood && cd transcribe.blood
 blood pkg fetch
 blood --frozen build asr.main --release -o ./transcribe
 
@@ -264,36 +264,8 @@ TRANSCRIBE_LIBRARY="$lib" python3 app.py
 | **Compiled apps** | Create `ln -s libtranscribe.dylib lib/libtranscribe.0.6.dylib` and match `@rpath/libtranscribe.0.6.dylib` ([switch & rollback guide](packaging/INSTALL.md#switch-an-existing-v060-app-and-roll-back)); static clients need rebuilding |
 | **Bindings tested** | [C & Python](bench/tools/compatibility/swap/README.md), [Swift, TypeScript & Rust](bench/tools/compatibility/bindings/README.md) |
 | **Backend & threading** | Metal on Apple Silicon or CUDA on Linux for GPU checkpoints. Silero VAD and TinyASR run on the CPU without a GPU (macOS, Linux, Windows). The C API uses a width of four for TinyASR files. [Live text, the CLI and Blood sessions](native/tiny/README.md) use up to eight per layer. Parakeet's predictor uses available CPU threads. Batches run serially. Qwen rejects `TRANSCRIBE_KV_TYPE_F32`. |
-| **Live text** | Parakeet Unified, Qwen and TinyASR through `transcribe_stream_*`. transcribe.cpp streams only Unified of these, so check `supports_streaming` |
+| **Live text** | Parakeet Unified, Qwen and TinyASR through `transcribe_stream_*` ([how to show it in an app](docs/LIVE_TEXT.md)) |
 | **Timestamps** | Live Qwen and TinyASR text has none. For files: Parakeet token times, TinyASR word times, Whisper & Cohere segment times in C API |
-
-### Show live text
-
-Run this on a background thread. `transcribe_stream_feed` can wait for the model, for up to half a second in a 40-second Qwen dictation on an M4 Pro.
-
-```c
-struct transcribe_run_params run;
-transcribe_run_params_init(&run);
-run.language = "en";  // Required for a TinyASR pack with several languages
-transcribe_stream_begin(session, &run, NULL);
-
-while (recording) {
-    int n = read_microphone(pcm);  // 16 kHz mono float, 20 ms at a time works well
-    struct transcribe_stream_update update;
-    transcribe_stream_update_init(&update);
-    transcribe_stream_feed(session, pcm, n, &update);
-    if (update.result_changed) {
-        struct transcribe_stream_text text;
-        transcribe_stream_text_init(&text);
-        transcribe_stream_get_text(session, &text);
-        show(text.committed_text, text.tentative_text);  // Replace the line. Copy the strings first.
-    }
-}
-transcribe_stream_finalize(session, NULL);
-save(transcribe_full_text(session));
-```
-
-Committed text never changes on screen, so an app can show the tentative rest in gray. TinyASR commits finished sentences. Qwen commits what three previews agree on, but rereads the whole recording each time and can later correct a word or add a comma. Save `transcribe_full_text`, which has the corrections. Previews get further apart in long Qwen recordings.
 
 ## Embed in Blood
 
@@ -347,6 +319,7 @@ Run `python3 -B bench/results/medians.py` (with `--upgrade`, `--whispers`, `--fl
 | --- | --- |
 | [bench](bench/README.md) · [bench/cuda](bench/cuda/README.md) | How to run each benchmark & Linux NVIDIA CUDA setup, parity and compatibility |
 | [bench/results/README.md](bench/results/README.md) · [accuracy.md](bench/results/accuracy.md) | Dictation latency, file speed, 41,260-file public parity, silence & VAD |
+| [docs/LIVE_TEXT.md](docs/LIVE_TEXT.md) | Show live text in an app with the C library |
 | [docs/PLAN.md](docs/PLAN.md) · [docs/OPTIMIZATIONS.md](docs/OPTIMIZATIONS.md) | Architecture roadmap (following [llama.blood](https://github.com/Heman10x-NGU/llama.blood/tree/43d65dd4480de96d230c98014667d6a70b69ea11)) & 33-technique optimization catalog |
 | [latency/dictation](bench/tools/latency/dictation/README.md) · [parity/qwen](bench/tools/parity/qwen/README.md) · [parity/unified](bench/tools/parity/unified/README.md) | Qwen verified preview reuse, Qwen3-ASR & Parakeet Unified benchmarks |
 | [parity/tdt](bench/tools/parity/tdt/README.md) · [parity/whisper](bench/tools/parity/whisper/README.md) | Parakeet TDT v3 token timing & Whisper multi-window decoding |

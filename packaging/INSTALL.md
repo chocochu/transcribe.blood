@@ -1,4 +1,4 @@
-# Install transcribe.blood 0.4.0
+# Install transcribe.blood 0.4.1
 
 Run speech recognition locally on:
 
@@ -23,7 +23,7 @@ The script installs `~/.local/bin/transcribe` without sudo or changes to your sh
 Use `--version` to pin a release or `--prefix` to choose an absolute install path. This example installs `$HOME/tools/bin/transcribe`.
 
 ```sh
-curl -fsSL https://transcribe-blood.chocology.dev/install.sh | sh -s -- --version 0.4.0 --prefix "$HOME/tools"
+curl -fsSL https://transcribe-blood.chocology.dev/install.sh | sh -s -- --version 0.4.1 --prefix "$HOME/tools"
 ```
 
 To uninstall, remove `~/.local/bin/transcribe` and `~/.local/share/doc/transcribe-blood` under the default prefix. [Cached models](#manage-downloaded-models) are separate.
@@ -36,7 +36,7 @@ brew install chocochu/tap/transcribe-blood
 
 **Windows**
 
-Download the [0.4.0 CLI ZIP](https://github.com/chocochu/transcribe.blood/releases/download/v0.4.0/transcribe-blood-0.4.0-x86_64-windows.zip) or install with [Scoop](https://scoop.sh/).
+Download the [0.4.1 CLI ZIP](https://github.com/chocochu/transcribe.blood/releases/download/v0.4.1/transcribe-blood-0.4.1-x86_64-windows.zip) or install with [Scoop](https://scoop.sh/).
 
 ```powershell
 scoop bucket add transcribe-blood https://github.com/chocochu/transcribe.blood
@@ -125,7 +125,7 @@ Run `transcribe models list` to see all 60 catalog names (including all 12 Whisp
 
 Add `--live` to replay the file at speaking speed with Parakeet Unified, Qwen or TinyASR. Replaceable previews go to stderr and the final transcript goes to stdout. Silence can produce text.
 
-Version 0.4.0 enables faster decoding for eligible files and TinyASR dictation. Words and punctuation can change. For the previous behavior, add `--parity` to a file command or use `--live --parity` with TinyASR.
+Since version 0.4.0, the CLI uses faster decoding for eligible files and TinyASR dictation. Words and punctuation can change. For the previous behavior, add `--parity` to a file command or use `--live --parity` with TinyASR.
 
 To use your own GGUF without a download, run `transcribe -m ./model.gguf recording.wav`.
 
