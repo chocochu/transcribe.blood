@@ -88,7 +88,7 @@ The first run downloads the selected model from Hugging Face and verifies its SH
 
 Run `transcribe models list` to see all 60 catalog models (4 Parakeet, 3 Qwen3-ASR, 12 Whisper, 2 Cohere, 38 TinyASR CPU packs covering 73 languages, and Silero VAD), or browse the [model catalog](https://transcribe-blood.chocology.dev/models/), [quick start](https://transcribe-blood.chocology.dev/quick-start/) and [CLI reference](https://transcribe-blood.chocology.dev/cli/).
 
-### Decoding in v0.4.0
+### Decoding in v0.4.1
 
 **Offline files** use parallel decoding by default with TinyASR on CPU, Parakeet TDT and F16 or Q8_0 Whisper on Apple Silicon. Whisper uses less padding for short files and detects the language once per recording. The file decoders split near pauses, skip steady noise and raise quiet voices.
 
