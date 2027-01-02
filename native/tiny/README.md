@@ -6,7 +6,7 @@ Runs [TinyASR](https://github.com/dkaraush/tinyasr) packs (`.tzf` or `.tzf.gz`) 
 - For files, the CLI and Blood session split near pauses and decode pieces in parallel. A minute of continuous speech yields four pieces. File and live decoding use the shared CPU pool with a scheduling width of up to eight. Files with sustained quiet speech get a volume boost. Short replies and pieces that end in speech get 320 ms of silence.
 - With `--live`, the [live decoder](live.blood) keeps completed sentences and prepares the final text during pauses. It raises the level of quiet passages and can [recover speech](recording.blood) when the first search returns no words. Previews can omit uncertain words. Always use the final result on release.
 - The faster defaults can change words and punctuation. Use `--parity` or `model.session(.None, true)` for the earlier file and live decoders. With `--live --parity`, each preview reads the recording from the start.
-- The C API retains sentence decoding with segment and word times. Vocabulary hints and the `.Stream` session mode are unsupported.
+- The C API keeps the earlier sentence decoder for files, with segment and word times. Its live text uses the live decoder and has no times. Vocabulary hints and the `.Stream` session mode are unsupported.
 
 ## Against the original
 

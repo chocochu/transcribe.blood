@@ -14,12 +14,13 @@ Status transcribe_stream_begin(Session *s, const Run *run, const StreamParams *p
     if (!s) return TRANSCRIBE_ERR_INVALID_ARG;
     if (run) CHECK(run, spec_k_drafts);
     transcribe_stream_commit_policy policy = TRANSCRIBE_STREAM_COMMIT_AUTO;
+    uint32_t agreement = 0;  // Previews in a row that settle text. Zero waits for the final.
     const Window *window = NULL;
     if (params) {
         CHECK(params, family);
         if (HAS(params, commit_policy)) policy = params->commit_policy;
-        if ((unsigned)policy > TRANSCRIBE_STREAM_COMMIT_STABLE_PREFIX ||
-            (HAS(params, stable_prefix_agreement_n) && params->stable_prefix_agreement_n > 32))
+        if (HAS(params, stable_prefix_agreement_n)) agreement = params->stable_prefix_agreement_n;
+        if ((unsigned)policy > TRANSCRIBE_STREAM_COMMIT_STABLE_PREFIX || agreement > 32)
             return TRANSCRIBE_ERR_INVALID_ARG;
         window = (const Window *)params->family;
     }
@@ -29,9 +30,15 @@ Status transcribe_stream_begin(Session *s, const Run *run, const StreamParams *p
     Status status = validate_run(s, run, &options);
     if (status != TRANSCRIBE_OK) return status;
     if (window) {
+        if (params->family->size >= sizeof *params->family &&
+            !transcribe_model_accepts_ext_kind(s->model, TRANSCRIBE_EXT_SLOT_STREAM, params->family->kind))
+            return TRANSCRIBE_ERR_INVALID_ARG;
         status = transcribe_ext_check(params->family, TRANSCRIBE_EXT_KIND_PARAKEET_BUFFERED_STREAM, sizeof *window);
         if (status != TRANSCRIBE_OK) return status;
     }
+    status = check_qwen(s);
+    if (status != TRANSCRIBE_OK) return status;
+    bool unified = s->model->family == PARAKEET;
     int left = frames(window ? window->left_ms : -1, 70);
     int chunk = frames(window ? window->chunk_ms : -1, 13);
     int right = frames(window ? window->right_ms : -1, 13);
@@ -44,23 +51,26 @@ Status transcribe_stream_begin(Session *s, const Run *run, const StreamParams *p
         free(snapshot);
         return TRANSCRIBE_ERR_BACKEND;
     }
-    uint64_t handle = 0;
-    if (options.n_vocabulary) status = validate_stream_vocabulary(s, &options);
+    if (policy == TRANSCRIBE_STREAM_COMMIT_ON_FINALIZE) agreement = 0;
+    else if (!agreement) agreement = 3;
+    // The request keeps its own copies of the caller's strings. The stream takes it over.
+    uint64_t handle = 0, request = 0;
+    status = prepare(s, &options, &request);
     if (!status) {
-        handle = tb_start(s->model->handle, left, chunk, right);
-        status = checked_call(handle ? TRANSCRIBE_OK : TRANSCRIBE_ERR_OOM);
+        transcribe_ffi_Callbacks cb = result_callbacks();
+        status = checked_call(tb_start(&cb, s->model->handle, request, left, chunk, right, agreement, &handle));
     }
     release_model(s->model);
     if (status != TRANSCRIBE_OK) {
         free(snapshot);
         return status;
     }
-    if (options.n_vocabulary)
+    if (unified && options.n_vocabulary)
         emit(TRANSCRIBE_LOG_LEVEL_WARN, "Parakeet vocabulary bias is available only for offline transcription.");
     clear_session(s);
     s->stream = (Stream){
         .handle = handle, .state = TRANSCRIBE_STREAM_ACTIVE, .policy = policy,
-        .chunk = chunk * 1280, .right = right * 1280, .keep_tags = options.keep_special_tags,
+        .chunk = unified ? chunk * 1280 : 0, .right = unified ? right * 1280 : 0,
     };
     s->results = snapshot;
     s->count = 1;
@@ -77,10 +87,15 @@ static Status step(Session *s, const float *pcm, int n, Result *next) {
     if (!acquire_model(s->model)) return TRANSCRIBE_ERR_BACKEND;
     Session *previous = activate_callback(s);
     transcribe_ffi_Callbacks cb = result_callbacks();
-    Status status = checked_call(tb_feed(&cb, s->model->handle, s->stream.handle, (uintptr_t)next,
-                                         pcm, n, s->stream.keep_tags));
+    Status status = checked_call(tb_feed(&cb, s->model->handle, s->stream.handle, (uintptr_t)next, pcm, n));
     activate_callback(previous);
     release_model(s->model);
+    // Only a final can be incomplete. A stream reports that through transcribe_was_truncated.
+    if (status == TRANSCRIBE_ERR_OUTPUT_TRUNCATED || status == TRANSCRIBE_ERR_OUTPUT_REPETITION) {
+        s->truncated = true;
+        emit(TRANSCRIBE_LOG_LEVEL_WARN, "The output was cut off. The transcript may be incomplete.");
+        status = TRANSCRIBE_OK;
+    }
     return status == TRANSCRIBE_OK ? next->status : status;
 }
 
@@ -105,41 +120,43 @@ static size_t token_prefix(const Result *r) {
     return pos;
 }
 
-// Buffered Unified has a native token boundary for both AUTO and
-// STABLE_PREFIX. ON_FINALIZE keeps the whole transcript tentative.
-static Status project_text(Session *s, const Result *next, bool final, Update *u) {
+// Unified settles whole tokens. TinyASR and Qwen report what they settled.
+// ON_FINALIZE keeps everything tentative.
+static Status project_text(Session *s, Result *next, bool final, Update *u) {
     Stream *stream = &s->stream;
     const char *old = transcribe_full_text(s);
     const char *full = next->text ? next->text : old;
-    size_t size = strlen(full);
-    size_t before = stream->committed_bytes;
-    size_t boundary = final ? size : stream->policy == TRANSCRIBE_STREAM_COMMIT_ON_FINALIZE ? 0 : token_prefix(next);
-    if (before > size || memcmp(full, old, before)) return TRANSCRIBE_ERR_BACKEND;
-    if (boundary < before) boundary = before;
-    char *prefix = NULL;
-    if (boundary && boundary < size) {
-        prefix = copy_text((const uint8_t *)full, boundary);
-        if (!prefix) return TRANSCRIBE_ERR_OOM;
+    size_t end = next->tentative;
+    if (stream->chunk) {
+        end = final ? strlen(full) : stream->policy == TRANSCRIBE_STREAM_COMMIT_ON_FINALIZE ? 0 : token_prefix(next);
+        if (end < stream->tentative) end = stream->tentative;
+        if (end > strlen(full) || memcmp(full, old, stream->tentative)) return TRANSCRIBE_ERR_BACKEND;
+        next->settled = copy_text((const uint8_t *)full, end);
+        if (!next->settled) return TRANSCRIBE_ERR_OOM;
     }
-    u->committed_changed = before != boundary;
-    u->tentative_changed = strcmp(old + before, full + boundary) != 0;
-    free(stream->prefix);
-    stream->prefix = prefix;
-    stream->committed_bytes = boundary;
+    const char *before = stream->settled ? stream->settled : "";
+    u->committed_changed = strcmp(before, next->settled) != 0;
+    u->tentative_changed = strcmp(old + stream->tentative, full + end) != 0;
+    u->result_changed = final || stream->chunk || u->committed_changed || u->tentative_changed || strcmp(old, full);
+    free(stream->settled);
+    stream->settled = next->settled;
+    next->settled = NULL;
+    stream->tentative = end;
     return TRANSCRIBE_OK;
 }
 
 static Status publish(Session *s, Result *next, int n, bool final, Update *u) {
-    if (next->text || final) {
+    if (next->text || next->settled || final) {
         Status status = project_text(s, next, final, u);
         if (status != TRANSCRIBE_OK) return status;
-        u->result_changed = true;
     }
     Stream *stream = &s->stream;
     stream->received += n;
     if (final) {
         stream->committed = stream->received;
         stream->state = TRANSCRIBE_STREAM_FINISHED;
+    } else if (!stream->chunk) {
+        if (next->read) stream->committed = next->read;
     } else if (stream->received >= stream->chunk + stream->right) {
         stream->committed = (stream->received - stream->right) / stream->chunk * stream->chunk;
     }
@@ -153,6 +170,13 @@ static Status publish(Session *s, Result *next, int n, bool final, Update *u) {
             token->word_index = -1;
             if (token->t1_ms > stream->received / 16) token->t1_ms = stream->received / 16;
             if (token->t0_ms > token->t1_ms) token->t0_ms = token->t1_ms;
+        }
+        if (!stream->chunk && *next->text) {
+            next->segments = calloc(1, sizeof *next->segments);
+            if (!next->segments) return TRANSCRIBE_ERR_OOM;
+            next->n_segments = 1;
+            next->segments->text = next->text;
+            next->segments->t1_ms = stream->received / 16;
         }
         next->kind = next->n_tokens ? TRANSCRIBE_TIMESTAMPS_TOKEN : TRANSCRIBE_TIMESTAMPS_NONE;
         free_result(s->results);
@@ -210,14 +234,13 @@ Status transcribe_stream_get_text(const Session *s, struct transcribe_stream_tex
     CHECK(out, raw_tentative_start_bytes);
     const char *full = transcribe_full_text(s);
     bool stream = s && s->stream.state != TRANSCRIBE_STREAM_IDLE;
-    size_t size = strlen(full);
-    size_t committed = stream ? s->stream.committed_bytes : 0;
-    const char *prefix = !committed ? "" : s->stream.prefix ? s->stream.prefix : full;
+    size_t size = strlen(full), start = stream ? s->stream.tentative : 0;
+    const char *settled = stream && s->stream.settled ? s->stream.settled : "";
     struct transcribe_stream_text text = {
         .full_text = full, .full_text_bytes = size,
-        .committed_text = prefix, .committed_text_bytes = committed,
-        .tentative_text = stream ? full + committed : "", .tentative_text_bytes = stream ? size - committed : 0,
-        .raw_tentative_start_bytes = committed,
+        .committed_text = settled, .committed_text_bytes = strlen(settled),
+        .tentative_text = stream ? full + start : "", .tentative_text_bytes = stream ? size - start : 0,
+        .raw_tentative_start_bytes = start,
     };
     WRITE(out, text);
     return TRANSCRIBE_OK;

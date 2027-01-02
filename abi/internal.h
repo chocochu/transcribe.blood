@@ -90,6 +90,11 @@ typedef struct {
     struct transcribe_token *tokens;
     Timings timings;
     Chunks chunks;
+    // Live text only: the text an app can show as done, where the rest starts
+    // in the full text, and the samples read so far.
+    char *settled;
+    size_t tentative;
+    int64_t read;
 } Result;
 
 typedef struct {
@@ -99,10 +104,9 @@ typedef struct {
     transcribe_stream_commit_policy policy;
     int32_t revision;
     int64_t received, committed;
-    size_t committed_bytes;
-    char *prefix; // Only allocated when a partial prefix needs its own terminator.
-    int32_t chunk, right;
-    bool keep_tags;
+    char *settled;  // Append-only, even if the model later revises these words.
+    size_t tentative;  // Where the rest starts in the full text.
+    int32_t chunk, right;  // Parakeet's window in samples. Zero for other families.
     int n_tokens;
 } Stream;
 
@@ -131,6 +135,7 @@ void free_result(Result *result);
 void clear_session(Session *session);
 void end_stream(Stream *stream);
 Status validate_run(Session *s, const Run *params, Run *out);
-Status validate_stream_vocabulary(const Session *s, const Run *params);
+Status prepare(const Session *s, const Run *p, uint64_t *request);
+Status check_qwen(const Session *s);
 Status finish_result(Result *r, const Model *model, transcribe_timestamp_kind requested, int samples);
 bool finite_pcm(const float *pcm, int n);

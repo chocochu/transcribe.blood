@@ -18,6 +18,14 @@ static void tb_timings(uint64_t address, uint64_t mel, uint64_t encode, uint64_t
     r->timings.decode_ms = decode / 1.0e6f;
 }
 
+static void tb_progress(uint64_t address, const uint8_t *settled, size_t n, uint64_t tentative, uint64_t samples) {
+    Result *r = (Result *)address;
+    r->settled = copy_text(settled, n);
+    if (!r->settled) r->status = TRANSCRIBE_ERR_OOM;
+    r->tentative = tentative;
+    r->read = (int64_t)samples;
+}
+
 // Each collection comes from one fixed-length Blood vector. Allocate once
 // on its first callback. A failed allocation poisons only this result.
 static void *rows(Result *r, void *storage, int used, uint64_t count, size_t width) {
@@ -88,6 +96,7 @@ transcribe_ffi_Callbacks result_callbacks(void) {
         .log_warning = TB_FN(tb_log_warning),
         .aborted = TB_FN(tb_aborted),
         .text = TB_FN(tb_text),
+        .progress = TB_FN(tb_progress),
         .timings = TB_FN(tb_timings),
         .segment = TB_FN(tb_segment),
         .word = TB_FN(tb_word),
@@ -121,12 +130,13 @@ void free_result(Result *r) {
     free(r->text);
     free(r->raw);
     free(r->language);
+    free(r->settled);
     *r = (Result){0};
 }
 
 void clear_session(Session *s) {
     end_stream(&s->stream);
-    free(s->stream.prefix);
+    free(s->stream.settled);
     s->stream = (Stream){0};
     for (int i = 0; i < s->count; ++i) free_result(&s->results[i]);
     free(s->results);

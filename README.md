@@ -263,8 +263,37 @@ TRANSCRIBE_LIBRARY="$lib" python3 app.py
 | --- | --- |
 | **Compiled apps** | Create `ln -s libtranscribe.dylib lib/libtranscribe.0.6.dylib` and match `@rpath/libtranscribe.0.6.dylib` ([switch & rollback guide](packaging/INSTALL.md#switch-an-existing-v060-app-and-roll-back)); static clients need rebuilding |
 | **Bindings tested** | [C & Python](bench/tools/compatibility/swap/README.md), [Swift, TypeScript & Rust](bench/tools/compatibility/bindings/README.md) |
-| **Backend & threading** | Metal on Apple Silicon or CUDA on Linux for GPU checkpoints. Silero VAD and TinyASR run on the CPU without a GPU (macOS, Linux, Windows). The C API uses a width of four for TinyASR. The [CLI and Blood sessions](native/tiny/README.md) use up to eight per layer. Parakeet's predictor uses available CPU threads. Batches run serially. Qwen rejects `TRANSCRIBE_KV_TYPE_F32`. |
-| **Streaming & timestamps** | Buffered C API streaming on Unified only; Parakeet token times, TinyASR word times, Whisper & Cohere segment times in C API |
+| **Backend & threading** | Metal on Apple Silicon or CUDA on Linux for GPU checkpoints. Silero VAD and TinyASR run on the CPU without a GPU (macOS, Linux, Windows). The C API uses a width of four for TinyASR files. [Live text, the CLI and Blood sessions](native/tiny/README.md) use up to eight per layer. Parakeet's predictor uses available CPU threads. Batches run serially. Qwen rejects `TRANSCRIBE_KV_TYPE_F32`. |
+| **Live text** | Parakeet Unified, Qwen and TinyASR through `transcribe_stream_*`. transcribe.cpp streams only Unified of these, so check `supports_streaming` |
+| **Timestamps** | Live Qwen and TinyASR text has none. For files: Parakeet token times, TinyASR word times, Whisper & Cohere segment times in C API |
+
+### Show live text
+
+Run this on a background thread. `transcribe_stream_feed` can wait for the model, for up to half a second in a 40-second Qwen dictation on an M4 Pro.
+
+```c
+struct transcribe_run_params run;
+transcribe_run_params_init(&run);
+run.language = "en";  // Required for a TinyASR pack with several languages
+transcribe_stream_begin(session, &run, NULL);
+
+while (recording) {
+    int n = read_microphone(pcm);  // 16 kHz mono float, 20 ms at a time works well
+    struct transcribe_stream_update update;
+    transcribe_stream_update_init(&update);
+    transcribe_stream_feed(session, pcm, n, &update);
+    if (update.result_changed) {
+        struct transcribe_stream_text text;
+        transcribe_stream_text_init(&text);
+        transcribe_stream_get_text(session, &text);
+        show(text.committed_text, text.tentative_text);  // Replace the line. Copy the strings first.
+    }
+}
+transcribe_stream_finalize(session, NULL);
+save(transcribe_full_text(session));
+```
+
+Committed text never changes on screen, so an app can show the tentative rest in gray. TinyASR commits finished sentences. Qwen commits what three previews agree on, but rereads the whole recording each time and can later correct a word or add a comma. Save `transcribe_full_text`, which has the corrections. Previews get further apart in long Qwen recordings.
 
 ## Embed in Blood
 

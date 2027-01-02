@@ -21,6 +21,7 @@ pub struct Callbacks {
     pub timings: u64
     pub token: u64
     pub text: u64
+    pub progress: u64
     pub aborted: u64
     pub vocabulary: u64
     pub vad_aborted: u64
@@ -49,6 +50,7 @@ priv extern service Indirect {
     @indirect fn token(fp: u64, out: u64, capacity: u64, id: u32, p: f32, start: i64, end: i64,
                        part: u32, starts: bool, piece: [u8]);
     @indirect fn text(fp: u64, out: u64, text: [u8], raw: [u8], language: [u8]);
+    @indirect fn progress(fp: u64, out: u64, settled: [u8], tentative: u64, samples: u64);
     @indirect fn vocabulary(fp: u64, address: u64, index: u32) -> std.ffi.CStr;
     @indirect fn vad_aborted(fp: u64, session: u64) -> bool;
     @indirect fn vad_result(fp: u64, session: u64, first: u64, probs: [f32], n: u64,

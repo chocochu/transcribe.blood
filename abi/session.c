@@ -115,7 +115,7 @@ static const char *tb_vocabulary(uint64_t address, uint32_t index) {
     return ((const char *const *)address)[index];
 }
 
-static Status prepare(const Session *s, const Run *p, uint64_t *request) {
+Status prepare(const Session *s, const Run *p, uint64_t *request) {
     WhisperRun defaults;
     transcribe_whisper_run_ext_init(&defaults);
     const WhisperRun *w = p->family ? (const WhisperRun *)p->family : &defaults;
@@ -144,28 +144,22 @@ static Status prepare(const Session *s, const Run *p, uint64_t *request) {
                                     w->prompt_tokens ? w->n_prompt_tokens : 0, request));
 }
 
-// v0.6.0 validates the terms before starting a Unified stream, but only
-// the offline transducers use them. Keep no caller-owned strings.
-Status validate_stream_vocabulary(const Session *s, const Run *params) {
-    uint64_t request = 0;
-    Status status = prepare(s, params, &request);
-    if (status) return status;
-    tb_free_request(request);
-    return checked_call(0);
+Status check_qwen(const Session *s) {
+    if (s->model->family != QWEN) return TRANSCRIBE_OK;
+    if (s->limits.effective_n_ctx <= 256) return TRANSCRIBE_ERR_INPUT_TOO_LONG;
+    return s->kv_type == TRANSCRIBE_KV_TYPE_F32 ? TRANSCRIBE_ERR_NOT_IMPLEMENTED : TRANSCRIBE_OK;
 }
 
 static Status recognize(Session *s, Result *r, const float *pcm, int n, uint64_t request,
                         transcribe_timestamp_kind timestamps) {
     if (!pcm || n <= 0) return TRANSCRIBE_ERR_INVALID_ARG;
     if (s->abort && s->abort(s->userdata)) return TRANSCRIBE_ERR_ABORTED;
-    if (s->model->family == QWEN) {
-        if (s->limits.effective_n_ctx <= 256) return TRANSCRIBE_ERR_INPUT_TOO_LONG;
-        if (s->kv_type == TRANSCRIBE_KV_TYPE_F32) return TRANSCRIBE_ERR_NOT_IMPLEMENTED;
-    }
+    Status status = check_qwen(s);
+    if (status) return status;
     if (!acquire_model(s->model)) return TRANSCRIBE_ERR_BACKEND;
     Session *previous = activate_callback(s);
     transcribe_ffi_Callbacks cb = result_callbacks();
-    Status status = checked_call(tb_decode(&cb, s->model->handle, request, (uintptr_t)r, pcm, n));
+    status = checked_call(tb_decode(&cb, s->model->handle, request, (uintptr_t)r, pcm, n));
     activate_callback(previous);
     release_model(s->model);
     bool partial = status == TRANSCRIBE_ERR_OUTPUT_TRUNCATED || status == TRANSCRIBE_ERR_OUTPUT_REPETITION;

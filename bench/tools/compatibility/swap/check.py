@@ -192,7 +192,7 @@ def launch(client, lib, backend, case, model, pcm, cwd):
     return result, images
 
 
-def validate(r, case, backend, frozen):
+def validate(r, case, backend, frozen, stock):
     if r["version"] != "0.6.0" or not r["commit"] or r["missing"] != 3:
         raise ValueError("Wrong native version, missing commit metadata or wrong missing-model status")
     if r["backend"].lower() not in ({"cpu"} if backend == "cpu" else {"metal", "mtl0", "cuda", "cuda0"}):
@@ -208,7 +208,8 @@ def validate(r, case, backend, frozen):
         raise ValueError(f"Wrong returned timestamp kind: {r['kind']}")
     if case.timestamps != "none" and not r[case.timestamps + "s"]:
         raise ValueError(f"Missing {case.timestamps} timestamps")
-    if r["streaming"] != (case.model == "unified"):
+    # Only transcribe.blood streams Qwen.
+    if r["streaming"] != (case.model == "unified" or (case.model == "hk17" and not stock)):
         raise ValueError(f"Wrong streaming capability: {r['streaming']}")
     if case.mode == "stream":
         updates = r["updates"]
@@ -323,7 +324,7 @@ def main():
                     try:
                         result, images = launch(app, lib, chosen, case, model, pcm, tmp)
                         record.update(result=result, images=images)
-                        validate(result, case, chosen, frozen)
+                        validate(result, case, chosen, frozen, lib == STOCK)
                         commit = result["commit"]
                         if lib == STOCK and not is_pinned(commit, COMMIT):
                             raise ValueError(f"Unexpected stock commit: {commit}")
@@ -333,7 +334,7 @@ def main():
                             baseline = result
                         if baseline is not None:
                             expected = baseline | saved if phase == "candidate" else baseline
-                            compare(expected, result, *(["backend"] if mixed else []))
+                            compare(expected, result, "streaming", *(["backend"] if mixed else []))
                     except (OSError, ValueError, subprocess.TimeoutExpired) as error:
                         failures += 1
                         record["error"] = str(error)

@@ -1,0 +1,304 @@
+//! Live text for the C library. A feed that has enough new audio reads it
+//! before returning. Parakeet Unified appends to its text, TinyASR rereads
+//! the open sentence and Qwen rereads the whole recording.
+namespace transcribe_ffi
+
+/// The least new audio between two previews, in samples.
+priv const QWEN_STEP: u64 = 400 * transcribe.SAMPLE_RATE / 1000
+priv const TINY_STEP: u64 = 40 * transcribe.SAMPLE_RATE / 1000
+/// Qwen needs more than this many samples to compute its first frame.
+priv const QWEN_MIN: u64 = 200
+
+priv struct Stream {
+    request: Request
+    unified: Option<parakeet.Stream> = .None
+    tiny: Option<tiny.Live> = .None
+    preview: qwen.Preview = qwen.Preview.new()
+    /// Qwen's whole recording, or what TinyASR hasn't read yet.
+    pcm: Vec<f32> = []
+    received: u64 = 0
+    /// Where the next preview is due.
+    due: u64 = 0
+    /// The shown text is a complete reading of everything received.
+    exact: bool = false
+    text: str = ""
+    settled: Settled
+}
+
+/// The part of the text an app can show as done. It only grows, even when the
+/// model later changes its mind about a word or adds a comma.
+priv struct Settled {
+    /// Settle what this many previews in a row agree on. Zero waits for the final.
+    count: u64
+    recent: Vec<str> = []
+    text: str = ""
+}
+
+priv fn common_prefix(a: str, b: str) -> u64 {
+    let n: u64 = 0
+    while n < a.len() && n < b.len() && a.byte(n) == b.byte(n) { n += 1 }
+    while n > 0 && n < a.len() && (a.byte(n) & 0xc0) == 0x80 { n -= 1 }
+    n
+}
+
+// Letters, digits, vowel signs and the apostrophe in "don't".
+priv fn in_word(c: u32) -> bool {
+    std.text.is_alphanumeric(std.text.Char(c)) || c == 0x27 || c == 0x2019 || (c >= 0x300 && c < 0x2000)
+}
+
+// Chinese and Japanese have no spaces, so each of their characters is a word.
+priv fn joins(c: u32) -> bool { in_word(c) && (c < 0x2e80 || (c >= 0xac00 && c < 0xd7b0)) }
+
+// Step back from the middle of a word, then past any marks before it. The
+// next preview often replaces a closing mark.
+priv fn whole_words(text: str, end: u64) -> u64 {
+    let at: u64 = 0
+    let good: u64 = 0
+    let previous: u32 = 0x20
+    for c: u32 in text.chars() {
+        if in_word(previous) && !(joins(previous) && joins(c)) { good = at }
+        if at >= end { return good }
+        at += std.text.from_scalar(c).len()
+        previous = c
+    }
+    if in_word(previous) { at } else { good }
+}
+
+/// How far the two texts can drift apart and still be lined up, in characters.
+priv const DRIFT: u64 = 64
+
+// Where text continues after the settled words. Usually it starts with them.
+// Otherwise find the start of text that takes the fewest edits to match.
+priv fn continues_at(settled: str, text: str) -> u64 {
+    if text.starts_with(settled) { return settled.len() }
+    let same = common_prefix(settled, text)
+    let a: Vec<u32> = [c for c: u32 in settled[same..].chars()]
+    let b: Vec<u32> = [c for c: u32 in text[same..].chars()]
+    let far = a.len() + b.len() + 1
+    // Edits from the first i settled characters to the first j of text.
+    let row = [if j <= DRIFT { j } else { far } for j in 0..b.len() + 1]
+    for i in 1..a.len() + 1 {
+        let first = if i > DRIFT { i - DRIFT } else { 0 }
+        let last = std.num.min(b.len(), i + DRIFT)
+        if first > last { break }
+        let diagonal = if first == 0 { row[0] } else { row[first - 1] }
+        if first > 0 { row[first - 1] = far }
+        for j in first..last + 1 {
+            let up = row[j]
+            let best = up + 1
+            if j > 0 {
+                let swap = if a[i - 1] == b[j - 1] { 0u64 } else if in_word(a[i - 1]) == in_word(b[j - 1]) { 1 } else { 2 }
+                best = std.num.min(best, std.num.min(row[j - 1] + 1, diagonal + swap))
+            }
+            row[j] = best
+            diagonal = up
+        }
+    }
+    let best: u64 = 0
+    // On a tie a word was more likely replaced than dropped.
+    for j in 0..row.len() { if row[j] < row[best] || (row[j] == row[best] && j <= a.len()) { best = j } }
+    let at = same
+    for c in b[..best] { at += std.text.from_scalar(c).len() }
+    at
+}
+
+// Settle text up to end and return where its tentative part starts.
+priv fn Settled.extend(mut s: Settled, text: str, end: u64) -> u64 {
+    let start = continues_at(s.text, text)
+    if end <= start { return start }
+    s.text.push(text[start..end])
+    end
+}
+
+priv fn Settled.agree(mut s: Settled, text: str) -> u64 {
+    s.recent.push(text.clone())
+    if s.recent.len() > s.count { s.recent = s.recent.slice(1, s.recent.len()) }
+    if s.count == 0 || s.recent.len() < s.count { return s.extend(text, 0) }
+    let n = text.len()
+    for old in s.recent { n = std.num.min(n, common_prefix(text, old)) }
+    s.extend(text, whole_words(text, n))
+}
+
+// A preview runs on the caller's thread. Spend at most half of the audio's
+// duration on previews, so a slow computer shows fewer instead of falling behind.
+priv fn next_due(received: u64, step: u64, elapsed_ns: u64) -> u64 {
+    received + std.num.max(step, 2 * elapsed_ns / 1000 * transcribe.SAMPLE_RATE / 1_000_000)
+}
+
+priv fn begin(model: engine.Checkpoint, move request: Request, window: weights.Window, agreement: u32)
+    -> Stream fails { transcribe.Error } {
+    let s = Stream { request: move request, settled: Settled { count: agreement.to_u64() } }
+    if (try model.as_unified()) is .Ok(e) {
+        s.unified = .Some(e.start(window))
+    } else if (try model.as_tiny()) is .Ok(e) {
+        s.tiny = .Some(e.start_live(s.request.language)?)
+        s.due = TINY_STEP
+    } else {
+        let _ = model.as_qwen()?
+        s.due = QWEN_STEP
+    }
+    s
+}
+
+priv fn Stream.feed_unified(mut s: Stream, cb: Callbacks, out: u64, e: parakeet.Engine, pcm: [f32], flush: bool)
+    needs { compute.Api, std.tasks.Tasks, Indirect } fails { transcribe.Error } {
+    let stream = s.unified.take() ?? fail transcribe.Error { message: "no active stream" }
+    let stop = std.sync.Atomic.new<u32>(0)
+    let trace = weights.Trace {}
+    let before = stream.state.ids.len()
+    let value = e.feed(mut stream, pcm, flush, stop, mut trace)?
+    Indirect.timings(cb.timings, out, trace.mel_ns, trace.encode_ns, trace.decode_ns)
+    if stream.state.ids.len() != before {
+        parakeet_result(cb, out, e.model, value, stream.state.ids, stream.state.emissions, s.request.keep_tags)?
+    }
+    s.unified = .Some(move stream)
+}
+
+priv fn Stream.append(mut s: Stream, pcm: [f32]) {
+    s.pcm.reserve(pcm.len())
+    s.pcm.items.copy_from_slice(s.pcm.len(), pcm, 0, pcm.len())
+    s.received += pcm.len()
+}
+
+priv fn Stream.feed_tiny(mut s: Stream, cb: Callbacks, out: u64, e: tiny.Engine, pcm: [f32], flush: bool)
+    needs { std.tasks.Tasks, Indirect, IndirectAbort } fails { transcribe.Error } {
+    s.append(pcm)
+    if !flush && s.received < s.due { return }
+    let live = s.tiny.take() ?? fail transcribe.Error { message: "no active dictation" }
+    let start = std.perf.now_ns()
+    let abort_fn = cb.aborted
+    let value = e.feed(mut live, s.pcm, flush) { IndirectAbort.aborted(abort_fn) }?
+    let elapsed = std.perf.now_ns() - start
+    s.pcm.clear()
+    s.due = next_due(s.received, TINY_STEP, elapsed)
+    Indirect.timings(cb.timings, out, 0, 0, elapsed)
+    if flush || value.text != s.text { publish(cb, out, value, value.text) }
+    s.text = value.text.clone()
+    // The shown text can omit unconfirmed words, so it may also lack the end
+    // of a completed sentence.
+    let end = if s.settled.count == 0 { 0 } else { common_prefix(s.text, live.completed()) }
+    let start = s.settled.extend(s.text, if flush { s.text.len() } else { end })
+    Indirect.progress(cb.progress, out, s.settled.text, start, s.received)
+    s.tiny = .Some(move live)
+}
+
+// Everything is settled once the speaker stops.
+priv fn Stream.finish(mut s: Stream, cb: Callbacks, out: u64) needs { Indirect } {
+    let start = s.settled.extend(s.text, s.text.len())
+    Indirect.progress(cb.progress, out, s.settled.text, start, s.received)
+}
+
+/// Returns why the final text is incomplete, if it is.
+priv fn Stream.feed_qwen(mut s: Stream, cb: Callbacks, out: u64, e: qwen.Engine, pcm: [f32], flush: bool)
+    -> Option<transcribe.ErrorKind> needs { compute.Api, Indirect } fails { transcribe.Error } {
+    s.append(pcm)
+    if !pcm.is_empty() { s.exact = false }
+    if s.received <= QWEN_MIN || (flush && s.exact) {
+        if flush { s.finish(cb, out) }
+        return .None
+    }
+    if !flush && s.received < s.due { return .None }
+    let stop = std.sync.Atomic.new<u32>(0)
+    let trace = weights.Trace {}
+    let start = std.perf.now_ns()
+    let r = s.request
+    let result = e.listen(s.pcm, r.language, stop, mut trace, mut s.preview, flush, r.context,
+                          r.options.prompt, r.options.vocabulary)?
+    s.due = next_due(s.received, QWEN_STEP, std.perf.now_ns() - start)
+    Indirect.timings(cb.timings, out, trace.mel_ns, trace.encode_ns, trace.decode_ns)
+    // Cut-off audio can make the model repeat itself. Keep the last good
+    // preview and read everything again next time.
+    if !flush && result.partial is .Some { return .None }
+    s.exact = true
+    s.text = result.transcript.text.clone()
+    publish(cb, out, result.transcript, result.raw)
+    if flush { s.finish(cb, out) } else {
+        let start = s.settled.agree(s.text)
+        Indirect.progress(cb.progress, out, s.settled.text, start, s.received)
+    }
+    result.partial
+}
+
+@export("tb_start")
+pub fn start(cb: Callbacks, handle: u64, request: u64, left: u32, chunk: u32, right: u32, agreement: u32, mut stream: u64) -> i32 {
+    provide { std.Unsafe } {
+        provide { Indirect } {
+            // Take ownership of the request on every path.
+            let r = std.hot.box_into_inner<Request>(request)
+            let opened = std.hot.with_box<engine.Checkpoint, Result<Stream, transcribe.Error>>(handle) { model =>
+                try begin(model, move r, weights.Window { left, chunk, right }, agreement)
+            }
+            match move opened {
+                .Ok(value) => match std.hot.try_box_new_shared(move value) {
+                    .Ok(id) => {
+                        stream = id
+                        0
+                    }
+                    .Err(_) => OOM
+                }
+                .Err(err) => report(cb, err, BACKEND)
+            }
+        }
+    }
+}
+
+@export("tb_end")
+pub fn end(handle: u64) {
+    let _ = std.hot.box_into_inner<Stream>(handle)
+}
+
+@export("tb_feed")
+pub fn feed(cb: Callbacks, handle: u64, stream: u64, out: u64, pcm: [f32]) -> i32 {
+    provide { std.Unsafe } {
+        provide { compute.Api, std.tasks.PoolTasks, Indirect, IndirectAbort } {
+            std.hot.with_box<engine.Checkpoint, i32>(handle) { model =>
+                std.hot.with_box_mut<Stream, i32>(stream) { mut s =>
+                    let flush = pcm.is_empty()
+                    try {
+                        if (try model.as_unified()) is .Ok(e) {
+                            s.feed_unified(cb, out, e, pcm, flush)?
+                        } else if (try model.as_tiny()) is .Ok(e) {
+                            s.feed_tiny(cb, out, e, pcm, flush)?
+                        } else if s.feed_qwen(cb, out, model.as_qwen()?, pcm, flush)? is .Some(kind) {
+                            return if kind == .OutputRepetition { REPETITION } else { TRUNCATED }
+                        }
+                        0
+                    } catch { err => report(cb, err, BACKEND) }
+                }
+            }
+        }
+    }
+}
+
+test "text settles in whole words once enough previews in a row agree on it" {
+    let s = Settled { count: 3 }
+    assert s.agree("I want to by") == 0 && s.agree("I want to buy") == 0
+    assert s.agree("I want to buy a car.") == 9 && s.text == "I want to"
+    assert s.agree("I want to buy a car.") == 13 && s.text == "I want to buy"
+    assert s.agree("I want to buy a car.") == 19 && s.text == "I want to buy a car"
+    let last = Settled { count: 0 }
+    assert last.agree("Hello") == 0 && last.agree("Hello") == 0 && last.text.is_empty()
+    let text = "明天佢 bought"
+    assert whole_words(text, common_prefix(text, "明天你")) == "明天".len()
+    assert whole_words(text, text.len() - 1) == "明天佢".len() && whole_words(text, text.len()) == text.len()
+    assert whole_words("好。", 6) == 3 && whole_words("", 0) == 0
+}
+
+test "settled text keeps going after the model revises it" {
+    assert continues_at("they seem to grin how", "they seem to grin, how neatly") == "they seem to grin, how".len()
+    assert continues_at("I want to by the", "I want to buy the car") == "I want to buy the".len()
+    assert continues_at("重點係我係", "重點係我喺入面") == "重點係我喺".len()
+    assert continues_at("only", "Only, there") == 4 && continues_at("gone", "") == 0
+    assert continues_at("hi", "h yes") == 1
+    // A revision early in a long dictation.
+    let words = std.text.join(Vec.filled<str>(200, "word"), " ")
+    assert continues_at("one $words", "one, $words more") == words.len() + 5
+    let s = Settled { count: 2, text: "only" }
+    assert s.extend("Only, there are", 10) == 10 && s.text == "only, ther"
+    assert s.extend("Only, there are", 15) == 15 && s.text == "only, there are"
+}
+
+test "slow previews wait for more audio" {
+    assert next_due(16_000, QWEN_STEP, 50_000_000) == 16_000 + QWEN_STEP
+    assert next_due(16_000, QWEN_STEP, 1_000_000_000) == 48_000
+}

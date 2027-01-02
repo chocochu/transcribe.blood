@@ -93,8 +93,8 @@ otool -l /path/to/app | grep -A2 LC_RPATH
 | Area | Support |
 | --- | --- |
 | Backends | <span class="tag tag-blue">Metal</span> (Apple Silicon) · <span class="tag tag-blue">CUDA</span> (Linux) · <span class="tag tag-amber">CPU</span> (TinyASR & Silero VAD) |
-| Threading | TinyASR: up to 4 threads/layer in C API, 8 in CLI/Blood. C API runs batches serially. |
-| Streaming & KV | Qwen requires default or F16 KV cache; only Parakeet Unified streams via C API |
+| Threading | TinyASR: up to 4 threads/layer for C API files, 8 for live text and CLI/Blood. C API runs batches serially. |
+| Streaming & KV | Parakeet Unified, Qwen and TinyASR stream [live text](https://github.com/chocochu/transcribe.blood#show-live-text) via C API; Qwen requires default or F16 KV cache |
 | Timestamps | Parakeet tokens · TinyASR words · Whisper & Cohere segments |
 | Test suite | <span class="tag tag-win">33/33</span> swap/rollback cases (C, Python, TS, Rust, Swift) · <span class="tag tag-win">187/212</span> upstream Python tests pass |
 

@@ -78,6 +78,7 @@ static void tb_qwen(uint64_t address, bool detect, uint32_t context, uint64_t kv
     m->kv_elements = kv_elements;
     m->ms_per_token = (int32_t)(8ULL * hop * 1000 / 16000);
     m->caps.supports_language_detect = detect;
+    m->caps.supports_streaming = true;
     m->caps.max_audio_ms = max_audio_ms(m, m->context);
 }
 
@@ -93,6 +94,7 @@ static void tb_parakeet(uint64_t address, bool streaming, bool detect, bool long
 static void tb_tiny(uint64_t address) {
     Model *m = (Model *)address;
     m->family = TINYASR;
+    m->caps.supports_streaming = true;
     m->caps.max_timestamp_kind = TRANSCRIBE_TIMESTAMPS_WORD;
     m->long_form = true;
 }
@@ -173,7 +175,7 @@ bool transcribe_model_accepts_ext_kind(const Model *m, transcribe_ext_slot slot,
     if (!m) return false;
     if (slot == TRANSCRIBE_EXT_SLOT_RUN)
         return m->family == WHISPER && kind == TRANSCRIBE_EXT_KIND_WHISPER_RUN;
-    return slot == TRANSCRIBE_EXT_SLOT_STREAM && m->caps.supports_streaming
+    return slot == TRANSCRIBE_EXT_SLOT_STREAM && m->family == PARAKEET && m->caps.supports_streaming
         && kind == TRANSCRIBE_EXT_KIND_PARAKEET_BUFFERED_STREAM;
 }
 
