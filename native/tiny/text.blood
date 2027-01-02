@@ -259,10 +259,7 @@ pub fn preview(old: str, now: str, mut shown: str, pause: bool, l: tiny.langs.La
         if shown.is_empty() && k == 0 && b.len() > 1 { k = 1 }
         std.text.join(b[..k].to_vec(), " ")
     } else {
-        let n: u64 = 0
-        while n < old.len() && n < now.len() && old.byte(n) == now.byte(n) { n += 1 }
-        while n > 0 && n < now.len() && (now.byte(n) & 0xc0) == 0x80 { n -= 1 }
-        now[..n].clone()
+        now[..std.text.floor_char_boundary(now, std.bytes.common_prefix_len(old, now))].clone()
     }
     let candidate = without_last(value, { c => among(".,;:?!…。؟", c) || among(l.ends, c) || among(l.trim, c) })
     if candidate.len() > shown.len() { shown = candidate.clone() }

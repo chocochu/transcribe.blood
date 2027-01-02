@@ -41,10 +41,7 @@ priv struct Settled {
 }
 
 priv fn common_prefix(a: str, b: str) -> u64 {
-    let n: u64 = 0
-    while n < a.len() && n < b.len() && a.byte(n) == b.byte(n) { n += 1 }
-    while n > 0 && n < a.len() && (a.byte(n) & 0xc0) == 0x80 { n -= 1 }
-    n
+    std.text.floor_char_boundary(a, std.bytes.common_prefix_len(a, b))
 }
 
 // Letters, digits, vowel signs and the apostrophe in "don't".
@@ -125,7 +122,7 @@ priv fn Settled.extend(mut s: Settled, text: str, end: u64) -> u64 {
 
 priv fn Settled.agree(mut s: Settled, text: str) -> u64 {
     s.recent.push(text.clone())
-    if s.recent.len() > s.count { s.recent = s.recent.slice(1, s.recent.len()) }
+    if s.recent.len() > s.count { s.recent.drop_front(1) }
     if s.count == 0 || s.recent.len() < s.count { return s.extend(text, 0) }
     let n = text.len()
     // "car" isn't agreed on while an earlier preview says "carpet".
@@ -188,7 +185,7 @@ priv fn Stream.feed_tiny(mut s: Stream, cb: Callbacks, out: u64, e: tiny.Engine,
     Indirect.timings(cb.timings, out, 0, 0, elapsed)
     // The preview can hold back words of a sentence that has since been completed.
     let done = live.completed()
-    let text = if done.starts_with(value.text) { done.clone() } else { value.text.clone() }
+    let text = if done.starts_with(value.text) { done.to_owned() } else { value.text.clone() }
     // TinyASR can't detect the language.
     if flush || text != s.text { publish(cb, out, transcribe.Transcript { text: text.clone(), language: "" }, text) }
     s.text = move text
@@ -209,7 +206,7 @@ priv fn Stream.feed_qwen(mut s: Stream, cb: Callbacks, out: u64, e: qwen.Engine,
     -> Option<transcribe.ErrorKind> needs { compute.Api, Indirect } fails { transcribe.Error } {
     if s.full { s.received += pcm.len() } else { s.append(pcm) }
     if !pcm.is_empty() { s.exact = false }
-    if !s.heard { for x in pcm { if x != 0.0 { s.heard = true; break } } }
+    if !s.heard { s.heard = pcm.any { x => x != 0.0 } }
     // Qwen makes up a sentence for a muted microphone.
     if s.full || !s.heard || s.received <= QWEN_MIN || (flush && s.exact) {
         if flush { s.finish(cb, out) }

@@ -15,7 +15,7 @@ const SILENCE: u64 = 75
 /// Frames of silence after which to ask whether the speaker has finished.
 const PAUSE: u64 = 6
 /// Frames the turn detector listens back over.
-const TURN: u64 = 750
+priv const TURN: u64 = 750
 /// Texts the search keeps at once, as the authors set it.
 const BEAM: u64 = 4
 /// Below this peak, bring up quiet live speech by at most 32 times.
@@ -57,7 +57,7 @@ pub struct Recording {
     live: bool = false
     peak: f32 = 0.0
     /// Frames a live recording has forgotten.
-    dropped: u64 = 0
+    priv dropped: u64 = 0
 }
 
 // Live decoding can revisit an unfinished sentence while keeping the
@@ -124,14 +124,14 @@ fn Recording.label(mut s: Recording, r: Recognizer, mut detector: silero.Stream,
     last
 }
 
-/// Forget frames `a..b`.
-fn Recording.drop(mut s: Recording, a: u64, b: u64) {
-    let pcm = s.pcm[..a * FRAME].to_vec()
-    tiny.num.append(mut pcm, s.pcm[b * FRAME..])
-    let voiced = s.voiced[..a].to_vec()
-    for on in s.voiced[b..] { voiced.push(on) }
-    s.pcm = move pcm
-    s.voiced = move voiced
+// Forget frames `a..b`.
+priv fn forget(mut s: Recording, a: u64, b: u64) {
+    let samples = s.pcm.len() - b * FRAME
+    s.pcm.copy_within(a * FRAME, b * FRAME, samples)
+    s.pcm.truncate(a * FRAME + samples)
+    let frames = s.voiced.len() - b
+    s.voiced.copy_within(a, b, frames)
+    s.voiced.truncate(a + frames)
     s.dropped += b - a
 }
 
