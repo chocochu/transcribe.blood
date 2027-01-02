@@ -7,32 +7,21 @@ icon: box
 
 Pass any catalog name to `-m`. First run downloads from Hugging Face, verifies SHA-256, and caches offline.
 
-## Quick pick [#model]
-
-| Need | Model | Hardware | Size |
-| --- | --- | --- | ---: |
-| English (files + live) | `parakeet` | <span class="tag tag-blue">Metal / CUDA</span> | 731 MB |
-| Lowest English WER | `parakeet-tdt-v2` | <span class="tag tag-blue">Metal / CUDA</span> | 730 MB |
-| Auto language detection | `qwen` | <span class="tag tag-blue">Metal / CUDA</span> | 2.19 GB |
-| Cantonese + English | `qwen-hk` | <span class="tag tag-blue">Metal / CUDA</span> | 2.19 GB |
-| Fastest Whisper (English) | `whisper-base-en` | <span class="tag tag-blue">Metal / CUDA</span> | 85 MB |
-| Fast · 14 languages | `cohere-nano` | <span class="tag tag-blue">Metal / CUDA</span> | 528 MB |
-| No GPU / Windows | [TinyASR](#tinyasr) | <span class="tag tag-amber">CPU</span> | 31–41 MB |
-
-[Compare speed and accuracy](/benchmarks/)
-
 ## Full catalog [#checkpoints]
 
-**60 pinned models** across all supported families. GPU models are `Q8_0` GGUF; TinyASR CPU sizes include the 1 MB Silero VAD. Each model has its own license.
+**60 pinned models** across all supported families. GPU models are `Q8_0` GGUF; TinyASR CPU sizes include the 1 MB Silero VAD. Each model has its own license. [Compare speed and accuracy](/benchmarks/).
 
 :::tabs
-::tab[Parakeet & Qwen (7)]
+::tab[Parakeet (4)]
 | Name | Model | Hardware | Live | Size |
 | --- | --- | --- | --- | ---: |
 | `parakeet` | [Parakeet Unified EN 0.6B](https://huggingface.co/handy-computer/parakeet-unified-en-0.6b-gguf/blob/843b1b175ace04f5a89d379c79e2518c0d065b25/parakeet-unified-en-0.6b-Q8_0.gguf)<small>English</small> | <span class="tag tag-blue">Metal / CUDA</span> | <span class="tag tag-win">Yes</span> | 731 MB |
 | `parakeet-ultra` | [Parakeet Ultra 0.6B](https://huggingface.co/handy-computer/parakeet-ultra-gguf/blob/a1539be1b849ea7463b88343e5277b373d0c4ea9/parakeet-ultra-Q8_0.gguf)<small>25 European languages</small> | <span class="tag tag-blue">Metal / CUDA</span> | <span class="tag tag-muted">No</span> | 740 MB |
 | `parakeet-tdt` | [Parakeet TDT 0.6B v3](https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v3-gguf/blob/d8d8c32cb2017c57e5307767343e97870f8a7f53/parakeet-tdt-0.6b-v3-Q8_0.gguf)<small>25 European languages</small> | <span class="tag tag-blue">Metal / CUDA</span> | <span class="tag tag-muted">No</span> | 740 MB |
 | `parakeet-tdt-v2` | [Parakeet TDT 0.6B v2](https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v2-gguf/blob/58239cf6d0ecb0af921e7936c1e5e0a8dba91dbb/parakeet-tdt-0.6b-v2-Q8_0.gguf)<small>English</small> | <span class="tag tag-blue">Metal / CUDA</span> | <span class="tag tag-muted">No</span> | 730 MB |
+::tab[Qwen (3)]
+| Name | Model | Hardware | Live | Size |
+| --- | --- | --- | --- | ---: |
 | `qwen` | [Qwen3-ASR 1.7B](https://huggingface.co/handy-computer/Qwen3-ASR-1.7B-gguf/blob/0e0a596e3959c3f3f2ab7d443a5b6f0f4a4bba6f/Qwen3-ASR-1.7B-Q8_0.gguf)<small>Multilingual</small> | <span class="tag tag-blue">Metal / CUDA</span> | <span class="tag tag-win">Yes</span> | 2.19 GB |
 | `qwen-06b` | [Qwen3-ASR 0.6B](https://huggingface.co/handy-computer/Qwen3-ASR-0.6B-gguf/blob/7e7c69a577fa2725dfedbe34b5e999336e30a19b/Qwen3-ASR-0.6B-Q8_0.gguf)<small>Multilingual</small> | <span class="tag tag-blue">Metal / CUDA</span> | <span class="tag tag-win">Yes</span> | 850 MB |
 | `qwen-hk` | [Qwen3-ASR · Koelony HK v2.1](https://huggingface.co/koelony/Qwen3-ASR-1.7B-Cantonese-HK-GGUF/blob/13ada9659b14a04e85dd1ac5ec9759f151464019/transcribe-cpp/Qwen3-ASR-1.7B-Cantonese-HK-transcribe-cpp-Q8_0.gguf)<small>Cantonese + English</small> | <span class="tag tag-blue">Metal / CUDA</span> | <span class="tag tag-win">Yes</span> | 2.19 GB |
